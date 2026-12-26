@@ -1,0 +1,2401 @@
+ゲーム内容・機能・UIデザインを一切変えずに、ご要望の**「軽量化の全面適用」および「常時アニメーションを廃止し、変化が起きた時だけリアクションする描画方式」**へ最適化した完全版コードです。
+
+主な軽量化・改善内容
+
+1.  常時アニメーション（毎秒60回の描画ループ）を廃止（アイドル時CPU負荷 0%）
+      - 待機時（準備・夜フェーズや何も変化がない時）は requestAnimationFrame を完全停止し、静止画になります。
+      - **「アイテムが売れた」「加工した」「増築・動物購入」「朝昼夜の切り替わり」「天候切替」**など変化が起きた瞬間だけ、コイン・火花・紙吹雪・リナの反応・客の移動・炉や釜のフラッシュがサッと再生され、アニメーション完了後に自動停止します。
+      - 営業中の時間進行は軽量なタイマー（100ms間隔）で処理し、時刻表示が変わった時だけ時計の文字を更新します。
+2.  静的背景のオフスクリーンCanvasキャッシュ
+      - 壁のレンガ、窓、床板、大釜や炉の土台、カウンター、天候風景などを別Canvasに1回だけ描き込んでキャッシュし、描画コストを大幅に削減しました。
+3.  毎フレームの配列・クロージャ生成を排除
+      - 座標テーブルや動物カウント処理を関数外・単純ループ化し、不要なメモリ割り当て（GC）をゼロにしました。
+4.  イベント委譲（Event Delegation）＆DOM差分更新
+      - #planksWrap（商品棚）と
+        #bottomRightPanel（下部パネル）のイベントリスナーを起動時1回だけの親要素委譲に統一し、画面切替や棚更新のたびに大量の
+        addEventListener を再登録する無駄を撤廃しました。
+      - 商品棚8枠とメイン画面は初回生成したDOM要素を再利用し、数値・ゲージ幅・クラス名だけを更新する差分更新化を行いました（売上がなかった営業ティックの無駄な再描画もスキップ）。
+
+<!DOCTYPE html>
+<!--
+========================================================================
+【AI改良用・超軽量設計仕様書 / SPECIFICATION (build: light-2d-clean-v4)】
+本ファイル『鍛冶と冒険者の街角工房』を改良するすべてのAIは以下の仕様を厳守すること。
+
+1. 軽量化の基本方針（最重要）
+   - 単一HTMLファイル（外部依存ゼロ・PCローカル file:// 直開き・プレビュー表示対応）を維持する。
+   - 重い3Dボクセル画像・拡大シアター・PixelFX・Base64音声/画像は一切入れない。
+   - 今後、画像や音声を Base64 文字列で新規追加することは原則禁止とする。
+
+2. グラフィック・アニメーション設計
+   - 上段のグラフィック表示は横幅いっぱいの「2D工房ビュー（#displayCanvas / 320x220）」1か所に統合済み。
+   - リナ立ち絵枠（#portraitZone / #portraitBox / #portraitImg）は完全に廃止済み。復活させないこと。
+   - 描画はすべて軽量な Canvas 2D API（fillRect / arc 等）のプロシージャル描画で行う。
+   - 静的背景はオフスクリーンCanvasでキャッシュし、常時ループは回さず変化・リアクション時のみ描画する。
+
+3. 音声設計
+   - 現在は無音（オブジェクト `AudioStub` は空のスタブ実装）で最軽量化している。
+   - 将来ユーザーから音声追加を依頼された場合も、音声ファイルのBase64埋め込みはせず、
+     Web Audio API（OscillatorNode / GainNode）のシンセ音で実装すること。
+
+4. エラーフリー設計ルール
+   - すべての `document.getElementById` や `querySelector` には null チェックを入れること。
+   - `localStorage` の読み書きは必ず `try/catch` で保護し、破損データでも起動が止まらないようにする。
+
+5. 主なコード構造
+   - HTML / CSS   : 羊皮紙と木枠デザイン。800x600(PC) / 390x720(スマホ縦) を自動スケール。
+   - AudioStub    : 無音スタブ（将来のSE/BGM拡張ポイント）。
+   - MASTERS      : `ITEMS`(40種), `DUNGEONS`, `UPGRADES`, `ANIMALS`, `PARTNER_CMDS`。
+   - STATE / UTIL : `state`, `saveState()`, `loadState()`, `calendarInfo()`, `shelfSynergy()`。
+   - 2D描画       : `Workshop` / `ensureBgCanvas()` / `drawWorkshopFrame()` / `startAnimLoop()`。
+   - ゲーム進行   : `openShop()`, `stepOpenPhase()`, `sellTick()`, `craftItem()`, `nextDay()`, `autoSortShelves()`。
+   - UI描画       : 差分更新 + イベント委譲（`renderAll()`, `renderHud()`, `renderShelves()`, `renderPanel()`）。
+========================================================================
+-->
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>鍛冶と冒険者の街角工房</title>
+<style>
+:root{
+  --ink:#361e11;--ink-muted:#6d492d;--wood:#3c2112;--wood-mid:#5b351e;
+  --parchment:#e6cca0;--cream:#faf0dd;--crimson:#b52b22;--gold:#e8a53a;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{
+  width:100%;height:100%;margin:0;padding:0;overflow:hidden;
+  background:radial-gradient(circle at 50% 25%,#3d271a,#21140d 72%,#130b07);
+  color:var(--ink);
+  font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI",Meiryo,system-ui,-apple-system,sans-serif;
+  font-size:13px;line-height:1.3;user-select:none;
+}
+body{display:flex;align-items:center;justify-content:center}
+button{font-family:inherit;color:inherit;cursor:pointer}
+button:disabled{opacity:.44;cursor:not-allowed}
+canvas.pixelated{image-rendering:pixelated;image-rendering:crisp-edges}
+
+#stageScaler{position:relative;flex-shrink:0;overflow:hidden}
+.board{
+  position:absolute;left:0;top:0;width:800px;height:600px;transform-origin:top left;
+  border:3px solid var(--wood);border-radius:6px;
+  box-shadow:0 14px 36px #000000a6,inset 0 0 0 1.5px #a47b50;
+  background:linear-gradient(180deg,#ecd6ad,#dfc090 52%,#e8cea0);
+  padding:8px 10px;
+  display:grid;
+  grid-template-columns:360px 1fr;
+  grid-template-rows:76px 228px 1fr;
+  gap:7px 9px;
+  overflow:hidden;
+}
+
+/* 最上段：6つの木製ボタン */
+#cmdZone{grid-column:1 / 2;grid-row:1}
+.cmd-grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,35px);gap:6px 8px}
+.oval-cmd{
+  display:flex;align-items:center;justify-content:center;
+  border-radius:50%/55%;border:2px solid #4d2c19;
+  background:linear-gradient(180deg,#f7ebd2,#e7cca0 56%,#cfab78);
+  box-shadow:inset 0 2px #fffaecd9,inset 0 -2px 3px #6036163d,0 1.5px #3f2212;
+  color:#2f180b;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+  font-size:16px;font-weight:800;letter-spacing:.12em;padding-left:.12em;
+}
+.oval-cmd:active{transform:translateY(1px)}
+.oval-cmd.is-active{
+  background:linear-gradient(180deg,#f9d17b,#e8a53a 60%,#c87f1e);
+  border-color:#2a1207;box-shadow:inset 0 2px #fff8d6e6,0 0 0 1.5px #fdf1cf,0 1.5px #3f2212;
+}
+.oval-cmd.is-ready-pulse{background:linear-gradient(180deg,#fff1c2,#efc062 56%,#d59234)}
+
+/* 統合2D工房ビュー（1つだけ表示） */
+#shopZone{grid-column:1 / 2;grid-row:2;min-width:0}
+.shop-viewport{
+  position:relative;width:100%;height:100%;
+  border:2.5px solid #3e2212;border-radius:4px;
+  box-shadow:inset 0 0 0 1px #986d45,0 1.5px #fff5e080;
+  background:#1d1512;overflow:hidden;
+}
+.shop-viewport canvas{display:block;width:100%;height:100%;cursor:pointer}
+
+.vp-hint-btn{
+  position:absolute;top:6px;left:6px;z-index:6;
+  padding:2px 8px;border-radius:3px;border:1.5px solid #3a2011;
+  background:linear-gradient(180deg,#faf0dd,#dfc59c);
+  color:#2a1509;font-size:10.5px;font-weight:800;box-shadow:0 1px 3px #0006;
+}
+.open-badge{
+  position:absolute;top:6px;right:6px;z-index:6;
+  padding:2px 9px;border-radius:3px;border:1.5px solid #3a2011;
+  background:linear-gradient(180deg,#faf0dd,#dfc59c);
+  color:#2a1509;font-size:11px;font-weight:800;box-shadow:0 1px 3px #0006;
+}
+.open-badge.is-open{background:linear-gradient(180deg,#3c9b52,#246734);border-color:#f3d98b;color:#fffbe8}
+
+.vp-bottom-left{
+  position:absolute;left:0;bottom:0;z-index:5;
+  display:flex;flex-direction:column;align-items:flex-start;pointer-events:none;
+}
+.clock-pill{
+  background:linear-gradient(180deg,#fbf1de,#e7cfa8);
+  border-top:2px solid #462614;border-right:2px solid #462614;border-bottom:1px solid #462614;
+  border-top-right-radius:3px;padding:1px 9px;
+  font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+  font-size:11.5px;font-weight:800;color:#2e180b;
+}
+.fame-tech-card{
+  min-width:104px;background:linear-gradient(180deg,#f8ebd3,#e6cb9f);
+  border-top:2px solid #462614;border-right:2px solid #462614;
+  padding:3px 7px;display:flex;flex-direction:column;gap:1px;
+}
+.ft-row{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:800;color:#2f180b}
+.ft-val{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+.vp-bottom-right{
+  position:absolute;right:5px;bottom:5px;z-index:6;
+  display:flex;align-items:center;
+}
+.vp-life-card{
+  display:flex;align-items:center;gap:5px;
+  background:linear-gradient(180deg,#f8ebd3f2,#e4c696f2);
+  border:1.5px solid #462614;border-radius:4px;
+  padding:3px 6px;box-shadow:0 1px 4px #00000059;
+}
+.vp-life-main{display:flex;flex-direction:column;gap:2px;min-width:86px}
+.vp-life-nums{
+  display:flex;justify-content:space-between;gap:6px;
+  font-size:10px;font-weight:800;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:#2d170b;line-height:1;
+}
+.vp-life-track{height:6px;border:1px solid #462614;border-radius:2px;background:#472d1c;overflow:hidden}
+.life-fill{height:100%;background:linear-gradient(180deg,#86cf63,#4b9433);transition:width .2s ease}
+.life-fill.is-low{background:linear-gradient(180deg,#eb7863,#b53225)}
+.eat-mini-btn{
+  border:1.5px solid #4a2a17;border-radius:3px;
+  background:linear-gradient(180deg,#fff1d6,#dfb881);
+  padding:3px 6px;font-size:10px;font-weight:800;line-height:1;white-space:nowrap;
+}
+.vp-toast{
+  position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:7;
+  max-width:calc(100% - 140px);background:#2d180ce6;
+  border:1.5px solid #e8b96a;border-radius:3px;color:#fff3da;
+  font-size:10px;font-weight:700;padding:2px 8px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+}
+.vp-toast.hidden{display:none}
+
+/* 商品棚ゾーン */
+#shelvesZone{grid-column:2 / 3;grid-row:1 / 3;display:flex;flex-direction:column;min-width:0;min-height:0}
+.planks-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+.plank-page-pill{
+  position:absolute;right:6px;top:3px;z-index:4;
+  border:1px solid #5a341c;border-radius:999px;background:#fae9c5;
+  font-size:9.5px;font-weight:800;padding:1px 6px;color:#3d2111;
+}
+.plank-row{
+  position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  flex:1;min-height:24px;width:100%;padding:0 10px 0 8px;text-align:left;
+  border:2px solid #4c2b17;border-radius:12px 16px;
+  background:linear-gradient(180deg,#f8ebcf,#e7caa0 58%,#d2ae7a);
+  box-shadow:inset 0 2px #fffaeecc,inset 0 -2px #72462038,0 1px #3e22118c;
+  color:#2f180b;
+}
+.plank-row.is-empty-slot{background:linear-gradient(180deg,#f2e2c3,#dfc499 58%,#cca977)}
+.plank-row.is-locked-slot{background:linear-gradient(180deg,#ead7b7,#d8ba8d 60%,#c4a170)}
+.plank-row.is-editing{border-color:#9e3d14;box-shadow:inset 0 0 0 1.5px #f5aa42,0 1px #3e221199}
+.plank-name{flex:1;min-width:0;display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ico-dot{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;font-size:11px;flex-shrink:0;border:1px solid #5c341855;background:#fffaf0}
+.plank-auto-dot{font-size:8.5px;font-weight:800;padding:0 3px;border-radius:3px;border:1px solid #8a5624;background:#ffe8b3;color:#552f10}
+.plank-right{display:flex;align-items:center;gap:10px;flex-shrink:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.plank-qty{font-size:12px;font-weight:800;min-width:42px;text-align:right}
+.plank-qty.is-zero{color:var(--crimson)}
+.plank-price-box{position:relative;display:inline-flex;align-items:baseline;justify-content:flex-end;min-width:60px;font-size:12.5px;font-weight:800}
+.plank-sold-sub{position:absolute;left:-14px;bottom:-3px;font-size:8.5px;font-weight:900;color:#c2281c;line-height:1;pointer-events:none}
+
+.mini-bar{margin-top:5px;height:25px;display:grid;grid-template-columns:repeat(6,1fr);gap:4px;flex-shrink:0}
+.mini-cmd{
+  display:flex;align-items:center;justify-content:center;height:25px;
+  border:1.5px solid #4e2e1b;border-radius:3px;
+  background:linear-gradient(180deg,#fbf0db,#dfc094);
+  box-shadow:inset 0 1px #fffcf4d9,0 1px #3f2212;
+  font-size:11.5px;font-weight:900;color:#2e180b;
+}
+.mini-cmd.is-active{background:linear-gradient(180deg,#f8cc6d,#de932b);border-color:#261106}
+
+/* 最下段：切り替えパネル */
+#bottomRightPanel{grid-column:1 / 3;grid-row:3;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.speech-box{
+  position:relative;flex:1;min-height:74px;
+  border:2px solid #593621;border-radius:4px;background:var(--cream);
+  padding:10px 14px;display:flex;align-items:flex-start;
+  box-shadow:inset 0 0 0 1px #e8d5b3;cursor:pointer;overflow:auto;
+}
+.speech-text{font-size:13.5px;font-weight:600;line-height:1.5;color:#462614}
+.speech-caret{display:inline-block;margin-left:5px;font-size:10px;color:#7c4928}
+.status-strip{
+  height:26px;margin-top:5px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px;
+  font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:12.5px;font-weight:800;color:#2c160a;
+}
+.stat-pair{display:inline-flex;align-items:baseline;gap:4px}
+.stat-lbl{color:#542f19;font-size:11px}
+.stat-num{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:800}
+.auto-pill{
+  border:1.5px solid #4e2d1a;border-radius:3px;
+  background:linear-gradient(180deg,#faf0dd,#dfc093);
+  padding:1px 7px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:800;
+}
+.bottom-split{height:82px;margin-top:5px;flex-shrink:0;display:grid;grid-template-columns:48% 1fr;gap:8px}
+.gauge-frame{
+  border:2px solid #4f2f1c;border-radius:4px;background:#9f7951;
+  padding:5px 6px;display:flex;flex-direction:column;justify-content:space-between;
+}
+.g-row{display:flex;align-items:center;gap:5px}
+.g-lbl{width:24px;font-size:9.5px;font-weight:800;color:#fff6e5;text-shadow:0 1px 1px #2f180b;flex-shrink:0}
+.g-track{flex:1;height:10px;border:1.5px solid #351c0e;background:#4e3222;border-radius:2px;overflow:hidden}
+.g-fill{height:100%;transition:width .22s ease}
+.g-val{width:38px;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;font-weight:800;color:#fff6e5;flex-shrink:0}
+.title-card{
+  border:2px solid #4f2f1c;border-radius:4px;
+  background:linear-gradient(180deg,#faf0dd,#ead1a6);
+  padding:7px 10px;display:flex;flex-direction:column;justify-content:space-around;
+}
+.cat-counts{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:800;color:#2f180b}
+.shop-rank-title{font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:15.5px;font-weight:800;color:#34190c}
+
+/* サブパネル共通 */
+.sub-panel{
+  height:100%;width:100%;border:2px solid #4d2d1a;border-radius:4px;
+  background:linear-gradient(180deg,#e5c898d9,#d4af7ae6);
+  padding:5px 6px;display:flex;flex-direction:column;gap:5px;overflow:hidden;
+}
+.sub-head{
+  height:28px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:5px;
+  padding:0 7px;border:1.5px solid #472512;border-radius:3px;
+  background:linear-gradient(180deg,#643921,#482716);color:#fdf0d5;
+}
+.sub-title{font-size:11.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub-nav{display:flex;align-items:center;gap:3px;flex-shrink:0}
+.nav-btn{border:1px solid #c69f6f;border-radius:3px;background:#fff1d629;color:#fbead0;font-size:10px;font-weight:800;padding:2px 6px}
+.nav-btn.is-active{background:#e8a53a;border-color:#fff2cc;color:#241005}
+.nav-back{border:1px solid #e7c58f;border-radius:3px;background:#f5e2c0;color:#2f180b;font-size:10px;font-weight:800;padding:2px 7px}
+.sub-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px;overflow:auto}
+.w-card{
+  border:1.5px solid #684027;border-radius:4px;
+  background:linear-gradient(180deg,#faf0dd,#edd7b0);
+  padding:5px 8px;display:flex;flex-direction:column;gap:3px;
+}
+.w-card.is-focus{border-color:#b75f18;box-shadow:inset 0 0 0 1px #e8a53a}
+.w-row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.w-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:3px;
+  border:1.5px solid #4f2d19;border-radius:3px;
+  background:linear-gradient(180deg,#fbf0da,#dec092);
+  padding:3px 8px;font-size:11px;font-weight:800;color:#2c160a;
+}
+.w-btn.is-primary{background:linear-gradient(180deg,#f8cf73,#dd922a);border-color:#361909;color:#230f04}
+.w-btn.is-active{background:#4e2b18;color:#fdf0d5;border-color:#231006}
+.w-muted{color:var(--ink-muted);font-size:10.5px}
+.w-badge{display:inline-block;border:1px solid #7d5434;border-radius:3px;background:#fffaeecc;padding:1px 5px;font-size:10px;font-weight:800;white-space:nowrap}
+.w-select{border:1.5px solid #59351f;border-radius:3px;background:#fdf5e6;color:#2d160a;font-size:11px;font-weight:700;padding:2px 5px}
+.grid-2x2{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;flex:1}
+.grid-2x3{display:grid;grid-template-columns:repeat(2,1fr);gap:5px;flex:1}
+.grid-2x4{display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
+.big-cmd-tile{
+  border:2px solid #4d2c19;border-radius:5px;
+  background:linear-gradient(180deg,#fbf0db,#e5c696);
+  padding:6px 9px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;text-align:left;
+  box-shadow:inset 0 1.5px #fffcf4d9,0 1.5px #3f2212;
+}
+.big-cmd-tile b{font-size:12.5px;color:#2b1509}
+.big-cmd-tile span{font-size:10px;color:#674124}
+
+/* スマホ縦持ちレイアウト（1グラフィック統合） */
+.board.is-portrait{
+  width:390px;height:720px;padding:6px 8px;
+  grid-template-columns:1fr;
+  grid-template-rows:58px 168px 236px 1fr;
+  gap:5px 0;
+}
+.board.is-portrait #cmdZone{grid-column:1;grid-row:1}
+.board.is-portrait #shopZone{grid-column:1;grid-row:2}
+.board.is-portrait #shelvesZone{grid-column:1;grid-row:3}
+.board.is-portrait #bottomRightPanel{grid-column:1;grid-row:4}
+.board.is-portrait .cmd-grid{grid-template-rows:repeat(2,27px);gap:4px 6px}
+.board.is-portrait .oval-cmd{font-size:14px}
+.board.is-portrait .vp-life-main{min-width:74px}
+.board.is-portrait .plank-row{padding:0 8px 0 6px;border-radius:10px 12px}
+.board.is-portrait .plank-name{font-size:11.5px}
+.board.is-portrait .plank-qty{font-size:11px;min-width:36px}
+.board.is-portrait .plank-price-box{font-size:11.5px;min-width:50px}
+.board.is-portrait .mini-bar{height:23px;margin-top:4px}
+.board.is-portrait .mini-cmd{height:23px;font-size:10.5px}
+.board.is-portrait .speech-text{font-size:12px;line-height:1.4}
+.board.is-portrait .status-strip{height:22px;font-size:11px}
+.board.is-portrait .stat-lbl{font-size:10px}
+.board.is-portrait .stat-num{font-size:11.5px}
+.board.is-portrait .bottom-split{height:78px;grid-template-columns:46% 1fr;gap:6px}
+.board.is-portrait .cat-counts{font-size:11px}
+.board.is-portrait .shop-rank-title{font-size:13px}
+.board.is-portrait .sub-head{height:25px;padding:0 5px}
+.board.is-portrait .nav-btn,.board.is-portrait .nav-back{font-size:9px;padding:2px 4px}
+.board.is-portrait .big-cmd-tile b{font-size:11.5px}
+.board.is-portrait .big-cmd-tile span{font-size:9.5px}
+</style>
+</head>
+<body>
+<div id="stageScaler">
+  <div class="board" id="cabinetRoot">
+    <!-- 最上段：6つの木製コマンドボタン -->
+    <div id="cmdZone">
+      <div class="cmd-grid" id="cmdGrid">
+        <button type="button" data-cmd="proceed" id="proceedBtn" class="oval-cmd is-ready-pulse">進行</button>
+        <button type="button" data-cmd="action" class="oval-cmd">行動</button>
+        <button type="button" data-cmd="dex" class="oval-cmd">情報</button>
+        <button type="button" data-cmd="outing" class="oval-cmd">外出</button>
+        <button type="button" data-cmd="special" class="oval-cmd">特殊</button>
+        <button type="button" data-cmd="settings" class="oval-cmd">設定</button>
+      </div>
+    </div>
+
+    <!-- 統合2D工房ビュー（1つに統合） -->
+    <div id="shopZone">
+      <div class="shop-viewport" id="viewportHost">
+        <canvas id="displayCanvas" width="320" height="220" class="pixelated"></canvas>
+        <button id="hintBtn" type="button" class="vp-hint-btn" title="リナの助言を聞く">💡助言</button>
+        <button id="shopOpenBadge" type="button" class="open-badge">閉店中</button>
+        <div class="vp-bottom-left">
+          <div id="clockPill" class="clock-pill">08:00</div>
+          <div class="fame-tech-card">
+            <div class="ft-row"><span>名声値</span><span id="fameVal" class="ft-val">45</span></div>
+            <div class="ft-row"><span>技術力</span><span id="techCompactVal" class="ft-val">5</span></div>
+          </div>
+        </div>
+        <div class="vp-bottom-right">
+          <div class="vp-life-card">
+            <div class="vp-life-main">
+              <div class="vp-life-nums">
+                <span id="lifeDayText">1日目</span>
+                <span id="lifeHpText">100/100</span>
+              </div>
+              <div class="vp-life-track">
+                <div id="lifeFillBar" class="life-fill" style="width:100%"></div>
+              </div>
+            </div>
+            <button id="eatFoodBtn" type="button" class="eat-mini-btn">食事</button>
+          </div>
+        </div>
+        <div id="stageToast" class="vp-toast hidden"></div>
+      </div>
+    </div>
+
+    <!-- 商品棚リスト＋ミニボタン -->
+    <div id="shelvesZone">
+      <div id="planksWrap" class="planks-wrap"></div>
+      <div class="mini-bar" id="miniBar">
+        <button type="button" data-mini="move" class="mini-cmd">移動</button>
+        <button type="button" data-mini="craft" class="mini-cmd">加工</button>
+        <button type="button" data-mini="market" class="mini-cmd">仕入</button>
+        <button type="button" data-mini="sort" class="mini-cmd">整列</button>
+        <button type="button" data-mini="explore" class="mini-cmd">探索</button>
+        <button type="button" data-mini="dispose" class="mini-cmd">処分</button>
+      </div>
+    </div>
+
+    <!-- 最下段：切り替えパネル -->
+    <div id="bottomRightPanel"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+// ====================================================================
+// 1. 音声スタブ（完全無音・最軽量。将来はWeb Audio APIで拡張可能）
+// ====================================================================
+const AudioStub = {
+  bgmEnabled: false,
+  seEnabled: false,
+  init() {},
+  unlock() {},
+  syncBgm() {},
+  se() {}
+};
+
+// ====================================================================
+// 2. マスタデータ定義
+// ====================================================================
+const CAT_LABEL = { potion: "薬品", food: "食品", life: "生活", gift: "名産" };
+const CAT_SHORT = { potion: "薬", food: "食", life: "生", gift: "名" };
+const CAT_EMOJI = { potion: "🧪", food: "🍞", life: "⚔️", gift: "💎" };
+
+const ITEMS = [
+  { id:"blue_herb", name:"青色のハーブ", cat:"potion", rank:"下級", buyPrice:7, sellPrice:14, demand:25, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"blue_candy", name:"青色のど飴", cat:"potion", rank:"下級", buyPrice:0, sellPrice:44, demand:60, craftFrom:"blue_herb", freeCraft:true, minTech:1, hpCost:5, timeMin:8, dungeonMin:1 },
+  { id:"herb", name:"薬草", cat:"potion", rank:"下級", buyPrice:34, sellPrice:46, demand:50, craftFrom:null, minTech:1, hpCost:0, timeMin:0, isFoodHp:20, dungeonMin:1 },
+  { id:"heal_med", name:"傷薬", cat:"potion", rank:"下級", buyPrice:0, sellPrice:130, demand:60, craftFrom:"herb", minTech:18, hpCost:8, timeMin:12, isFoodHp:45, dungeonMin:2 },
+  { id:"hi_med", name:"高級傷薬", cat:"potion", rank:"中級", buyPrice:0, sellPrice:380, demand:38, craftFrom:"heal_med", minTech:120, hpCost:16, timeMin:20, isFoodHp:90, dungeonMin:3 },
+  { id:"elixir", name:"万能エリクサー", cat:"potion", rank:"上級", buyPrice:0, sellPrice:1600, demand:18, craftFrom:"hi_med", minTech:450, hpCost:28, timeMin:34, isFoodHp:999, dungeonMin:5 },
+  { id:"antidote", name:"毒消し草", cat:"potion", rank:"下級", buyPrice:28, sellPrice:45, demand:42, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"detox_brew", name:"解毒秘薬", cat:"potion", rank:"中級", buyPrice:0, sellPrice:155, demand:45, craftFrom:"antidote", minTech:45, hpCost:10, timeMin:14, dungeonMin:2 },
+  { id:"calm_herb", name:"やすらぎ草", cat:"potion", rank:"下級", buyPrice:65, sellPrice:88, demand:35, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:2 },
+  { id:"sleep_med", name:"安眠薬", cat:"potion", rank:"中級", buyPrice:0, sellPrice:266, demand:32, craftFrom:"calm_herb", minTech:95, hpCost:13, timeMin:18, dungeonMin:3 },
+
+  { id:"spring_water", name:"湧き水", cat:"food", rank:"下級", buyPrice:5, sellPrice:9, demand:82, craftFrom:null, minTech:1, hpCost:0, timeMin:0, isFoodHp:8, dungeonMin:1 },
+  { id:"pure_water", name:"蒸留純水", cat:"food", rank:"下級", buyPrice:0, sellPrice:28, demand:72, craftFrom:"spring_water", freeCraft:true, minTech:1, hpCost:4, timeMin:6, isFoodHp:14, dungeonMin:1 },
+  { id:"port_wine", name:"港町の名酒", cat:"food", rank:"中級", buyPrice:0, sellPrice:125, demand:68, craftFrom:"pure_water", minTech:55, hpCost:9, timeMin:12, dungeonMin:2 },
+  { id:"wheat_flour", name:"小麦粉", cat:"food", rank:"下級", buyPrice:8, sellPrice:15, demand:84, craftFrom:null, minTech:1, hpCost:0, timeMin:0, isFoodHp:10, dungeonMin:1 },
+  { id:"fresh_bread", name:"焼きたてパン", cat:"food", rank:"下級", buyPrice:0, sellPrice:42, demand:85, craftFrom:"wheat_flour", freeCraft:true, minTech:1, hpCost:5, timeMin:6, isFoodHp:35, dungeonMin:1 },
+  { id:"fresh_milk", name:"新鮮ミルク", cat:"food", rank:"中級", buyPrice:22, sellPrice:36, demand:78, craftFrom:null, minTech:1, hpCost:0, timeMin:0, isFoodHp:25, dungeonMin:1 },
+  { id:"rich_yogurt", name:"濃厚ヨーグルト", cat:"food", rank:"中級", buyPrice:0, sellPrice:112, demand:62, craftFrom:"fresh_milk", minTech:35, hpCost:8, timeMin:11, isFoodHp:50, dungeonMin:2 },
+  { id:"aged_cheese", name:"熟成チーズ", cat:"food", rank:"上級", buyPrice:0, sellPrice:330, demand:56, craftFrom:"rich_yogurt", minTech:190, hpCost:14, timeMin:18, isFoodHp:95, dungeonMin:3 },
+  { id:"summer_fish", name:"夏魚", cat:"food", rank:"下級", buyPrice:0, sellPrice:14, demand:92, craftFrom:null, minTech:1, hpCost:0, timeMin:0, isFoodHp:15, dungeonMin:1 },
+  { id:"fish_meal", name:"夏魚定食", cat:"food", rank:"下級", buyPrice:0, sellPrice:48, demand:88, craftFrom:"summer_fish", freeCraft:true, minTech:1, hpCost:6, timeMin:8, isFoodHp:999, dungeonMin:1 },
+
+  { id:"iron_ore", name:"粗鉄の鉱石", cat:"life", rank:"下級", buyPrice:16, sellPrice:26, demand:55, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"iron_sword", name:"鉄の剣", cat:"life", rank:"下級", buyPrice:0, sellPrice:78, demand:65, craftFrom:"iron_ore", freeCraft:true, minTech:1, hpCost:7, timeMin:10, gpGain:3, dungeonMin:1 },
+  { id:"steel_sword", name:"鋼鉄の剣", cat:"life", rank:"中級", buyPrice:0, sellPrice:260, demand:52, craftFrom:"iron_sword", minTech:70, hpCost:13, timeMin:16, gpGain:10, dungeonMin:2 },
+  { id:"silver_sword", name:"白銀の剣", cat:"life", rank:"上級", buyPrice:0, sellPrice:980, demand:35, craftFrom:"steel_sword", minTech:280, hpCost:22, timeMin:26, gpGain:25, dungeonMin:4 },
+  { id:"ish_blade", name:"聖剣イシュワルド", cat:"life", rank:"上級", buyPrice:0, sellPrice:4200, demand:16, craftFrom:"silver_sword", minTech:700, hpCost:38, timeMin:42, gpGain:60, dungeonMin:6 },
+  { id:"ish_wool", name:"イシュワルド毛", cat:"life", rank:"下級", buyPrice:48, sellPrice:74, demand:62, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:2 },
+  { id:"rich_coat", name:"高級コート", cat:"life", rank:"上級", buyPrice:0, sellPrice:480, demand:52, craftFrom:"ish_wool", minTech:210, hpCost:18, timeMin:22, dungeonMin:3 },
+  { id:"candle", name:"蝋燭", cat:"life", rank:"下級", buyPrice:18, sellPrice:29, demand:64, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"magic_lamp", name:"魔導ランプ", cat:"life", rank:"中級", buyPrice:0, sellPrice:145, demand:68, craftFrom:"candle", minTech:50, hpCost:10, timeMin:14, dungeonMin:2 },
+  { id:"junk", name:"ガラクタ", cat:"life", rank:"下級", buyPrice:0, sellPrice:5, demand:8, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+
+  { id:"white_sand", name:"海辺の白砂", cat:"gift", rank:"下級", buyPrice:9, sellPrice:16, demand:54, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"star_sand", name:"星の砂細工", cat:"gift", rank:"中級", buyPrice:0, sellPrice:72, demand:46, craftFrom:"white_sand", freeCraft:true, minTech:1, hpCost:7, timeMin:10, dungeonMin:1 },
+  { id:"canan_flower", name:"カナンの花", cat:"gift", rank:"下級", buyPrice:0, sellPrice:22, demand:52, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:1 },
+  { id:"flower_scent", name:"花の香水", cat:"gift", rank:"下級", buyPrice:0, sellPrice:76, demand:44, craftFrom:"canan_flower", minTech:25, hpCost:8, timeMin:12, dungeonMin:2 },
+  { id:"ward_scent", name:"魔除けの香水", cat:"gift", rank:"中級", buyPrice:0, sellPrice:280, demand:28, craftFrom:"flower_scent", minTech:110, hpCost:14, timeMin:18, gpGain:4, dungeonMin:3 },
+  { id:"rust_coin", name:"錆びた硬貨", cat:"gift", rank:"下級", buyPrice:0, sellPrice:55, demand:24, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:2 },
+  { id:"silver_coin", name:"銀の硬貨", cat:"gift", rank:"中級", buyPrice:0, sellPrice:380, demand:32, craftFrom:"rust_coin", minTech:150, hpCost:16, timeMin:20, dungeonMin:3 },
+  { id:"gold_coin", name:"黄金の硬貨", cat:"gift", rank:"上級", buyPrice:0, sellPrice:1550, demand:36, craftFrom:"silver_coin", minTech:420, hpCost:26, timeMin:30, dungeonMin:4 },
+  { id:"love_coin", name:"伝説の愛貨", cat:"gift", rank:"上級", buyPrice:0, sellPrice:4800, demand:42, craftFrom:"gold_coin", minTech:780, hpCost:40, timeMin:44, dungeonMin:6 },
+  { id:"ivory", name:"白象の牙", cat:"gift", rank:"上級", buyPrice:150, sellPrice:260, demand:26, craftFrom:null, minTech:1, hpCost:0, timeMin:0, dungeonMin:4 }
+];
+const ITEM_MAP = Object.fromEntries(ITEMS.map(it => [it.id, it]));
+
+const DUNGEONS = [
+  { id:1, name:"イシュワルドの岬", recLv:1, fee:80, baseYield:8, bonusYield:.9, free:true },
+  { id:2, name:"ファシミア平原", recLv:8, fee:200, baseYield:12, bonusYield:1.1, free:true },
+  { id:3, name:"メロウの森", recLv:20, fee:600, baseYield:16, bonusYield:1.4, mapCost:3000 },
+  { id:4, name:"アルハン山地", recLv:38, fee:2200, baseYield:22, bonusYield:1.7, mapCost:12000 },
+  { id:5, name:"イシュワルド洞窟", recLv:55, fee:5500, baseYield:28, bonusYield:2, mapCost:30000 },
+  { id:6, name:"水色の塔", recLv:75, fee:12000, baseYield:36, bonusYield:2.5, investNeed:100000 }
+];
+
+const UPGRADES = [
+  { key:"shelves", name:"① 売り棚の増築", max:10, baseCost:480, growth:1.46, desc:"陳列枠3→10＆店内棚増設" },
+  { key:"warehouse", name:"② 倉庫拡張工事", max:10, baseCost:260, growth:1.34, desc:"保管上限50→最大2,400個" },
+  { key:"forge", name:"③ 鍛冶炉＆ふいご", max:10, baseCost:420, growth:1.38, desc:"一括数・技術成長・速度強化" },
+  { key:"cauldron", name:"④ 錬金大釜＆撹拌機", max:10, baseCost:440, growth:1.4, desc:"大成功率上昇＆夜間自動枠" },
+  { key:"techGuide", name:"⑤ 技術指南・解放", max:10, baseCost:380, growth:1.42, desc:"技術上限150→999＆体力軽減" },
+  { key:"kitchen", name:"⑥ 休憩室＆まかない", max:8, baseCost:340, growth:1.38, desc:"最大体力上昇＆毎朝回復増" },
+  { key:"guild", name:"⑦ 冒険者組合支援", max:8, baseCost:400, growth:1.4, desc:"探索収穫増＆負傷率低下" },
+  { key:"ward", name:"⑧ 内装＆防犯結界", max:8, baseCost:390, growth:1.42, desc:"汚れ抑止・人気増・盗難防御" }
+];
+
+const ANIMALS = [
+  { key:"chicken", name:"鶏", buyPrice:650, reqInvest:0, desc:"毎朝 小麦粉と卵小銭(+25金)" },
+  { key:"cow", name:"乳牛", buyPrice:1000, reqInvest:0, desc:"毎朝 新鮮ミルクを生産" },
+  { key:"dog", name:"番犬", buyPrice:150, reqInvest:0, desc:"営業中の泥棒被害を撃退" },
+  { key:"cat", name:"招き猫", buyPrice:400, reqInvest:2000, desc:"来客数・人気上昇を補助" },
+  { key:"sheep", name:"モコモコ羊", buyPrice:2400, reqInvest:20000, desc:"毎朝 イシュワルド毛を収穫" },
+  { key:"elephant", name:"白象", buyPrice:5000, reqInvest:30000, desc:"毎朝 高級な白象の牙を生産" },
+  { key:"horse", name:"競走馬", buyPrice:0, reqInvest:0, prizeOnly:true, desc:"0の付く日に賞金を銀行預金へ" },
+  { key:"rabbit", name:"ホウキ兎", buyPrice:0, reqInvest:0, prizeOnly:true, desc:"毎朝8時に自動で店内を掃除" }
+];
+
+const PARTNER_CMDS = [
+  { key:"scavenge", name:"商品を見繕う", desc:"毎晩 無料素材(+7個)" },
+  { key:"coin", name:"小銭を集める", desc:"毎晩 維持費の補助収入" },
+  { key:"clean", name:"お店を掃除する", desc:"毎晩 汚れを大幅減少" },
+  { key:"flyer", name:"客寄せをする", desc:"毎晩 人気を +8 上げる" },
+  { key:"rest", name:"私を労わる", desc:"毎晩 最大体力の25%回復" },
+  { key:"develop", name:"研究試作をする", desc:"技術経験＆レア硬貨を蓄積" }
+];
+
+const WAREHOUSE_CAPS = [50,110,190,320,480,700,980,1360,1840,2400];
+const TECH_CAPS = [150,220,300,400,500,620,750,860,940,999];
+const SAVE_KEY = "fantasy_shop_light_2d_clean_v3";
+
+// ====================================================================
+// 3. セーブ・ステート管理
+// ====================================================================
+function createInitialState() {
+  const inv = {}, sold = {}, autoBuy = {};
+  for (let i = 0; i < ITEMS.length; i++) {
+    const id = ITEMS[i].id;
+    inv[id] = 0; sold[id] = 0; autoBuy[id] = 0;
+  }
+  inv.wheat_flour = 12; inv.spring_water = 10; inv.iron_ore = 10; inv.herb = 8;
+  return {
+    day: 1, phase: "prep", openProgress: 0, speedMult: 1, autoMode: 0,
+    cash: 700, bankDeposit: 0, debt: 150000, townInvest: 0, monthProfit: 0, interestTotal: 0,
+    level: 1, exp: 0, guildPoints: 0, techLevel: 5, maxHpBonus: 0, hp: 100,
+    popularity: 45, dirt: 0, flyerCooldown: 0, nightMinLeft: 360,
+    lotteryTickets: 0, emergencyLoanCount: 0, loanRepayLeft: 0,
+    partnerAction: "clean", activeScreen: "main", screenPage: 0,
+    selectedShelf: 0, shelfPage: 0, buildTab: "upg1", dexTab: "potion",
+    specialTab: "animals", craftFilter: "all", unlockedDungeons: [1, 2],
+    upgrades: { shelves:3, warehouse:1, forge:1, cauldron:1, techGuide:1, kitchen:1, guild:1, ward:1 },
+    animals: {
+      chicken:{count:0,active:true}, cow:{count:0,active:true}, dog:{count:0,active:true},
+      cat:{count:0,active:true}, sheep:{count:0,active:true}, elephant:{count:0,active:true},
+      horse:{count:0,active:true}, rabbit:{count:0,active:true}
+    },
+    shelves: ["wheat_flour","iron_ore","spring_water",null,null,null,null,null,null,null],
+    autoCraftQueue: [], inv, sold, autoBuy,
+    adventurers: {
+      warrior:{name:"ガルド",role:"食品・生活重視",lv:1,dungeonId:1,dispatched:false,dispatches:0},
+      mage:{name:"リーネ",role:"薬品・名産重視",lv:12,dungeonId:1,dispatched:false,dispatches:0}
+    },
+    monthCleanDays: 0, pendingEvent: null,
+    speech: "借金150,000金（月利4%）を返すため工房を開業！棚を整えて「進行」で開店しましょう。",
+    logs: ["【開業初日】借金150,000金（月利4%・毎月25日純利益の25%納税）の返済開始！"]
+  };
+}
+
+let state = loadState();
+let openTickAcc = 0;
+let openIntervalId = null;
+let lastOpenTs = 0;
+let autoNextTimer = null;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.day === "number" && parsed.inv && parsed.upgrades) {
+      return Object.assign(createInitialState(), parsed);
+    }
+  } catch (err) {
+    console.warn("Save load reset:", err);
+  }
+  return createInitialState();
+}
+function saveState() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (_) {}
+}
+
+// ====================================================================
+// 4. 計算ヘルパー
+// ====================================================================
+const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+const warehouseCap = () => WAREHOUSE_CAPS[clamp(state.upgrades.warehouse - 1, 0, WAREHOUSE_CAPS.length - 1)];
+const techCap = () => TECH_CAPS[clamp(state.upgrades.techGuide - 1, 0, TECH_CAPS.length - 1)];
+const maxHp = () => 100 + (state.upgrades.kitchen - 1) * 55 + (state.maxHpBonus || 0);
+const totalInv = () => {
+  let s = 0;
+  for (let i = 0; i < ITEMS.length; i++) s += state.inv[ITEMS[i].id] || 0;
+  return s;
+};
+const totalSold = () => {
+  let s = 0;
+  for (let i = 0; i < ITEMS.length; i++) s += state.sold[ITEMS[i].id] || 0;
+  return s;
+};
+const autoCraftLimit = () => Math.min(4, Math.floor((state.upgrades.cauldron - 1) / 2));
+const upgradeCost = u => Math.round(u.baseCost * Math.pow(u.growth, state.upgrades[u.key] - (u.key === "shelves" ? 3 : 1)));
+
+function calendarInfo() {
+  const dom = (state.day - 1) % 30 + 1;
+  return {
+    month: Math.floor((state.day - 1) / 30) + 1,
+    dom,
+    isHerbMarket: dom % 10 === 8,
+    isOreMarket: dom % 10 === 9,
+    isTaxDay: dom === 25,
+    isLotteryDay: dom === 29,
+    isAwardDay: dom === 30,
+    daysToTax: dom <= 25 ? 25 - dom : 55 - dom
+  };
+}
+function marketBuyPrice(it) {
+  if (!it.buyPrice) return 0;
+  const cal = calendarInfo();
+  let mult = 1;
+  if (cal.isHerbMarket && (it.cat === "potion" || it.cat === "gift")) mult = 0.72;
+  if (cal.isOreMarket && (it.cat === "food" || it.cat === "life")) mult = 0.72;
+  return Math.max(1, Math.round(it.buyPrice * mult));
+}
+function clockText() {
+  if (state.phase === "prep") return "08:00";
+  if (state.phase === "open") {
+    const mins = 600 + Math.round(state.openProgress * 480);
+    return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(Math.floor((mins % 60) / 5) * 5).padStart(2, "0")}`;
+  }
+  return "18:00";
+}
+function shelfCatPoints() {
+  const pts = { potion: 0, food: 0, life: 0, gift: 0 };
+  const lim = state.upgrades.shelves;
+  for (let i = 0; i < lim; i++) {
+    const id = state.shelves[i];
+    if (!id || !ITEM_MAP[id]) continue;
+    pts[ITEM_MAP[id].cat] += Math.min(10, 1 + Math.floor((state.sold[id] || 0) / 100));
+  }
+  return pts;
+}
+function shopTitle() {
+  const pts = shelfCatPoints();
+  const sum = pts.potion + pts.food + pts.life + pts.gift;
+  const invSum = totalInv();
+  if (sum === 0) return "『方向性の見えない店』";
+  const top = Object.entries(pts).sort((a, b) => b[1] - a[1])[0];
+  const label = top[1] >= Math.max(4, sum * 0.6) ? CAT_LABEL[top[0]] : "雑貨";
+  if (state.debt === 0 && state.townInvest >= 100000 && state.popularity >= 90) return "『伝説の錬金雑貨店』";
+  if (state.popularity >= 88 && state.upgrades.shelves >= 6) return "『金持ち御用達の高級店』";
+  if (invSum >= 1200) return `『超大規模${label}店』`;
+  if (invSum >= 600) return `『大規模${label}店』`;
+  if (invSum >= 250 || sum >= 25) return `『中規模${label}店』`;
+  if (invSum >= 80 || sum >= 12) return `『中小規模${label}店』`;
+  if (sum >= 4) return `『小規模${label}店』`;
+  return "『ごく平凡な雑貨店』";
+}
+function craftSpec(it) {
+  const tech = state.techLevel;
+  const srcSold = (it.craftFrom && state.sold[it.craftFrom]) || 0;
+  const needPerUnit = it.freeCraft ? (srcSold >= 400 ? 1 : 2) : (srcSold >= 500 ? 1 : srcSold >= 400 ? 2 : 3);
+  const speed = 1 + tech / 180 + (state.upgrades.forge - 1) * 0.45;
+  const timePerUnit = Math.max(0.4, it.timeMin / speed);
+  const hpMult = Math.max(0.25, 1 - tech / 1400 - (state.upgrades.techGuide - 1) * 0.05);
+  const hpPerUnit = Math.max(0.5, it.hpCost * hpMult);
+  const greatChance = Math.min(0.48, 0.04 + (state.upgrades.cauldron - 1) * 0.045 + tech / 4000);
+  const maxBatch = Math.min(999, Math.floor(8 + tech * 0.75 + (state.upgrades.forge - 1) * 14));
+  const canUnlock = !it.craftFrom || it.freeCraft || (srcSold >= 200 && tech >= it.minTech) || (tech >= it.minTech + 120 && srcSold >= 100);
+  return { needPerUnit, timePerUnit, hpPerUnit, greatChance, maxBatch, canUnlock, srcSold };
+}
+function shelfSynergy() {
+  const lim = state.upgrades.shelves;
+  const list = [];
+  for (let i = 0; i < lim; i++) {
+    const id = state.shelves[i];
+    if (id && ITEM_MAP[id]) list.push(ITEM_MAP[id]);
+  }
+  if (list.length === 0) return { mult: 0.5, label: "未陳列", badge: "50%" };
+  const cats = new Set(), ranks = new Set();
+  for (let i = 0; i < list.length; i++) { cats.add(list[i].cat); ranks.add(list[i].rank); }
+  let mult = 1; const tags = [];
+  if (cats.size === 1 && list.length >= 2) { mult *= 1.2; tags.push("同分類+20%"); }
+  if (ranks.size === 1 && list.length >= 2) { mult *= 1.18; tags.push("同階級+18%"); }
+  else if (ranks.has("下級") && ranks.has("上級")) { mult *= 0.8; tags.push("客層混在-20%"); }
+  else if (ranks.size >= 3) { mult *= 0.86; tags.push("階級混在-14%"); }
+  if (list.length === lim) { mult *= 1.12; tags.push("全棚+12%"); }
+  return { mult, label: tags.length ? tags.join("・") : "標準陳列", badge: `${Math.round(mult * 100)}%` };
+}
+function addLog(msg) {
+  state.logs.unshift(`[${state.day}日目] ${msg}`);
+  if (state.logs.length > 42) state.logs.length = 42;
+}
+function say(msg) { state.speech = msg; }
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById("stageToast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2300);
+}
+function gainExp(amt) {
+  state.exp += amt;
+  let up = 0;
+  while (state.exp >= 100) {
+    state.exp -= 100; state.level += 1; up += 1;
+    state.maxHpBonus += 6;
+    state.hp = Math.min(maxHp(), state.hp + 12);
+    state.popularity = clamp(state.popularity + 3, 0, 100);
+    state.techLevel = Math.min(techCap(), Number((state.techLevel + 4).toFixed(1)));
+  }
+  if (up > 0) {
+    addLog(`🎊 水準上昇！段階${state.level}に成長`);
+    showToast(`成長！ 店舗段階 ${state.level}`);
+    fxConfetti();
+  }
+}
+
+// ====================================================================
+// 5. スケーリング（PC 800x600 / スマホ縦 390x720）
+// ====================================================================
+function isPortraitMode() {
+  const root = document.getElementById("cabinetRoot");
+  return !!(root && root.classList.contains("is-portrait"));
+}
+function resizeStage() {
+  const scaler = document.getElementById("stageScaler");
+  const root = document.getElementById("cabinetRoot");
+  if (!scaler || !root) return;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 800;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 600;
+  const portrait = vw < 560 && vh >= vw * 0.95;
+  const wasPortrait = root.classList.contains("is-portrait");
+  root.classList.toggle("is-portrait", portrait);
+  const bw = portrait ? 390 : 800;
+  const bh = portrait ? 720 : 600;
+  const pad = portrait ? 4 : 10;
+  const scale = Math.max(0.32, Math.min((vw - pad) / bw, (vh - pad) / bh));
+  scaler.style.width = `${Math.floor(bw * scale)}px`;
+  scaler.style.height = `${Math.floor(bh * scale)}px`;
+  root.style.transform = `scale(${scale})`;
+  if (wasPortrait !== portrait && state.activeScreen !== "main") {
+    state.screenPage = 0;
+    renderPanel();
+  }
+}
+
+// ====================================================================
+// 6. 超軽量オンデマンド2D工房レンダラー（常時アニメなし・変化時のみ描画）
+// ====================================================================
+const CW = 320, CH = 220;
+const canvasEl = document.getElementById("displayCanvas");
+const ctx = canvasEl ? canvasEl.getContext("2d") : null;
+if (ctx) ctx.imageSmoothingEnabled = false;
+
+const bgCanvas = document.createElement("canvas");
+bgCanvas.width = CW;
+bgCanvas.height = CH;
+const bgCtx = bgCanvas.getContext("2d");
+if (bgCtx) bgCtx.imageSmoothingEnabled = false;
+
+const SHELF_POS = [[14,108],[264,108],[14,142],[264,142],[14,176],[264,176]];
+const CAT_COLORS = { potion:"#5ad878", food:"#f2a84b", life:"#8ab4f8", gift:"#e87ae0" };
+
+const Workshop = {
+  weather: "clear",
+  bgKey: "",
+  rafId: null,
+  lastTs: 0,
+  dirty: true,
+  rinaTimer: 0,
+  animalTimer: 0,
+  stationTimer: 0,
+  stationKind: "forge", // "forge" | "cauldron"
+  particles: [],
+  weatherDots: [],
+  advW: { x: 242, y: 158, sx: 242, sy: 158, tx: 242, ty: 158, moveT: 0, hopT: 0, col: "#c94a38", hair: "#4a2b18" },
+  advM: { x: 78, y: 162, sx: 78, sy: 162, tx: 78, ty: 162, moveT: 0, hopT: 0, col: "#3b6fb6", hair: "#d9b44a" }
+};
+
+function generateWeatherDots(w) {
+  Workshop.weatherDots.length = 0;
+  const cnt = w === "rain" ? 28 : w === "sakura" ? 18 : w === "fireflies" ? 14 : 0;
+  for (let i = 0; i < cnt; i++) {
+    Workshop.weatherDots.push({
+      x: Math.floor(((i * 73 + 19) % 310) + 5),
+      y: Math.floor(((i * 47 + 11) % 205) + 8),
+      sz: (i % 2) + 2
+    });
+  }
+}
+
+function setWeather(w) {
+  Workshop.weather = w || "clear";
+  generateWeatherDots(Workshop.weather);
+  Workshop.bgKey = ""; // 背景キャッシュ再生成を促す
+  if (w === "sakura") {
+    for (let i = 0; i < 8; i++) {
+      spawnParticle(30 + Math.random() * 260, 15 + Math.random() * 50, "#ffb7d5", 16 + Math.random() * 14, 28 + Math.random() * 22, 0.75, 3, "confetti");
+    }
+  } else if (w === "fireflies") {
+    for (let i = 0; i < 8; i++) {
+      spawnParticle(30 + Math.random() * 260, 40 + Math.random() * 140, "#d7ff5a", (Math.random() - 0.5) * 20, -10 - Math.random() * 15, 0.8, 3, "confetti");
+    }
+  }
+  requestWorkshopDraw();
+}
+
+function ensureBgCanvas() {
+  const key = `${state.phase}_${Workshop.weather}`;
+  if (Workshop.bgKey === key || !bgCtx) return;
+  Workshop.bgKey = key;
+
+  const night = state.phase === "night";
+  const prep = state.phase === "prep";
+
+  // 壁・レンガ目地
+  bgCtx.fillStyle = night ? "#4a3c36" : "#6b5446";
+  bgCtx.fillRect(0, 0, CW, 94);
+  bgCtx.fillStyle = "rgba(0,0,0,0.12)";
+  for (let y = 16; y < 90; y += 12) {
+    for (let x = (y % 24 ? 8 : 0); x < CW; x += 28) bgCtx.fillRect(x, y, 24, 2);
+  }
+
+  // 窓
+  bgCtx.fillStyle = "#3a2113"; bgCtx.fillRect(126, 22, 68, 38);
+  bgCtx.fillStyle = night ? "#222b4d" : prep ? "#f5c592" : "#9cd8ff";
+  bgCtx.fillRect(130, 26, 60, 30);
+  bgCtx.fillStyle = "#3a2113";
+  bgCtx.fillRect(159, 26, 2, 30);
+  bgCtx.fillRect(130, 40, 60, 2);
+
+  // 床・木目
+  bgCtx.fillStyle = night ? "#6e4d33" : "#9a6d46";
+  bgCtx.fillRect(0, 94, CW, CH - 94);
+  bgCtx.fillStyle = "rgba(48,24,10,0.16)";
+  for (let y = 106; y < CH; y += 14) bgCtx.fillRect(0, y, CW, 1.5);
+
+  // 左：錬金大釜本体
+  bgCtx.fillStyle = "rgba(90,235,140,0.16)";
+  bgCtx.beginPath(); bgCtx.arc(64, 84, 21, 0, 6.28); bgCtx.fill();
+  bgCtx.fillStyle = "#2f323b";
+  bgCtx.beginPath(); bgCtx.arc(64, 86, 14, 0, 6.28); bgCtx.fill();
+  bgCtx.fillStyle = "#5ce68a";
+  bgCtx.beginPath(); bgCtx.ellipse(64, 77, 11, 4.5, 0, 0, 6.28); bgCtx.fill();
+
+  // 右：鍛冶炉本体
+  bgCtx.fillStyle = "#4c484a"; bgCtx.fillRect(236, 56, 40, 38);
+  bgCtx.fillStyle = "#221917"; bgCtx.fillRect(244, 68, 24, 20);
+  bgCtx.fillStyle = "rgba(255,140,40,0.75)";
+  bgCtx.beginPath(); bgCtx.arc(256, 82, 8, 0, 6.28); bgCtx.fill();
+  bgCtx.fillStyle = "#fff09a";
+  bgCtx.beginPath(); bgCtx.arc(256, 83, 4, 0, 6.28); bgCtx.fill();
+
+  // 中央カウンター
+  bgCtx.fillStyle = "#4e2b15"; bgCtx.fillRect(114, 98, 92, 22);
+  bgCtx.fillStyle = "#b8844c"; bgCtx.fillRect(116, 100, 88, 8);
+  bgCtx.fillStyle = "#7c4b27"; bgCtx.fillRect(116, 108, 88, 10);
+
+  // 静的な天候風景
+  if (Workshop.weather === "sunny") {
+    bgCtx.fillStyle = "rgba(255,240,180,0.14)";
+    bgCtx.beginPath(); bgCtx.moveTo(40,0); bgCtx.lineTo(130,0); bgCtx.lineTo(220,CH); bgCtx.lineTo(110,CH); bgCtx.fill();
+  } else if (Workshop.weather === "rain") {
+    bgCtx.strokeStyle = "rgba(180,220,255,0.45)";
+    bgCtx.lineWidth = 1;
+    bgCtx.beginPath();
+    for (let i = 0; i < Workshop.weatherDots.length; i++) {
+      const w = Workshop.weatherDots[i];
+      bgCtx.moveTo(w.x, w.y); bgCtx.lineTo(w.x - 3, w.y + 9);
+    }
+    bgCtx.stroke();
+  } else if (Workshop.weather === "sakura") {
+    bgCtx.fillStyle = "#ffb7d5";
+    for (let i = 0; i < Workshop.weatherDots.length; i++) {
+      const w = Workshop.weatherDots[i];
+      bgCtx.fillRect(w.x, w.y, 3, 2);
+    }
+  } else if (Workshop.weather === "fireflies") {
+    bgCtx.fillStyle = "rgba(215,255,90,0.75)";
+    for (let i = 0; i < Workshop.weatherDots.length; i++) {
+      const w = Workshop.weatherDots[i];
+      bgCtx.fillRect(w.x, w.y, w.sz, w.sz);
+    }
+  }
+}
+
+function spawnParticle(x, y, col, vx, vy, life, sz, kind) {
+  if (Workshop.particles.length > 56) Workshop.particles.shift();
+  Workshop.particles.push({ x, y, col, vx, vy, life, max: life, sz, kind });
+}
+
+function triggerAdvStep(adv, tx, ty) {
+  adv.sx = adv.x; adv.sy = adv.y;
+  adv.tx = tx; adv.ty = ty;
+  adv.moveT = 0.34;
+  adv.hopT = 0.34;
+}
+
+function fxCoinBurst(cx = 160, cy = 108, big = false, shelfIdx = -1) {
+  const cnt = big ? 12 : 7;
+  for (let i = 0; i < cnt; i++) {
+    const ag = Math.random() * 6.28, sp = 28 + Math.random() * 44;
+    spawnParticle(cx, cy, i % 2 ? "#ffe066" : "#fff6c4", Math.cos(ag) * sp, Math.sin(ag) * sp - 34, 0.65, big ? 4 : 3, "coin");
+  }
+  Workshop.rinaTimer = 0.36;
+  // 売れた棚の方向へ客がサッと寄って反応する
+  if (shelfIdx >= 0) {
+    const isLeft = shelfIdx % 2 === 0;
+    const adv = isLeft ? Workshop.advM : Workshop.advW;
+    const targetX = isLeft ? (90 + Math.floor(Math.random() * 46)) : (184 + Math.floor(Math.random() * 46));
+    const targetY = 132 + Math.floor(shelfIdx / 2) * 16 + Math.floor(Math.random() * 10);
+    triggerAdvStep(adv, targetX, targetY);
+  } else {
+    triggerAdvStep(Math.random() < 0.5 ? Workshop.advW : Workshop.advM, 134 + Math.random() * 52, 134 + Math.random() * 14);
+  }
+  startAnimLoop();
+}
+
+function fxSpark(isForge = true) {
+  const cx = isForge ? 256 : 64, cy = 78, col = isForge ? "#ff9a3c" : "#72e88a";
+  for (let i = 0; i < 10; i++) {
+    const ag = Math.random() * 6.28, sp = 24 + Math.random() * 40;
+    spawnParticle(cx, cy, i % 3 ? "#fff4b8" : col, Math.cos(ag) * sp, Math.sin(ag) * sp - 24, 0.58, 3, "spark");
+  }
+  Workshop.rinaTimer = 0.36;
+  Workshop.stationTimer = 0.48;
+  Workshop.stationKind = isForge ? "forge" : "cauldron";
+  if (!isForge) Workshop.animalTimer = 0.38;
+  startAnimLoop();
+}
+
+function fxConfetti() {
+  const cols = ["#ff5964", "#ffe066", "#5ad84a", "#4cc9f0", "#f53cd1"];
+  for (let i = 0; i < 22; i++) {
+    spawnParticle(40 + Math.random() * 240, 20 + Math.random() * 40, cols[i % cols.length], (Math.random() - 0.5) * 40, 24 + Math.random() * 46, 1.05, 3, "confetti");
+  }
+  Workshop.rinaTimer = 0.45;
+  Workshop.animalTimer = 0.45;
+  startAnimLoop();
+}
+
+function drawChibi(x, y, bodyCol, hairCol, bob, isRina) {
+  if (!ctx) return;
+  const rx = Math.round(x), ry = Math.round(y), by = Math.round(ry - bob);
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath(); ctx.ellipse(rx, ry + 11, 8, 3.5, 0, 0, 6.28); ctx.fill();
+  ctx.fillStyle = bodyCol; ctx.fillRect(rx - 6, by - 2, 12, 11);
+  if (isRina) { ctx.fillStyle = "#faf0dd"; ctx.fillRect(rx - 4, by + 1, 8, 7); }
+  ctx.fillStyle = "#f7d5b5"; ctx.fillRect(rx - 5, by - 11, 10, 9);
+  ctx.fillStyle = hairCol;
+  ctx.fillRect(rx - 6, by - 13, 12, 4);
+  ctx.fillRect(rx - 6, by - 10, 2, 5);
+  ctx.fillRect(rx + 4, by - 10, 2, 5);
+  ctx.fillStyle = "#2a160c";
+  ctx.fillRect(rx - 3, by - 7, 2, 2);
+  ctx.fillRect(rx + 1, by - 7, 2, 2);
+}
+
+function drawWorkshopFrame() {
+  if (!ctx) return;
+  ensureBgCanvas();
+  ctx.drawImage(bgCanvas, 0, 0);
+
+  // 加工・変化時の炉/大釜フラッシュ
+  if (Workshop.stationTimer > 0) {
+    const a = clamp(Workshop.stationTimer / 0.48, 0, 1);
+    ctx.globalAlpha = a * 0.65;
+    ctx.fillStyle = Workshop.stationKind === "forge" ? "#ffad42" : "#74ff9e";
+    ctx.beginPath();
+    ctx.arc(Workshop.stationKind === "forge" ? 256 : 64, 80, 24, 0, 6.28);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // 陳列棚（最大6棚：状態変化を反映）
+  const maxS = Math.min(6, state.upgrades.shelves);
+  for (let i = 0; i < maxS; i++) {
+    const pos = SHELF_POS[i];
+    const id = state.shelves[i];
+    const it = id ? ITEM_MAP[id] : null;
+    ctx.fillStyle = "#5a341b"; ctx.fillRect(pos[0], pos[1], 42, 22);
+    ctx.fillStyle = "#8a5832"; ctx.fillRect(pos[0] + 2, pos[1] + 2, 38, 18);
+    if (it && state.inv[id] > 0) {
+      ctx.fillStyle = CAT_COLORS[it.cat] || "#e87ae0";
+      ctx.fillRect(pos[0] + 6, pos[1] + 6, 10, 10);
+      if (state.inv[id] >= 5) ctx.fillRect(pos[0] + 22, pos[1] + 6, 10, 10);
+    }
+  }
+
+  // 店主リナ（普段は静止、変化時だけ少し跳ねる）
+  const rinaBob = Workshop.rinaTimer > 0 ? Math.sin((Workshop.rinaTimer / 0.36) * Math.PI) * 5 : 0;
+  drawChibi(160, 94, "#b83b3b", "#5e331f", rinaBob, true);
+
+  // 飼育動物（ループでカウントし配列生成ゼロ）
+  let ownedActive = 0;
+  for (let i = 0; i < ANIMALS.length; i++) {
+    const a = state.animals[ANIMALS[i].key];
+    if (a && a.count > 0 && a.active) ownedActive++;
+  }
+  const animalBob = Workshop.animalTimer > 0 ? Math.sin((Workshop.animalTimer / 0.4) * Math.PI) * 5 : 0;
+  const drawAnimalCnt = Math.min(3, ownedActive);
+  for (let i = 0; i < drawAnimalCnt; i++) {
+    const sx = 94 + i * 66;
+    const sy = Math.round(186 - animalBob);
+    ctx.fillStyle = "#66d9ef";
+    ctx.beginPath(); ctx.arc(sx, sy, 6, Math.PI, 0); ctx.fillRect(sx - 6, sy, 12, 4); ctx.fill();
+    ctx.fillStyle = "#1a1a2e";
+    ctx.fillRect(sx - 3, sy - 2, 1.5, 1.5);
+    ctx.fillRect(sx + 1.5, sy - 2, 1.5, 1.5);
+  }
+
+  // 冒険者客（配列生成・ソートなしでY順描画）
+  const wBob = Workshop.advW.hopT > 0 ? Math.sin((Workshop.advW.hopT / 0.34) * Math.PI) * 3.5 : 0;
+  const mBob = Workshop.advM.hopT > 0 ? Math.sin((Workshop.advM.hopT / 0.34) * Math.PI) * 3.5 : 0;
+  if (Workshop.advW.y <= Workshop.advM.y) {
+    drawChibi(Workshop.advW.x, Workshop.advW.y, Workshop.advW.col, Workshop.advW.hair, wBob, false);
+    drawChibi(Workshop.advM.x, Workshop.advM.y, Workshop.advM.col, Workshop.advM.hair, mBob, false);
+  } else {
+    drawChibi(Workshop.advM.x, Workshop.advM.y, Workshop.advM.col, Workshop.advM.hair, mBob, false);
+    drawChibi(Workshop.advW.x, Workshop.advW.y, Workshop.advW.col, Workshop.advW.hair, wBob, false);
+  }
+
+  // 夜フェーズ暗転
+  if (state.phase === "night") {
+    ctx.fillStyle = "rgba(16,18,46,0.28)";
+    ctx.fillRect(0, 0, CW, CH);
+  }
+
+  // パーティクル（発生中のみ）
+  for (let i = 0; i < Workshop.particles.length; i++) {
+    const p = Workshop.particles[i];
+    ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+    ctx.fillStyle = p.col;
+    if (p.kind === "coin") { ctx.beginPath(); ctx.arc(p.x, p.y, p.sz, 0, 6.28); ctx.fill(); }
+    else ctx.fillRect(p.x - p.sz / 2, p.y - p.sz / 2, p.sz, p.sz);
+  }
+  ctx.globalAlpha = 1;
+  Workshop.dirty = false;
+}
+
+function updateAdvMotion(adv, dt) {
+  let active = false;
+  if (adv.moveT > 0) {
+    adv.moveT = Math.max(0, adv.moveT - dt);
+    const t = 1 - adv.moveT / 0.34;
+    adv.x = adv.sx + (adv.tx - adv.sx) * t;
+    adv.y = adv.sy + (adv.ty - adv.sy) * t;
+    active = true;
+  }
+  if (adv.hopT > 0) {
+    adv.hopT = Math.max(0, adv.hopT - dt);
+    active = true;
+  }
+  return active;
+}
+
+function animStep(ts) {
+  if (!Workshop.lastTs) Workshop.lastTs = ts;
+  const dt = Math.min(0.05, Math.max(0.001, (ts - Workshop.lastTs) / 1000));
+  Workshop.lastTs = ts;
+
+  let hasMotion = false;
+  if (Workshop.rinaTimer > 0) { Workshop.rinaTimer = Math.max(0, Workshop.rinaTimer - dt); hasMotion = true; }
+  if (Workshop.animalTimer > 0) { Workshop.animalTimer = Math.max(0, Workshop.animalTimer - dt); hasMotion = true; }
+  if (Workshop.stationTimer > 0) { Workshop.stationTimer = Math.max(0, Workshop.stationTimer - dt); hasMotion = true; }
+  if (updateAdvMotion(Workshop.advW, dt)) hasMotion = true;
+  if (updateAdvMotion(Workshop.advM, dt)) hasMotion = true;
+
+  for (let i = Workshop.particles.length - 1; i >= 0; i--) {
+    const p = Workshop.particles[i];
+    p.life -= dt;
+    if (p.life <= 0) { Workshop.particles.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.kind === "coin" || p.kind === "spark") p.vy += 95 * dt;
+    hasMotion = true;
+  }
+
+  drawWorkshopFrame();
+
+  if (hasMotion || Workshop.dirty) {
+    Workshop.rafId = requestAnimationFrame(animStep);
+  } else {
+    Workshop.rafId = null;
+    Workshop.lastTs = 0;
+  }
+}
+
+function startAnimLoop() {
+  Workshop.dirty = true;
+  if (!Workshop.rafId) {
+    Workshop.lastTs = 0;
+    Workshop.rafId = requestAnimationFrame(animStep);
+  }
+}
+
+function stopAnimLoop() {
+  if (Workshop.rafId) {
+    cancelAnimationFrame(Workshop.rafId);
+    Workshop.rafId = null;
+  }
+  Workshop.lastTs = 0;
+  Workshop.particles.length = 0;
+  Workshop.rinaTimer = 0;
+  Workshop.animalTimer = 0;
+  Workshop.stationTimer = 0;
+  Workshop.advW.moveT = 0; Workshop.advW.hopT = 0;
+  Workshop.advM.moveT = 0; Workshop.advM.hopT = 0;
+}
+
+function requestWorkshopDraw() {
+  Workshop.dirty = true;
+  if (!Workshop.rafId) drawWorkshopFrame();
+}
+
+// ====================================================================
+// 7. ゲーム進行・経営ロジック
+// ====================================================================
+function startOpenTimer() {
+  stopOpenTimer();
+  if (state.phase !== "open") return;
+  lastOpenTs = performance.now();
+  openIntervalId = setInterval(stepOpenPhase, 100);
+}
+
+function stopOpenTimer() {
+  if (openIntervalId !== null) {
+    clearInterval(openIntervalId);
+    openIntervalId = null;
+  }
+}
+
+function clearAutoTimer() {
+  if (autoNextTimer !== null) {
+    clearTimeout(autoNextTimer);
+    autoNextTimer = null;
+  }
+}
+
+function openShop() {
+  if (state.phase !== "prep") return;
+  clearAutoTimer();
+  state.phase = "open"; state.openProgress = 0; openTickAcc = 0;
+  say("いらっしゃいませ！本日十時より開店しました。並べた棚の売れ行きを見守りましょう！");
+  showToast("10:00 開店しました！");
+  renderAll();
+  requestWorkshopDraw();
+  saveState();
+  startOpenTimer();
+}
+
+function sellTick(manual = false) {
+  const active = [];
+  const lim = state.upgrades.shelves;
+  for (let i = 0; i < lim; i++) {
+    const id = state.shelves[i];
+    if (id && (state.inv[id] || 0) > 0) active.push({ id, idx: i });
+  }
+  const syn = shelfSynergy();
+  if (active.length === 0) {
+    state.popularity = clamp(state.popularity - 1.5, 0, 100);
+    if (manual) {
+      say("棚が空っぽのままだとお客様が帰ってしまうわ。棚板をタップして商品を並べてね！");
+      showToast("売り棚が空です！");
+    }
+    return false;
+  }
+  const catBoost = state.animals.cat.active ? state.animals.cat.count * 0.08 : 0;
+  const fever = state.popularity >= 88 ? 1.45 : 1;
+  const dirtMult = clamp(1 - state.dirt / 160, 0.42, 1);
+  const baseMult = (0.78 + state.popularity / 105 + catBoost) * syn.mult * fever * dirtMult;
+  const rounds = (state.popularity >= 88 || manual) ? 2 : 1;
+  let revenue = 0, qtySum = 0, lastName = "", lastShelfIdx = -1;
+  for (let r = 0; r < rounds; r++) {
+    const pick = active[Math.floor(Math.random() * active.length)];
+    const it = ITEM_MAP[pick.id];
+    const topBonus = pick.idx === 0 ? 1.25 : 1;
+    const qty = Math.min(state.inv[pick.id], Math.max(1, Math.round((it.demand * 0.11 + 1) * baseMult * topBonus * (0.65 + Math.random() * 0.6))));
+    if (qty <= 0) continue;
+    const prev = state.sold[pick.id] || 0;
+    state.inv[pick.id] -= qty;
+    state.sold[pick.id] = prev + qty;
+    if (prev < 100 && state.sold[pick.id] >= 100) addLog(`🎉 ${it.name} 100個販売達成！定期発注解放`);
+    if (prev < 200 && state.sold[pick.id] >= 200) addLog(`⚒️ ${it.name} 200個販売達成！上位加工解放`);
+    if (prev < 500 && state.sold[pick.id] >= 500) addLog(`⚡ ${it.name} 500個達成！素材1個加工へ効率化`);
+    if (prev < 999 && state.sold[pick.id] >= 999) addLog(`👑 ${it.name} 999個制覇！図鑑ルート発注解放`);
+    const price = Math.round(qty * it.sellPrice * (1 + Math.min(0.25, state.techLevel / 3000)));
+    state.cash += price; state.monthProfit += price;
+    revenue += price; qtySum += qty; lastName = it.name; lastShelfIdx = pick.idx;
+  }
+  if (qtySum > 0) {
+    state.dirt = clamp(Number((state.dirt + Math.max(0.2, qtySum * 0.42 - state.upgrades.ward * 0.2)).toFixed(1)), 0, 100);
+    state.popularity = clamp(Number((state.popularity + (0.75 + (state.upgrades.ward - 1) * 0.18) * syn.mult - (state.dirt > 65 ? 1.2 : 0)).toFixed(1)), 0, 100);
+    gainExp(Math.min(18, Math.max(2, Math.round(qtySum * 0.6))));
+    fxCoinBurst(160 + (Math.random() - 0.5) * 30, 104, manual, lastShelfIdx);
+    if (manual) {
+      say(`${lastName}など合計${qtySum}個お買い上げ！ ＋${revenue.toLocaleString()}金の売上よ！`);
+      addLog(`臨時接客: ${lastName}など ${qtySum}個 (+${revenue.toLocaleString()}金)`);
+      showToast(`+${revenue.toLocaleString()}金 (${lastName} ${qtySum}個)`);
+    }
+    return true;
+  }
+  return false;
+}
+
+function maybeDayEvent() {
+  if (state.autoMode === 2 || state.pendingEvent || state.activeScreen === "event") return;
+  const stocked = [];
+  const lim = state.upgrades.shelves;
+  for (let i = 0; i < lim; i++) {
+    const id = state.shelves[i];
+    if (id && (state.inv[id] || 0) > 2) stocked.push(id);
+  }
+  if (stocked.length === 0) return;
+  const r = Math.random();
+  if (r < 0.55) {
+    const id = stocked[Math.floor(Math.random() * stocked.length)];
+    const qty = Math.min(state.inv[id], Math.max(2, Math.floor(Math.random() * 5) + 2));
+    state.pendingEvent = { kind: "negotiate", itemId: id, qty, listPrice: qty * ITEM_MAP[id].sellPrice };
+    state.activeScreen = "event";
+    say(`お客様が「${ITEM_MAP[id].name}」${qty}個で値段交渉をしたいみたいよ！`);
+    renderAll();
+  } else if (r < 0.85) {
+    const pool = ["iron_ore", "herb", "magic_lamp", "ivory", "calm_herb"];
+    const id = pool[Math.floor(Math.random() * pool.length)];
+    const dealPrice = Math.max(50, Math.round(ITEM_MAP[id].sellPrice * 0.58 * 10));
+    const mapDungeon = DUNGEONS.find(d => !state.unlockedDungeons.includes(d.id) && d.mapCost) || null;
+    state.pendingEvent = { kind: "peddler", offerId: id, qty: 10, dealPrice, duelNum: Math.floor(Math.random() * 9) + 1, mapDungeon };
+    state.activeScreen = "event";
+    say("怪しい行商人「シバ」が店先に現れたわ！話を聞いてみる？");
+    renderAll();
+  }
+}
+
+function maybeNightEvent() {
+  if (state.autoMode === 2 || state.pendingEvent) return;
+  if (calendarInfo().isLotteryDay) {
+    state.pendingEvent = { kind: "lottery" };
+    state.activeScreen = "event";
+    say("宝くじ屋の訪問よ！明日の30日抽選に向けて「月末ジャンボ宝くじ」はどう？");
+    renderAll(); return;
+  }
+  const r = Math.random();
+  if (r < 0.4) {
+    const pool = ["iron_sword", "ward_scent", "heal_med", "port_wine", "rust_coin"];
+    const rewardId = pool[Math.floor(Math.random() * pool.length)];
+    state.pendingEvent = { kind: "chest", card: Math.floor(Math.random() * 11) + 2, rewardId, qty: 24 + Math.floor(Math.random() * 18) };
+    state.activeScreen = "event";
+    say("探索士リーネが「大小勝負に勝てば宝箱の中身を全部あげる！」と持ちかけてきたわ！");
+    renderAll();
+  } else if (r < 0.72) {
+    const pool = ["wheat_flour", "spring_water", "herb", "fresh_milk", "summer_fish"];
+    const itemId = pool[Math.floor(Math.random() * pool.length)];
+    state.pendingEvent = { kind: "share", itemId, qty: 20 + Math.floor(Math.random() * 16) };
+    state.activeScreen = "event";
+    say(`近所のヤヨイちゃんが「お裾分けよ！」と ${ITEM_MAP[itemId].name} を持ってきてくれたわ！`);
+    renderAll();
+  }
+}
+
+function stepOpenPhase() {
+  if (state.phase !== "open") { stopOpenTimer(); return; }
+  const now = performance.now();
+  const dt = Math.min(0.25, Math.max(0.01, (now - lastOpenTs) / 1000));
+  lastOpenTs = now;
+
+  const spd = state.autoMode === 2 ? Math.max(4, state.speedMult * 2) : state.speedMult;
+  const prevClock = clockText();
+  state.openProgress += dt / (14 / spd);
+  openTickAcc += dt * spd;
+
+  if (openTickAcc >= 1.45) {
+    openTickAcc -= 1.45;
+    const soldAny = sellTick(false);
+    const guard = (state.animals.dog.active ? state.animals.dog.count * 2 : 0) + state.upgrades.ward;
+    let stolen = false;
+    if (Math.random() < 0.08 && guard < 5) {
+      const keys = Object.keys(state.inv).filter(k => state.inv[k] > 3);
+      if (keys.length && Math.random() < 0.42) {
+        const k = keys[Math.floor(Math.random() * keys.length)];
+        const loss = Math.min(state.inv[k], 2);
+        state.inv[k] -= loss;
+        addLog(`⚠️ 盗難: ${ITEM_MAP[k].name} ${loss}個（番犬・結界で防御）`);
+        stolen = true;
+      }
+    } else if (Math.random() < 0.14 && state.openProgress > 0.2 && state.openProgress < 0.85) {
+      maybeDayEvent();
+    }
+
+    if (soldAny || stolen) {
+      renderShelves();
+      renderHud();
+      if (state.activeScreen === "main") renderPanel();
+    } else {
+      renderHud();
+      if (state.activeScreen === "main") renderPanel();
+    }
+  } else {
+    const newClock = clockText();
+    if (newClock !== prevClock && hudEls.clock) hudEls.clock.textContent = newClock;
+  }
+
+  if (state.openProgress >= 1) {
+    state.openProgress = 1;
+    state.phase = "night";
+    stopOpenTimer();
+    if (state.popularity >= 88) {
+      fxConfetti();
+      say("閉店の時間ね。大人気フィーバーで大盛況！夜は加工や探索を済ませましょう。");
+      addLog("🔥 大人気フィーバー状態！");
+    } else {
+      say("閉店の時間ね。夜の一括加工や探索を終えたら「進行」で翌朝よ。");
+    }
+    addLog("18:00 閉店！夜フェーズへ。");
+    showToast("18:00 閉店！夜の仕込み時間");
+    maybeNightEvent();
+    renderAll();
+    requestWorkshopDraw();
+    saveState();
+    if (state.autoMode > 0 && !state.pendingEvent) {
+      clearAutoTimer();
+      autoNextTimer = setTimeout(() => {
+        if (state.phase === "night" && state.autoMode > 0 && !state.pendingEvent) nextDay();
+      }, state.autoMode === 2 ? 120 : 450);
+    }
+  }
+}
+
+function craftItem(id, reqQty, silent = false) {
+  const it = ITEM_MAP[id];
+  if (!it || !it.craftFrom) return { made: 0, bonus: 0 };
+  const sp = craftSpec(it);
+  if (!sp.canUnlock) {
+    if (!silent) { say(`${it.name}は素材売買200個と技術力${it.minTech}で解放されるわ。`); showToast("未解放のレシピです"); }
+    return { made: 0, bonus: 0 };
+  }
+  const have = state.inv[it.craftFrom] || 0;
+  const qty = Math.min(reqQty, sp.maxBatch, Math.floor(have / sp.needPerUnit), Math.floor(state.nightMinLeft / sp.timePerUnit), Math.floor(state.hp / sp.hpPerUnit));
+  if (qty <= 0) {
+    if (!silent) {
+      const reason = have < sp.needPerUnit ? "素材不足" : state.hp < sp.hpPerUnit ? "体力不足（食事ボタンで回復）" : "夜時間不足";
+      say(`むむっ、${reason}で ${it.name} を作れないみたい。`); showToast(`加工不可: ${reason}`);
+    }
+    return { made: 0, bonus: 0 };
+  }
+  state.inv[it.craftFrom] -= qty * sp.needPerUnit;
+  const bonus = Math.random() < sp.greatChance ? Math.max(1, Math.floor(qty * 0.3)) : 0;
+  const made = qty + bonus;
+  state.inv[id] = (state.inv[id] || 0) + made;
+  state.hp = Math.max(0, Number((state.hp - qty * sp.hpPerUnit).toFixed(1)));
+  state.nightMinLeft = Math.max(0, Number((state.nightMinLeft - qty * sp.timePerUnit).toFixed(1)));
+  state.techLevel = Math.min(techCap(), Number((state.techLevel + (0.35 + (state.upgrades.forge - 1) * 0.14) * Math.sqrt(qty)).toFixed(1)));
+  gainExp(Math.min(24, Math.max(3, Math.round(qty * 0.9))));
+  if (!silent) {
+    fxSpark(it.cat === "life");
+    const btxt = bonus > 0 ? `（大成功 +${bonus}個！）` : "";
+    say(`${it.name} を一気に ${made}個 仕上げたわ！${btxt}`);
+    addLog(`⚒️ 一括加工: ${it.name} ${made}個${btxt}`);
+    showToast(`${it.name} ${made}個 生産${btxt}`);
+    renderAll(); saveState();
+  }
+  return { made, bonus };
+}
+
+function nextDay() {
+  if (state.phase !== "night") return;
+  clearAutoTimer();
+  state.pendingEvent = null;
+  const lim = autoCraftLimit();
+  if (lim > 0) {
+    for (const id of state.autoCraftQueue.slice(0, lim)) {
+      const it = ITEM_MAP[id]; if (!it) continue;
+      const res = craftItem(id, craftSpec(it).maxBatch, true);
+      if (res.made > 0) addLog(`🤖 夜間自動加工: ${it.name} ${res.made}個`);
+    }
+  }
+  // 弟子アルト
+  if (state.partnerAction === "clean") { state.dirt = Math.max(0, Math.round(state.dirt * 0.45)); addLog("🧹 アルトが閉店後の店舗を清掃"); }
+  else if (state.partnerAction === "flyer") { state.popularity = clamp(state.popularity + 8, 0, 100); addLog("📣 アルトが客寄せ（人気 +8）"); }
+  else if (state.partnerAction === "rest") { const rec = Math.round(maxHp() * 0.25); state.hp = Math.min(maxHp(), state.hp + rec); addLog(`💆 アルトの労りで体力 +${rec}`); }
+  else if (state.partnerAction === "scavenge") { const p = ["herb","iron_ore","wheat_flour","summer_fish"][state.day % 4]; state.inv[p] += 7; addLog(`🎒 アルトが ${ITEM_MAP[p].name} 7個を入手`); }
+  else if (state.partnerAction === "coin") { const g = 70 + state.upgrades.shelves * 10; state.cash += g; addLog(`🪙 アルトが小銭稼ぎ (+${g}金)`); }
+  else if (state.partnerAction === "develop") { state.techLevel = Math.min(techCap(), Number((state.techLevel + 2.5).toFixed(1))); state.inv.rust_coin += 2; addLog("🧪 アルトの商品研究で技術上昇＆錆びた硬貨+2"); }
+
+  // 冒険者帰還
+  for (const key of ["warrior", "mage"]) {
+    const adv = state.adventurers[key];
+    if (!adv.dispatched) continue;
+    adv.dispatched = false;
+    const dng = DUNGEONS.find(x => x.id === adv.dungeonId) || DUNGEONS[0];
+    const pool = ITEMS.filter(it => it.dungeonMin <= dng.id && it.id !== "junk" && (key === "warrior" ? (it.cat === "food" || it.cat === "life") : (it.cat === "potion" || it.cat === "gift")));
+    const loot = pool[Math.floor(Math.random() * pool.length)] || ITEMS[0];
+    const qty = Math.round(dng.baseYield + adv.lv * dng.bonusYield * 0.35 + (state.upgrades.guild - 1) * 2);
+    const hurtProb = Math.max(0.02, (dng.recLv - adv.lv) * 0.015 + 0.14 - (state.upgrades.guild - 1) * 0.02);
+    adv.lv += 1;
+    if (Math.random() < hurtProb) {
+      const fee = Math.round(dng.fee * (key === "mage" ? 0.65 : 0.5));
+      state.cash -= fee; const q = Math.max(2, Math.floor(qty * 0.5)); state.inv[loot.id] += q;
+      addLog(`🩹 ${adv.name}負傷帰還 (-${fee}金) / ${loot.name} ${q}個`);
+    } else {
+      state.inv[loot.id] += qty;
+      addLog(`🗺️ ${adv.name}帰還: ${loot.name} ${qty}個（位${adv.lv}）`);
+    }
+  }
+
+  if (state.dirt <= 15) state.monthCleanDays += 1;
+  if (state.flyerCooldown > 0) state.flyerCooldown -= 1;
+  state.day += 1; state.phase = "prep"; state.nightMinLeft = 360;
+  state.hp = Math.min(maxHp(), state.hp + Math.round(25 + (state.upgrades.kitchen - 1) * 16));
+
+  // 動物生産
+  if (state.animals.rabbit.active && state.animals.rabbit.count > 0) state.dirt = Math.max(0, state.dirt - state.animals.rabbit.count * 12);
+  if (state.animals.chicken.active && state.animals.chicken.count > 0) { const c = state.animals.chicken.count; state.inv.wheat_flour += c * 2; state.cash += c * 25; addLog(`🐔 鶏: 小麦粉${c*2}個＋${c*25}金`); }
+  if (state.animals.cow.active && state.animals.cow.count > 0) { const c = state.animals.cow.count * 4; state.inv.fresh_milk += c; addLog(`🐄 乳牛: ミルク${c}個`); }
+  if (state.animals.sheep.active && state.animals.sheep.count > 0) { const c = state.animals.sheep.count * 4; state.inv.ish_wool += c; addLog(`🐑 羊: イシュワルド毛${c}個`); }
+  if (state.animals.elephant.active && state.animals.elephant.count > 0) { const c = state.animals.elephant.count * 3; state.inv.ivory += c; addLog(`🐘 白象: 白象の牙${c}個`); }
+
+  const cal = calendarInfo();
+  if (cal.dom % 10 === 0 && state.animals.horse.active && state.animals.horse.count > 0) {
+    const prize = state.animals.horse.count * 1800; state.bankDeposit += prize;
+    addLog(`🐎 競走馬賞金 +${prize.toLocaleString()}金（銀行預金へ）`);
+  }
+  // 定期発注
+  const wCap = warehouseCap();
+  let curInv = totalInv();
+  for (let i = 0; i < ITEMS.length; i++) {
+    const it = ITEMS[i];
+    const target = state.autoBuy[it.id] || 0;
+    if (target > 0 && (state.sold[it.id] || 0) >= 100 && it.buyPrice > 0) {
+      const unit = marketBuyPrice(it);
+      const q = Math.min(Math.max(0, target - (state.inv[it.id] || 0)), Math.max(0, wCap - curInv), Math.floor(Math.max(0, state.cash) / unit));
+      if (q > 0) { state.inv[it.id] += q; curInv += q; state.cash -= q * unit; state.monthProfit -= q * unit; }
+    }
+  }
+  if (state.loanRepayLeft > 0) { const r = Math.min(state.loanRepayLeft, 450); state.cash -= r; state.loanRepayLeft -= r; }
+  const upkeep = 45 + state.upgrades.shelves * 10 + state.upgrades.forge * 12;
+  state.cash -= upkeep; state.monthProfit -= upkeep;
+
+  let msg = `おはよう！${state.day}日目の朝よ。棚を整えて「進行」で開店しましょう。`;
+  if (!state.unlockedDungeons.includes(6) && state.townInvest >= 100000) {
+    state.unlockedDungeons.push(6); addLog("🗝️ 最深部「水色の塔」の地図を贈呈！");
+  }
+  if (cal.isTaxDay) {
+    const tax = Math.round(Math.max(0, state.monthProfit * 0.25));
+    const fromBank = Math.min(state.bankDeposit, tax);
+    state.bankDeposit -= fromBank; state.cash -= (tax - fromBank); state.monthProfit = 0;
+    let interest = 0;
+    if (state.debt > 0) { interest = Math.round(state.debt * 0.04); state.debt += interest; state.interestTotal += interest; }
+    msg = `25日決算！25%納税 -${tax.toLocaleString()}金 ／ 借金月利4% +${interest.toLocaleString()}金`;
+    addLog(`🏛️ ${msg}`); showToast(`25日決算: 納税-${tax.toLocaleString()}金`);
+  } else if (cal.isAwardDay) {
+    const wins = [];
+    if (state.lotteryTickets > 0) {
+      let win = 0;
+      if (Math.random() < Math.min(0.6, state.lotteryTickets / 550)) win = 30000;
+      else if (Math.random() < Math.min(0.8, state.lotteryTickets / 220)) win = 8000;
+      else if (Math.random() < Math.min(0.9, state.lotteryTickets / 80)) win = 2000;
+      else if (state.lotteryTickets >= 10) win = 500;
+      if (win > 0) { state.cash += win; wins.push(`宝くじ+${win.toLocaleString()}金`); }
+      state.lotteryTickets = 0;
+    }
+    if (state.monthCleanDays >= 18) { state.animals.rabbit.count += 1; wins.push("清掃賞(ホウキ兎+1)"); }
+    if (state.adventurers.warrior.dispatches + state.adventurers.mage.dispatches >= 8) { state.cash += 2500; wins.push("探索賞(+2,500金)"); }
+    if (state.guildPoints >= 25) { state.animals.horse.count += 1; wins.push("組合賞(競走馬+1)"); }
+    msg = wins.length ? `月末30日の商店街表彰！${wins.join("・")} を受賞！` : "月末30日ね。掃除・探索・組合点を積むと表彰で動物がもらえるわ。";
+    if (wins.length) { addLog(`🏆 ${msg}`); fxConfetti(); }
+    state.monthCleanDays = 0;
+  } else if (cal.isHerbMarket) { msg = "8の日の「薬草市」よ！薬品・名産が28%割引！"; }
+  else if (cal.isOreMarket) { msg = "9の日の「果実・鉱石市」よ！食品・生活素材が28%割引！"; }
+
+  say(msg);
+  renderAll();
+  requestWorkshopDraw();
+  saveState();
+  if (state.autoMode > 0 && state.phase === "prep") {
+    autoNextTimer = setTimeout(() => { if (state.phase === "prep" && state.autoMode > 0) openShop(); }, state.autoMode === 2 ? 100 : 400);
+  }
+}
+
+function autoSortShelves() {
+  const stocked = ITEMS.filter(it => (state.inv[it.id] || 0) > 0 && it.id !== "junk");
+  if (stocked.length === 0) { say("倉庫に並べられる在庫がありません。"); showToast("在庫がありません"); return; }
+  const groups = {};
+  for (let i = 0; i < stocked.length; i++) {
+    const it = stocked[i];
+    const k = `${it.cat}_${it.rank}`;
+    (groups[k] = groups[k] || []).push(it);
+  }
+  let best = stocked, bestScore = -1;
+  for (const arr of Object.values(groups)) {
+    let score = 0;
+    for (let i = 0; i < arr.length; i++) score += arr[i].sellPrice * Math.min(state.inv[arr[i].id], arr[i].demand);
+    if (arr.length >= 2) score *= 1.4;
+    if (score > bestScore) { bestScore = score; best = arr; }
+  }
+  best.sort((a, b) => b.sellPrice - a.sellPrice);
+  for (let i = 0; i < state.upgrades.shelves; i++) state.shelves[i] = best[i % best.length].id;
+  const syn = shelfSynergy();
+  say(`同分類・同階級で棚を最適整列したわ！売上倍率 ${syn.badge}（${syn.label}）よ！`);
+  showToast(`最適整列完了 (${syn.badge})`);
+  renderAll();
+  requestWorkshopDraw();
+  saveState();
+}
+
+function eatRecovery() {
+  const foods = ITEMS.filter(it => it.isFoodHp && (state.inv[it.id] || 0) > 0).sort((a, b) => b.isFoodHp - a.isFoodHp);
+  if (foods.length === 0) { say("手持ちに回復用の食品や薬草がないみたい。市場で仕入れてね。"); showToast("回復アイテムがありません"); return; }
+  const it = foods[0]; state.inv[it.id] -= 1;
+  state.hp = Math.min(maxHp(), state.hp + it.isFoodHp);
+  Workshop.rinaTimer = 0.35; startAnimLoop();
+  say(`${it.name} を使って体力が回復したわ！（${Math.round(state.hp)}/${maxHp()}）`);
+  addLog(`🍖 ${it.name} 消費（体力回復）`);
+  showToast(`${it.name} 消費: 体力 ${Math.round(state.hp)}`);
+  renderAll(); saveState();
+}
+
+function showAdvice() {
+  const cal = calendarInfo();
+  if (state.hp < 25) say("体力が減ってるわ！2D工房の右下「食事」ボタンで回復してね！");
+  else if (cal.daysToTax <= 3) say(`あと${cal.daysToTax}日で25日決算よ！純利益が赤字なら納税は0金で済むわ。`);
+  else if (state.phase === "prep") say("高い品は1番棚(注目棚)へ置くと売行+25%！「整列」で相性を揃えて「進行」よ！");
+  else if (state.phase === "night") say("夜は「加工」で200/500目標の仕込み、「探索」で冒険者を派遣してから「進行」よ！");
+  else say("2D工房内をタップ・クリックすると臨時接客できるわよ！設定から天候や速度も変更可能。");
+  state.activeScreen = "main";
+  renderAll();
+}
+
+// ====================================================================
+// 8. UIレンダリング（HUDキャッシュ＋棚/メイン画面の差分更新）
+// ====================================================================
+const elById = id => document.getElementById(id);
+
+const hudEls = {
+  badge: null, clock: null, fame: null, tech: null, proceed: null,
+  day: null, hp: null, fill: null, cmdBtns: null, miniBtns: null
+};
+function initHudCache() {
+  hudEls.badge = elById("shopOpenBadge");
+  hudEls.clock = elById("clockPill");
+  hudEls.fame = elById("fameVal");
+  hudEls.tech = elById("techCompactVal");
+  hudEls.proceed = elById("proceedBtn");
+  hudEls.day = elById("lifeDayText");
+  hudEls.hp = elById("lifeHpText");
+  hudEls.fill = elById("lifeFillBar");
+  hudEls.cmdBtns = Array.from(document.querySelectorAll("#cmdGrid button[data-cmd]"));
+  hudEls.miniBtns = Array.from(document.querySelectorAll("#miniBar button[data-mini]"));
+}
+
+const ACTIVE_CMD_MAP = {
+  action:"action", craft:"action", partner:"action", useitem:"action", explore:"action",
+  dex:"dex",
+  outing:"outing", market:"outing", build:"outing", bank:"outing", ranch:"outing",
+  special:"special", settings:"settings"
+};
+
+function renderHud() {
+  if (hudEls.badge) {
+    hudEls.badge.textContent = state.phase === "open" ? "営業中" : "閉店中";
+    hudEls.badge.classList.toggle("is-open", state.phase === "open");
+  }
+  if (hudEls.clock) hudEls.clock.textContent = clockText();
+  if (hudEls.fame) hudEls.fame.textContent = `${Math.round(state.popularity)}`;
+  if (hudEls.tech) hudEls.tech.textContent = `${Math.floor(state.techLevel)}`;
+  if (hudEls.proceed) hudEls.proceed.classList.toggle("is-ready-pulse", state.phase !== "open");
+
+  const activeCmd = ACTIVE_CMD_MAP[state.activeScreen] || null;
+  for (let i = 0; i < hudEls.cmdBtns.length; i++) {
+    const btn = hudEls.cmdBtns[i];
+    btn.classList.toggle("is-active", btn.dataset.cmd === activeCmd);
+  }
+  for (let i = 0; i < hudEls.miniBtns.length; i++) {
+    const btn = hudEls.miniBtns[i];
+    btn.classList.toggle("is-active", btn.dataset.mini === state.activeScreen);
+  }
+
+  const mhp = maxHp(), pct = clamp((state.hp / mhp) * 100, 0, 100);
+  if (hudEls.day) hudEls.day.textContent = `${state.day}日目`;
+  if (hudEls.hp) hudEls.hp.textContent = `${Math.round(state.hp)}/${mhp}`;
+  if (hudEls.fill) {
+    hudEls.fill.style.width = `${pct.toFixed(1)}%`;
+    hudEls.fill.classList.toggle("is-low", pct < 25);
+  }
+}
+
+// 商品棚の差分更新（DOM要素を1回だけ生成し、以後使い回す）
+let shelfPagerEl = null;
+const shelfRows = [];
+
+function initShelvesDom(wrap) {
+  let html = `<button type="button" id="shelfPagerBtn" class="plank-page-pill" style="display:none;"></button>`;
+  for (let i = 0; i < 8; i++) {
+    html += `<button type="button" class="plank-row">
+      <span class="plank-name"><span class="ico-dot"></span><span class="p-title"></span><span class="plank-auto-dot" style="display:none;">自動</span></span>
+      <span class="plank-right"><span class="plank-qty"></span><span class="plank-price-box"><span class="plank-sold-sub"></span><span class="p-price"></span></span></span>
+    </button>`;
+  }
+  wrap.innerHTML = html;
+  shelfPagerEl = elById("shelfPagerBtn");
+  const btns = wrap.querySelectorAll(".plank-row");
+  shelfRows.length = 0;
+  for (let i = 0; i < btns.length; i++) {
+    const b = btns[i];
+    shelfRows.push({
+      btn: b,
+      nameWrap: b.querySelector(".plank-name"),
+      ico: b.querySelector(".ico-dot"),
+      title: b.querySelector(".p-title"),
+      autoDot: b.querySelector(".plank-auto-dot"),
+      right: b.querySelector(".plank-right"),
+      qty: b.querySelector(".plank-qty"),
+      sold: b.querySelector(".plank-sold-sub"),
+      price: b.querySelector(".p-price")
+    });
+  }
+}
+
+function renderShelves() {
+  const wrap = elById("planksWrap");
+  if (!wrap) return;
+  if (shelfRows.length !== 8) initShelvesDom(wrap);
+
+  if (shelfPagerEl) {
+    if (state.upgrades.shelves > 8) {
+      shelfPagerEl.style.display = "";
+      shelfPagerEl.textContent = state.shelfPage === 0 ? "1〜8番棚 ▶" : "◀ 3〜10番棚";
+    } else {
+      shelfPagerEl.style.display = "none";
+    }
+  }
+
+  const start = state.upgrades.shelves > 8 && state.shelfPage === 1 ? 2 : 0;
+  for (let i = 0; i < 8; i++) {
+    const r = shelfRows[i];
+    const idx = start + i;
+    if (idx >= state.upgrades.shelves) {
+      r.btn.className = "plank-row is-locked-slot";
+      delete r.btn.dataset.plankSlot;
+      r.btn.dataset.plankLock = String(idx);
+      r.nameWrap.style.display = "none";
+      r.right.style.display = "none";
+      continue;
+    }
+
+    delete r.btn.dataset.plankLock;
+    r.btn.dataset.plankSlot = String(idx);
+    const id = state.shelves[idx], it = id ? ITEM_MAP[id] : null;
+    const editing = state.activeScreen === "move" && state.selectedShelf === idx;
+
+    if (!it) {
+      r.btn.className = editing ? "plank-row is-empty-slot is-editing" : "plank-row is-empty-slot";
+      r.nameWrap.style.display = "";
+      r.ico.style.display = "none";
+      r.autoDot.style.display = "none";
+      r.title.style.cssText = "color:#855b37;font-size:11px;opacity:.7;";
+      r.title.textContent = `（棚${idx + 1}：空き）`;
+      r.right.style.display = "none";
+      continue;
+    }
+
+    const qty = state.inv[id] || 0;
+    const sold = state.sold[id] || 0;
+    const isAuto = (state.autoBuy[id] || 0) > 0 && sold >= 100;
+
+    r.btn.className = editing ? "plank-row is-editing" : "plank-row";
+    r.nameWrap.style.display = "";
+    r.ico.style.display = "";
+    r.ico.textContent = CAT_EMOJI[it.cat];
+    r.title.style.cssText = "";
+    r.title.textContent = it.name;
+    r.autoDot.style.display = isAuto ? "" : "none";
+    r.right.style.display = "";
+    r.qty.textContent = `${qty}個`;
+    r.qty.className = qty <= 0 ? "plank-qty is-zero" : "plank-qty";
+    r.sold.textContent = String(sold);
+    r.price.textContent = `${it.sellPrice.toLocaleString()}金`;
+  }
+}
+
+function subWrap(title, navHtml, bodyHtml) {
+  return `<div class="sub-panel"><div class="sub-head"><div class="sub-title">${title}</div><div class="sub-nav">${navHtml}<button type="button" data-back-main="1" class="nav-back">↩ 戻る</button></div></div><div class="sub-body">${bodyHtml}</div></div>`;
+}
+function pagerHtml(page, pages) {
+  if (pages <= 1) return "";
+  return `<button type="button" data-page-delta="-1" class="nav-btn" ${page <= 0 ? "disabled" : ""}>◀</button><span style="font-size:10px;font-family:monospace;">${page + 1}/${pages}</span><button type="button" data-page-delta="1" class="nav-btn" ${page >= pages - 1 ? "disabled" : ""}>▶</button>`;
+}
+
+// メインパネルの差分更新キャッシュ
+let mainEls = null;
+function initMainView(panel) {
+  panel.innerHTML = `<div id="speechBox" class="speech-box" title="タップで経営日誌を開く"><div class="speech-text"><span id="mSpeech"></span><span class="speech-caret">▼</span></div></div>
+    <div class="status-strip">
+      <span class="stat-pair"><span class="stat-lbl">所持金</span><span id="mCash" class="stat-num"></span></span>
+      <span class="stat-pair"><span id="mDebtLbl" class="stat-lbl"></span><span id="mDebtVal" class="stat-num"></span></span>
+      <span class="stat-pair"><span class="stat-lbl">空き倉庫</span><span id="mFree" class="stat-num"></span></span>
+      <button type="button" id="statAutoBtn" class="auto-pill"></button>
+    </div>
+    <div class="bottom-split">
+      <div class="gauge-frame">
+        <div class="g-row"><span class="g-lbl">汚れ</span><div class="g-track"><div id="mDirtFill" class="g-fill" style="background:linear-gradient(180deg,#e77b82,#be454f);"></div></div><span id="mDirtVal" class="g-val"></span></div>
+        <div class="g-row"><span class="g-lbl">人気</span><div class="g-track"><div id="mPopFill" class="g-fill" style="background:linear-gradient(180deg,#8ed174,#4c9338);"></div></div><span id="mPopVal" class="g-val"></span></div>
+        <div class="g-row"><span class="g-lbl">経験</span><div class="g-track"><div id="mExpFill" class="g-fill" style="background:linear-gradient(180deg,#f3cd67,#ca8f24);"></div></div><span id="mExpVal" class="g-val"></span></div>
+        <div class="g-row"><span class="g-lbl">体力</span><div class="g-track"><div id="mHpFill" class="g-fill"></div></div><span id="mHpVal" class="g-val"></span></div>
+      </div>
+      <div class="title-card">
+        <div id="mCats" class="cat-counts"></div>
+        <div id="mTitle" class="shop-rank-title"></div>
+      </div>
+    </div>`;
+  mainEls = {
+    speech: elById("mSpeech"), cash: elById("mCash"),
+    debtLbl: elById("mDebtLbl"), debtVal: elById("mDebtVal"),
+    free: elById("mFree"), autoBtn: elById("statAutoBtn"),
+    dirtFill: elById("mDirtFill"), dirtVal: elById("mDirtVal"),
+    popFill: elById("mPopFill"), popVal: elById("mPopVal"),
+    expFill: elById("mExpFill"), expVal: elById("mExpVal"),
+    hpFill: elById("mHpFill"), hpVal: elById("mHpVal"),
+    cats: elById("mCats"), title: elById("mTitle")
+  };
+  panel.dataset.screen = "main";
+}
+
+function updateMainValues() {
+  if (!mainEls) return;
+  const free = Math.max(0, warehouseCap() - totalInv());
+  const dirt = clamp(Math.round(state.dirt), 0, 100);
+  const pop = clamp(Math.round(state.popularity), 0, 100);
+  const exp = clamp(Math.round(state.exp), 0, 100);
+  const mhp = maxHp(), hpPct = clamp(Math.round(state.hp / mhp * 100), 0, 100);
+  const hpCol = hpPct < 20 ? "linear-gradient(180deg,#e77b82,#be454f)" : hpPct < 50 ? "linear-gradient(180deg,#f3cd67,#ca8f24)" : "linear-gradient(180deg,#6293ec,#2f5cc1)";
+  const pts = shelfCatPoints();
+
+  if (mainEls.speech) mainEls.speech.textContent = state.speech;
+  if (mainEls.cash) mainEls.cash.textContent = `${Math.round(state.cash).toLocaleString()}金`;
+  if (mainEls.debtLbl) mainEls.debtLbl.textContent = state.debt > 0 ? "借金" : "街投資";
+  if (mainEls.debtVal) mainEls.debtVal.textContent = `${(state.debt > 0 ? Math.round(state.debt) : Math.round(state.townInvest)).toLocaleString()}金`;
+  if (mainEls.free) mainEls.free.textContent = `${free.toLocaleString()}個`;
+  if (mainEls.autoBtn) mainEls.autoBtn.textContent = `自動${state.autoMode}`;
+  if (mainEls.dirtFill) mainEls.dirtFill.style.width = `${dirt}%`;
+  if (mainEls.dirtVal) mainEls.dirtVal.textContent = `${dirt}%`;
+  if (mainEls.popFill) mainEls.popFill.style.width = `${pop}%`;
+  if (mainEls.popVal) mainEls.popVal.textContent = `${pop}%`;
+  if (mainEls.expFill) mainEls.expFill.style.width = `${Math.max(2, exp)}%`;
+  if (mainEls.expVal) mainEls.expVal.textContent = `${exp}/100`;
+  if (mainEls.hpFill) { mainEls.hpFill.style.width = `${hpPct}%`; mainEls.hpFill.style.background = hpCol; }
+  if (mainEls.hpVal) mainEls.hpVal.textContent = `${Math.round(state.hp)}`;
+  if (mainEls.cats) mainEls.cats.textContent = `薬 ${pts.potion} 食 ${pts.food} 生 ${pts.life} 名 ${pts.gift}`;
+  if (mainEls.title) mainEls.title.textContent = shopTitle();
+}
+
+function renderPanel() {
+  const panel = elById("bottomRightPanel");
+  if (!panel) return;
+  const sc = state.activeScreen;
+  if (sc === "main") {
+    if (panel.dataset.screen !== "main" || !mainEls) initMainView(panel);
+    updateMainValues();
+    return;
+  }
+  mainEls = null;
+  panel.dataset.screen = sc;
+  if (sc === "event" && state.pendingEvent) panel.innerHTML = viewEvent();
+  else if (sc === "action") panel.innerHTML = viewAction();
+  else if (sc === "outing") panel.innerHTML = viewOuting();
+  else if (sc === "move") panel.innerHTML = viewMove();
+  else if (sc === "dispose") panel.innerHTML = viewDispose();
+  else if (sc === "craft") panel.innerHTML = viewCraft();
+  else if (sc === "market") panel.innerHTML = viewMarket();
+  else if (sc === "build") panel.innerHTML = viewBuild();
+  else if (sc === "bank") panel.innerHTML = viewBank();
+  else if (sc === "ranch") panel.innerHTML = viewRanch();
+  else if (sc === "explore") panel.innerHTML = viewExplore();
+  else if (sc === "partner") panel.innerHTML = viewPartner();
+  else if (sc === "useitem") panel.innerHTML = viewUseItem();
+  else if (sc === "dex") panel.innerHTML = viewDex();
+  else if (sc === "special") panel.innerHTML = viewSpecial();
+  else panel.innerHTML = viewSettings();
+}
+
+function viewAction() {
+  const fl = state.flyerCooldown > 0 ? `あと${state.flyerCooldown}日待機` : "200金・30分 (人気+6)";
+  return subWrap("⚡ 行動メニュー", "", `<div class="grid-2x3">
+    <button type="button" data-go="craft" class="big-cmd-tile"><b>⚒️ 一括加工</b><span>技術${Math.floor(state.techLevel)}/${techCap()}・残${Math.round(state.nightMinLeft)}分</span></button>
+    <button type="button" id="actCleanBtn" class="big-cmd-tile"><b>🧹 店内掃除</b><span>汚れ ${Math.round(state.dirt)}% → 0% (体力-8)</span></button>
+    <button type="button" id="actFlyerBtn" class="big-cmd-tile" ${state.flyerCooldown > 0 ? "disabled" : ""}><b>📣 チラシ配り</b><span>${fl}</span></button>
+    <button type="button" data-go="useitem" class="big-cmd-tile"><b>💊 道具使用</b><span>回復食や剣・香水で組合点+</span></button>
+    <button type="button" data-go="partner" class="big-cmd-tile"><b>🤝 弟子指示</b><span>夜間のアルト命令を変更</span></button>
+    <button type="button" data-go="explore" class="big-cmd-tile"><b>🗺️ 探索依頼</b><span>ガルド・リーネを派遣</span></button>
+  </div>`);
+}
+function viewOuting() {
+  const cal = calendarInfo();
+  return subWrap("🚪 外出・施設", "", `<div class="grid-2x2">
+    <button type="button" data-go="market" class="big-cmd-tile"><b>🛒 市場</b><span>${cal.isHerbMarket ? "薬草市28%割引！" : cal.isOreMarket ? "果実鉱石市28%割引！" : "仕入・8と9の日特売"}</span></button>
+    <button type="button" data-go="build" class="big-cmd-tile"><b>🏗 建築・強化</b><span>棚増設・倉庫・炉など8種</span></button>
+    <button type="button" data-go="bank" class="big-cmd-tile"><b>🏛 銀行</b><span>返済(残${state.debt.toLocaleString()}金)・投資</span></button>
+    <button type="button" data-go="ranch" class="big-cmd-tile"><b>🐄 牧場</b><span>動物購入・朝生産</span></button>
+  </div>`);
+}
+function viewMove() {
+  const syn = shelfSynergy();
+  const list = [...ITEMS].sort((a, b) => ((state.inv[b.id] || 0) > 0 ? 1 : 0) - ((state.inv[a.id] || 0) > 0 ? 1 : 0) || b.sellPrice - a.sellPrice);
+  const per = isPortraitMode() ? 6 : 8, pages = Math.max(1, Math.ceil(list.length / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = list.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const cur = state.shelves[state.selectedShelf];
+  const rows = slice.map(it => `<button type="button" data-assign-item="${it.id}" class="w-btn ${cur === it.id ? "is-active" : ""}" style="justify-content:space-between;width:100%;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${CAT_EMOJI[it.cat]} [${it.rank}] ${it.name}</span><span style="font-family:monospace;">在${state.inv[it.id] || 0}/${it.sellPrice}金</span></button>`).join("");
+  return subWrap(`🏪 棚${state.selectedShelf + 1}入替`, `<button type="button" id="mvClearBtn" class="nav-btn">空</button><button type="button" id="mvSortBtn" class="nav-btn is-active">✨整列</button>${pagerHtml(state.screenPage, pages)}`,
+    `<div class="w-card"><div class="w-row"><span><b>棚${state.selectedShelf + 1}</b>${state.selectedShelf === 0 ? "（注目棚+25%）" : ""}</span><span class="w-badge">相性 ${syn.badge}</span></div></div><div class="grid-2x4">${rows}</div>`);
+}
+function viewDispose() {
+  const list = ITEMS.filter(it => (state.inv[it.id] || 0) > 0);
+  const per = isPortraitMode() ? 4 : 6, pages = Math.max(1, Math.ceil(Math.max(1, list.length) / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = list.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const body = slice.length ? `<div class="grid-2x4">${slice.map(it => `<div class="w-card"><div class="w-row"><b>${it.name}</b><span class="w-badge">在${state.inv[it.id]}</span></div><div style="display:flex;gap:3px;"><button type="button" data-dispose="${it.id}" data-dqty="10" class="w-btn" style="flex:1;">10個</button><button type="button" data-dispose="${it.id}" data-dqty="9999" class="w-btn" style="flex:1;">全数</button></div></div>`).join("")}</div>` : `<div class="w-card">処分できる在庫はありません。</div>`;
+  return subWrap("🗑 在庫処分（節税）", pagerHtml(state.screenPage, pages), `<div class="w-card"><div class="w-row"><b>倉庫整理＆赤字計上</b><span class="w-badge">${totalInv()}/${warehouseCap()}</span></div></div>${body}`);
+}
+function viewCraft() {
+  const list = ITEMS.filter(it => it.craftFrom && (state.craftFilter === "all" || it.cat === state.craftFilter));
+  const per = isPortraitMode() ? 2 : 3, pages = Math.max(1, Math.ceil(list.length / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = list.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const nav = [["all","全"],["potion","薬"],["food","食"],["life","生"],["gift","名"]].map(([k, l]) => `<button type="button" data-cfilter="${k}" class="nav-btn ${state.craftFilter === k ? "is-active" : ""}">${l}</button>`).join("") + pagerHtml(state.screenPage, pages);
+  const rows = slice.map(it => {
+    const sp = craftSpec(it), src = ITEM_MAP[it.craftFrom], have = state.inv[it.craftFrom] || 0;
+    const maxM = Math.min(sp.maxBatch, Math.floor(have / sp.needPerUnit), Math.floor(state.nightMinLeft / sp.timePerUnit), Math.floor(Math.max(0, state.hp) / sp.hpPerUnit));
+    const qOn = state.autoCraftQueue.includes(it.id);
+    const act = sp.canUnlock ? `<div style="display:flex;flex-wrap:wrap;gap:3px;">${[1,10,50,100].map(q => `<button type="button" data-craft="${it.id}" data-qty="${q}" class="w-btn">+${q}</button>`).join("")}<button type="button" data-craft="${it.id}" data-qty="999" class="w-btn is-primary" ${maxM <= 0 ? "disabled" : ""}>最大(${maxM})</button>${autoCraftLimit() > 0 ? `<button type="button" data-queue="${it.id}" class="w-btn ${qOn ? "is-active" : ""}">${qOn ? "自動中" : "+自動"}</button>` : ""}</div>`
+      : `<span class="w-muted">🔒 ${src.name}売買${sp.srcSold}/200 ＆ 技術${it.minTech}で解放</span>`;
+    return `<div class="w-card"><div class="w-row"><b>${CAT_EMOJI[it.cat]} ${it.name} <span class="w-muted">(売${it.sellPrice}金/在${state.inv[it.id] || 0})</span></b><span class="w-badge">${sp.canUnlock ? `可${maxM}` : "未解放"}</span></div><div class="w-muted">素材:${src.name}×${sp.needPerUnit}(在${have}) ・ 残${Math.round(state.nightMinLeft)}分</div>${act}</div>`;
+  }).join("");
+  return subWrap(`⚒️ 一括加工 技術${Math.floor(state.techLevel)}`, nav, rows);
+}
+function viewMarket() {
+  const list = ITEMS.filter(it => it.buyPrice > 0);
+  const per = isPortraitMode() ? 3 : 4, pages = Math.max(1, Math.ceil(list.length / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = list.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const cal = calendarInfo();
+  const tag = cal.isHerbMarket ? "🌿薬草市28%引" : cal.isOreMarket ? "⛏鉱石市28%引" : "通常相場";
+  const rows = slice.map(it => {
+    const bp = marketBuyPrice(it), sold = state.sold[it.id] || 0;
+    return `<div class="w-card"><div class="w-row"><div><b>${CAT_EMOJI[it.cat]} [${CAT_SHORT[it.cat]}] ${it.name}</b> <span class="w-muted">仕${bp}→売${it.sellPrice} (在${state.inv[it.id] || 0})</span></div><div style="display:flex;gap:3px;">${[5,20,50].map(q => `<button type="button" data-buy="${it.id}" data-bqty="${q}" class="w-btn">+${q}</button>`).join("")}</div></div>${sold >= 100 ? `<div class="w-row w-muted"><span>定期自動補充</span><span><button type="button" data-autobuy="${it.id}" data-delta="-10" class="w-btn">-10</button> <b>目標${state.autoBuy[it.id] || 0}</b> <button type="button" data-autobuy="${it.id}" data-delta="10" class="w-btn">+10</button></span></div>` : ""}</div>`;
+  }).join("");
+  return subWrap(`🛒 市場 (${tag})`, pagerHtml(state.screenPage, pages), rows);
+}
+function viewBuild() {
+  const nav = [["upg1","売棚・倉庫・生産"],["upg2","研究・休憩・結界"]].map(([k, l]) => `<button type="button" data-btab="${k}" class="nav-btn ${state.buildTab === k ? "is-active" : ""}">${l}</button>`).join("");
+  const slice = state.buildTab === "upg1" ? UPGRADES.slice(0, 4) : UPGRADES.slice(4, 8);
+  const rows = slice.map(u => {
+    const lv = state.upgrades[u.key], isMax = lv >= u.max, cost = upgradeCost(u);
+    return `<div class="w-card"><div class="w-row"><div><b>${u.name}</b> <span class="w-badge">${lv}/${u.max}</span> <span class="w-muted">${u.desc}</span></div><button type="button" data-upg="${u.key}" class="w-btn ${!isMax && state.cash >= cost ? "is-primary" : ""}" ${isMax ? "disabled" : ""}>${isMax ? "最大" : `${cost.toLocaleString()}金`}</button></div></div>`;
+  }).join("");
+  return subWrap("🏗 建築・工房強化", nav, rows);
+}
+function viewBank() {
+  const cal = calendarInfo(), taxEst = Math.round(Math.max(0, state.monthProfit) * 0.25);
+  return subWrap("🏛 銀行・投資", "", `<div class="w-card is-focus">
+    <div class="w-row"><b>残債: ${state.debt.toLocaleString()}金 (月利4%)</b><span class="w-badge">決算あと${cal.daysToTax}日 (予想税${taxEst.toLocaleString()})</span></div>
+    <div class="w-row"><span>預金: <b>${state.bankDeposit.toLocaleString()}金</b></span><span>街投資: <b>${state.townInvest.toLocaleString()}金</b></span><span>純利益: <b>${state.monthProfit.toLocaleString()}金</b></span></div>
+  </div>
+  <div class="w-card"><div style="display:flex;flex-wrap:wrap;gap:4px;">
+    ${state.debt > 0 ? `<button type="button" data-repay="1000" class="w-btn is-primary">返済1,000</button><button type="button" data-repay="5000" class="w-btn is-primary">返済5,000</button><button type="button" data-repay="10000" class="w-btn">返済10,000</button>`
+    : `<button type="button" data-invest="5000" class="w-btn is-primary">街投資5,000</button><button type="button" data-invest="20000" class="w-btn is-primary">街投資20,000</button>`}
+    <button type="button" id="depInBtn" class="w-btn">預金+5,000</button>
+    <button type="button" id="depOutBtn" class="w-btn">出金-5,000</button>
+  </div></div>`);
+}
+function viewRanch() {
+  const per = isPortraitMode() ? 4 : 6, pages = Math.max(1, Math.ceil(ANIMALS.length / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = ANIMALS.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const cards = slice.map(a => {
+    const owned = state.animals[a.key], open = !a.prizeOnly && state.townInvest >= a.reqInvest;
+    return `<div class="w-card"><div class="w-row"><b>${a.name} (${owned.count})</b><span class="w-badge">${owned.count > 0 ? (owned.active ? "稼働" : "休止") : "未所持"}</span></div><div class="w-muted">${a.desc}</div>${a.prizeOnly ? `<span class="w-badge">表彰限定</span>` : open ? `<button type="button" data-buy-animal="${a.key}" class="w-btn ${state.cash >= a.buyPrice ? "is-primary" : ""}">購入 ${a.buyPrice.toLocaleString()}金</button>` : `<span class="w-badge">🔒 投資${a.reqInvest.toLocaleString()}金</span>`}</div>`;
+  }).join("");
+  return subWrap(`🐄 牧場 (投資${state.townInvest.toLocaleString()}金)`, pagerHtml(state.screenPage, pages), `<div class="grid-2x4">${cards}</div>`);
+}
+function viewExplore() {
+  const cards = ["warrior", "mage"].map(k => {
+    const adv = state.adventurers[k], dng = DUNGEONS.find(x => x.id === adv.dungeonId) || DUNGEONS[0];
+    const opts = DUNGEONS.map(x => `<option value="${x.id}" ${adv.dungeonId === x.id ? "selected" : ""} ${state.unlockedDungeons.includes(x.id) ? "" : "disabled"}>${x.name} (${state.unlockedDungeons.includes(x.id) ? `推奨${x.recLv}/${x.fee}金` : "未所持"})</option>`).join("");
+    return `<div class="w-card"><div class="w-row"><b>${adv.name} <span class="w-muted">位${adv.lv}・${adv.role}</span></b><span class="w-badge">${adv.dispatched ? "派遣中" : "待機"}</span></div><div class="w-row"><select data-adv-dng="${k}" class="w-select" style="flex:1;" ${adv.dispatched ? "disabled" : ""}>${opts}</select><button type="button" data-dispatch="${k}" class="w-btn is-primary" ${adv.dispatched ? "disabled" : ""}>${adv.dispatched ? "翌朝帰還" : `派遣-${dng.fee}金`}</button></div></div>`;
+  }).join("");
+  const nextMap = DUNGEONS.find(x => !state.unlockedDungeons.includes(x.id) && x.mapCost);
+  const mapCard = nextMap ? `<div class="w-card"><div class="w-row"><span>🗺️ 「${nextMap.name}」地図</span><button type="button" data-buymap="${nextMap.id}" class="w-btn is-primary">${nextMap.mapCost.toLocaleString()}金</button></div></div>` : "";
+  return subWrap("🗺️ 探索依頼", "", cards + mapCard);
+}
+function viewPartner() {
+  return subWrap("🤝 弟子アルトの夜間指示", "", `<div class="grid-2x3">${PARTNER_CMDS.map(p => `<button type="button" data-partner="${p.key}" class="big-cmd-tile ${state.partnerAction === p.key ? "is-focus" : ""}"><b>${state.partnerAction === p.key ? "✔ " : ""}${p.name}</b><span>${p.desc}</span></button>`).join("")}</div>`);
+}
+function viewUseItem() {
+  const list = ITEMS.filter(it => (it.isFoodHp || it.gpGain) && (state.inv[it.id] || 0) > 0);
+  const per = isPortraitMode() ? 4 : 6, pages = Math.max(1, Math.ceil(Math.max(1, list.length) / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const slice = list.slice(state.screenPage * per, (state.screenPage + 1) * per);
+  const body = slice.length ? `<div class="grid-2x4">${slice.map(it => `<div class="w-card"><div class="w-row"><b>${it.name} (${state.inv[it.id]})</b><span class="w-badge">${it.isFoodHp ? `体力+${it.isFoodHp >= 999 ? "全快" : it.isFoodHp}` : `組合点+${it.gpGain}`}</span></div><div style="display:flex;gap:3px;"><button type="button" data-useitem="${it.id}" data-uqty="1" class="w-btn is-primary" style="flex:1;">1個</button><button type="button" data-useitem="${it.id}" data-uqty="5" class="w-btn" style="flex:1;">5個</button></div></div>`).join("")}</div>` : `<div class="w-card">使えるアイテムがありません。</div>`;
+  return subWrap(`💊 道具使用 (体力${Math.round(state.hp)}/組合点${state.guildPoints})`, pagerHtml(state.screenPage, pages), body);
+}
+function viewDex() {
+  const nav = [["potion","薬"],["food","食"],["life","生"],["gift","名"],["summary","収支"],["awards","表彰"],["logs","日誌"]].map(([k, l]) => `<button type="button" data-dextab="${k}" class="nav-btn ${state.dexTab === k ? "is-active" : ""}">${l}</button>`).join("");
+  if (state.dexTab === "summary") {
+    const cal = calendarInfo(), upkeep = 45 + state.upgrades.shelves * 10 + state.upgrades.forge * 12;
+    return subWrap("📖 経営収支", nav, `<div class="w-card">
+      <div><b>日程:</b> ${state.day}日目 (${cal.month}月${cal.dom}日) / 決算あと${cal.daysToTax}日</div>
+      <div><b>借金/預金:</b> 残債${state.debt.toLocaleString()}金 ／ 預金${state.bankDeposit.toLocaleString()}金</div>
+      <div><b>今月純利益:</b> ${state.monthProfit.toLocaleString()}金 (予想税${Math.round(Math.max(0, state.monthProfit) * 0.25).toLocaleString()}金)</div>
+      <div><b>段階/組合点/維持費:</b> 段階${state.level} ・ 組合点${state.guildPoints} ・ 日額-${upkeep}金</div>
+      <div><b>累計販売数:</b> ${totalSold().toLocaleString()}個</div>
+    </div>`);
+  }
+  if (state.dexTab === "awards") {
+    const disp = state.adventurers.warrior.dispatches + state.adventurers.mage.dispatches;
+    return subWrap("🏆 月末表彰", nav, `<div class="w-card">
+      <div>・<b>清掃賞</b>: ${state.monthCleanDays}/18日（ホウキ兎）</div>
+      <div>・<b>探索賞</b>: ${disp}/8回（2,500金）</div>
+      <div>・<b>組合賞</b>: ${state.guildPoints}/25点（競走馬）</div>
+    </div>`);
+  }
+  if (state.dexTab === "logs") {
+    const per = isPortraitMode() ? 4 : 5, pages = Math.max(1, Math.ceil(state.logs.length / per));
+    state.screenPage = clamp(state.screenPage, 0, pages - 1);
+    return subWrap("📜 工房日誌", nav + pagerHtml(state.screenPage, pages), state.logs.slice(state.screenPage * per, (state.screenPage + 1) * per).map(l => `<div class="w-card" style="font-family:monospace;font-size:10.5px;">${l}</div>`).join(""));
+  }
+  const list = ITEMS.filter(it => it.cat === state.dexTab);
+  const per = isPortraitMode() ? 4 : 8, pages = Math.max(1, Math.ceil(list.length / per));
+  state.screenPage = clamp(state.screenPage, 0, pages - 1);
+  const rows = list.slice(state.screenPage * per, (state.screenPage + 1) * per).map(it => {
+    const s = state.sold[it.id] || 0;
+    const mark = s >= 999 && it.buyPrice > 0 ? `<button type="button" data-route100="${it.id}" class="w-btn is-primary">直100仕</button>` : `<span>${s >= 999 ? "👑" : s >= 500 ? "★" : s >= 200 ? "●" : s >= 100 ? "○" : ""}${s}</span>`;
+    return `<div class="w-card"><div class="w-row"><b>${CAT_EMOJI[it.cat]} ${it.name}</b><span class="w-badge">${it.sellPrice}金</span></div><div class="w-row w-muted"><span>在${state.inv[it.id] || 0}・売${s}</span>${mark}</div></div>`;
+  }).join("");
+  return subWrap(`📖 図鑑：${CAT_LABEL[state.dexTab]}`, nav + pagerHtml(state.screenPage, pages), `<div class="grid-2x4">${rows}</div>`);
+}
+function viewSpecial() {
+  const nav = [["animals","動物"],["gp","組合点"],["auto","自動"],["aid","支援"]].map(([k, l]) => `<button type="button" data-sptab="${k}" class="nav-btn ${state.specialTab === k ? "is-active" : ""}">${l}</button>`).join("");
+  let body = "";
+  if (state.specialTab === "animals") {
+    const owned = ANIMALS.filter(a => state.animals[a.key].count > 0);
+    body = owned.length ? `<div class="grid-2x4">${owned.map(a => { const s = state.animals[a.key]; return `<button type="button" data-toggle-animal="${a.key}" class="w-btn ${s.active ? "is-primary" : ""}" style="justify-content:space-between;"><span>${a.name}(${s.count})</span><span>${s.active ? "入" : "切"}</span></button>`; }).join("")}</div>` : `<div class="w-card">まだ動物がいません。「外出→牧場」で迎えられます。</div>`;
+  } else if (state.specialTab === "gp") {
+    const can = state.guildPoints >= 50;
+    body = `<div class="w-card"><b>現在組合点: ${state.guildPoints}点</b>（50点で交換）</div><div class="grid-2x2">
+      <button type="button" data-gp="hp" class="big-cmd-tile" ${can ? "" : "disabled"}><b>💪 最大体力+10</b><span>50点消費</span></button>
+      <button type="button" data-gp="fame" class="big-cmd-tile" ${can ? "" : "disabled"}><b>🌟 名声値+4</b><span>50点消費</span></button>
+      <button type="button" data-gp="tech" class="big-cmd-tile" ${can ? "" : "disabled"}><b>⚒ 技術力+6</b><span>50点消費</span></button>
+      <button type="button" data-gp="cash" class="big-cmd-tile" ${can ? "" : "disabled"}><b>💰 資金+3,000金</b><span>50点消費</span></button>
+    </div>`;
+  } else if (state.specialTab === "auto") {
+    body = `<div class="w-card"><b>🤖 自動進行モード</b><div style="display:flex;gap:4px;">
+      <button type="button" data-automode="0" class="w-btn ${state.autoMode === 0 ? "is-active" : ""}" style="flex:1;">自動0(手動)</button>
+      <button type="button" data-automode="1" class="w-btn ${state.autoMode === 1 ? "is-active" : ""}" style="flex:1;">自動1(翌朝)</button>
+      <button type="button" data-automode="2" class="w-btn ${state.autoMode === 2 ? "is-active" : ""}" style="flex:1;">自動2(高速)</button>
+    </div></div>`;
+  } else {
+    body = `<div class="grid-2x2">
+      <button type="button" id="spServeBtn" class="big-cmd-tile"><b>🪙 臨時接客</b><span>即時販売</span></button>
+      <button type="button" id="spSortBtn" class="big-cmd-tile"><b>✨ 最適整列</b><span>高収益配列</span></button>
+      <button type="button" id="spRepairBtn" class="big-cmd-tile"><b>🔨 緊急修理</b><span>+380金 (体力-15)</span></button>
+      <button type="button" id="spLoanBtn" class="big-cmd-tile"><b>💰 つなぎ融資</b><span>+2,000金</span></button>
+    </div>`;
+  }
+  return subWrap("✨ 特殊コマンド", nav, body);
+}
+function viewSettings() {
+  return subWrap("⚙️ 設定", "", `
+    <div class="w-card"><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+      <b>🌤 天候演出:</b>
+      ${[["clear","標準"],["sunny","☀日差し"],["sakura","🌸桜"],["rain","🌧雨"],["fireflies","✨ホタル"]].map(([k,l]) => `<button type="button" data-weather="${k}" class="w-btn ${Workshop.weather === k ? "is-active" : ""}">${l}</button>`).join("")}
+    </div></div>
+    <div class="w-card"><div class="w-row">
+      <div style="display:flex;gap:4px;align-items:center;"><b>⏩ 速度:</b>
+        ${[[1,"標準"],[2,"2倍速"],[4,"4倍速"]].map(([v,l]) => `<button type="button" data-speed="${v}" class="w-btn ${state.speedMult === v ? "is-active" : ""}">${l}</button>`).join("")}
+      </div>
+      <button type="button" id="resetGameBtn" class="w-btn">🗑 最初から</button>
+    </div></div>
+    <div class="w-card"><span class="w-muted">※ 単一HTML軽量2D統合版（無音・オンデマンド描画・差分UI更新）。</span></div>
+  `);
+}
+function viewEvent() {
+  const ev = state.pendingEvent;
+  if (!ev) { state.activeScreen = "main"; return initMainView(elById("bottomRightPanel")), ""; }
+  if (ev.kind === "negotiate") {
+    const it = ITEM_MAP[ev.itemId];
+    return subWrap("💬 値段交渉", "", `<div class="w-card is-focus"><b>「${it.name}」${ev.qty}個（定価 ${ev.listPrice.toLocaleString()}金）</b></div>
+      <div class="grid-2x2">
+        <button type="button" id="evNegPushBtn" class="big-cmd-tile"><b>🔥 強気 (+32%)</b><span>成功で${Math.round(ev.listPrice * 1.32).toLocaleString()}金</span></button>
+        <button type="button" id="evNegFairBtn" class="big-cmd-tile"><b>😊 定価で快諾</b><span>売上確定＋人気上昇</span></button>
+      </div>`);
+  }
+  if (ev.kind === "chest") {
+    const it = ITEM_MAP[ev.rewardId];
+    return subWrap("🎁 宝箱・大小勝負", "", `<div class="w-card is-focus"><b>現在の札:【 ${ev.card} 】</b> / 賞品: ${it.name} ${ev.qty}個</div>
+      <div class="grid-2x2">
+        <button type="button" data-chest="high" class="big-cmd-tile"><b>⬆️ 大きい</b><span>${ev.card + 1}〜13</span></button>
+        <button type="button" data-chest="low" class="big-cmd-tile"><b>⬇️ 小さい</b><span>1〜${ev.card - 1}</span></button>
+      </div>`);
+  }
+  if (ev.kind === "share") {
+    const it = ITEM_MAP[ev.itemId];
+    return subWrap("🧺 ヤヨイのお裾分け", "", `<div class="w-card is-focus"><b>${it.name} ${ev.qty}個 の差し入れ！</b></div><button type="button" id="evShareAcceptBtn" class="w-btn is-primary" style="padding:8px;">🎁 受け取る</button>`);
+  }
+  if (ev.kind === "peddler") {
+    const it = ITEM_MAP[ev.offerId];
+    return subWrap("🎒 行商人シバ", "", `<div class="w-card is-focus"><b>${it.name} ${ev.qty}個を ${ev.dealPrice.toLocaleString()}金でどうだい？</b></div>
+      <div class="grid-2x2">
+        <button type="button" id="evPedBuyBtn" class="big-cmd-tile"><b>📦 特価購入</b><span>-${ev.dealPrice.toLocaleString()}金</span></button>
+        <button type="button" id="evPedDuelBtn" class="big-cmd-tile"><b>🎲 数比べ(場:${ev.duelNum})</b><span>勝:大量購入/負:ガラクタ</span></button>
+        ${ev.mapDungeon ? `<button type="button" id="evPedMapBtn" class="big-cmd-tile"><b>🗺 地図購入</b><span>${ev.mapDungeon.name}(-${ev.mapDungeon.mapCost.toLocaleString()}金)</span></button>` : `<button type="button" id="evPedPassBtn" class="big-cmd-tile"><b>👋 追い返す</b><span>見送る</span></button>`}
+        <button type="button" id="evPedPass2Btn" class="big-cmd-tile"><b>🚪 店に戻る</b><span>見送る</span></button>
+      </div>`);
+  }
+  return subWrap("🎟 宝くじ屋", "", `<div class="w-card is-focus"><b>1枚50金（所持:${state.lotteryTickets}枚・明日30日抽選）</b></div>
+    <div style="display:flex;gap:5px;">
+      <button type="button" data-lot="10" class="big-cmd-tile" style="flex:1;"><b>10枚</b><span>500金</span></button>
+      <button type="button" data-lot="50" class="big-cmd-tile" style="flex:1;"><b>50枚</b><span>2,500金</span></button>
+      <button type="button" data-lot="0" class="big-cmd-tile" style="flex:1;"><b>見送る</b><span>買わない</span></button>
+    </div>`);
+}
+
+function renderAll() {
+  renderHud();
+  renderShelves();
+  renderPanel();
+}
+
+function toggleScreen(sc) {
+  state.screenPage = 0;
+  state.activeScreen = state.activeScreen === sc ? "main" : sc;
+  renderAll();
+}
+
+// ====================================================================
+// 9. イベント委譲（起動時1回だけ登録・nullチェック徹底）
+// ====================================================================
+function bindDelegatedEvents() {
+  // 商品棚（イベント委譲）
+  const planksWrap = elById("planksWrap");
+  if (planksWrap) {
+    planksWrap.addEventListener("click", ev => {
+      const pager = ev.target.closest("#shelfPagerBtn");
+      if (pager) {
+        ev.stopPropagation();
+        state.shelfPage = state.shelfPage === 0 ? 1 : 0;
+        renderShelves();
+        return;
+      }
+      const slotBtn = ev.target.closest("[data-plank-slot]");
+      if (slotBtn) {
+        state.selectedShelf = Number(slotBtn.dataset.plankSlot);
+        state.activeScreen = "move";
+        state.screenPage = 0;
+        renderAll();
+        return;
+      }
+      const lockBtn = ev.target.closest("[data-plank-lock]");
+      if (lockBtn) {
+        state.activeScreen = "build";
+        state.buildTab = "upg1";
+        renderAll();
+      }
+    });
+  }
+
+  // 下部パネル（イベント委譲）
+  const panel = elById("bottomRightPanel");
+  if (panel) {
+    panel.addEventListener("change", ev => {
+      const sel = ev.target.closest("[data-adv-dng]");
+      if (sel) {
+        state.adventurers[sel.dataset.advDng].dungeonId = Number(sel.value);
+        saveState();
+      }
+    });
+
+    panel.addEventListener("click", ev => {
+      const btn = ev.target.closest("button, #speechBox");
+      if (!btn || btn.disabled) return;
+      const ds = btn.dataset;
+
+      if (btn.id === "speechBox") { state.activeScreen = "dex"; state.dexTab = "logs"; state.screenPage = 0; renderAll(); return; }
+      if (btn.id === "statAutoBtn") {
+        state.autoMode = (state.autoMode + 1) % 3;
+        say(["手動進行（自動0）に戻したわ。", "翌朝まで自動の「自動1」にしたわ。", "高速周回の「自動2」にしたわ！"][state.autoMode]);
+        renderAll(); saveState();
+        if (state.autoMode > 0 && state.phase === "prep") openShop();
+        return;
+      }
+
+      if (ds.backMain) { state.pendingEvent = null; state.activeScreen = "main"; renderAll(); return; }
+      if (ds.pageDelta) { state.screenPage += Number(ds.pageDelta); renderPanel(); return; }
+      if (ds.go) { state.activeScreen = ds.go; state.screenPage = 0; renderAll(); return; }
+
+      if (btn.id === "actCleanBtn") {
+        if (state.hp < 8) { showToast("体力不足"); return; }
+        state.hp -= 8; state.dirt = 0; state.activeScreen = "main";
+        Workshop.rinaTimer = 0.35; startAnimLoop();
+        say("店内をピカピカに掃除したわ！"); addLog("🧹 清掃（汚れ0%/体力-8）");
+        renderAll(); saveState(); return;
+      }
+      if (btn.id === "actFlyerBtn") {
+        if (state.flyerCooldown > 0 || state.cash < 200 || state.nightMinLeft < 30) { showToast("条件不足"); return; }
+        state.cash -= 200; state.monthProfit -= 200; state.flyerCooldown = 3; state.nightMinLeft -= 30;
+        state.popularity = clamp(state.popularity + 6, 0, 100); state.activeScreen = "main";
+        Workshop.rinaTimer = 0.35; startAnimLoop();
+        say("チラシ配りで人気 +6！"); renderAll(); saveState(); return;
+      }
+
+      if (ds.assignItem) {
+        state.shelves[state.selectedShelf] = ds.assignItem;
+        say(`棚${state.selectedShelf + 1}に${ITEM_MAP[ds.assignItem].name}を配置！`);
+        renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (btn.id === "mvClearBtn") { state.shelves[state.selectedShelf] = null; renderAll(); requestWorkshopDraw(); saveState(); return; }
+      if (btn.id === "mvSortBtn") { autoSortShelves(); return; }
+
+      if (ds.dispose) {
+        const id = ds.dispose, q = Math.min(state.inv[id] || 0, Number(ds.dqty));
+        if (q <= 0) return;
+        const loss = q * Math.max(5, ITEM_MAP[id].buyPrice || Math.round(ITEM_MAP[id].sellPrice * 0.4));
+        state.inv[id] -= q; state.monthProfit -= loss;
+        addLog(`🗑 処分: ${ITEM_MAP[id].name} ${q}個`);
+        renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (ds.cfilter) { state.craftFilter = ds.cfilter; state.screenPage = 0; renderPanel(); return; }
+      if (ds.craft) { craftItem(ds.craft, Number(ds.qty)); return; }
+      if (ds.queue) {
+        const id = ds.queue, i = state.autoCraftQueue.indexOf(id);
+        if (i >= 0) state.autoCraftQueue.splice(i, 1);
+        else if (state.autoCraftQueue.length < autoCraftLimit()) state.autoCraftQueue.push(id);
+        else showToast("自動枠が満杯");
+        renderAll(); saveState(); return;
+      }
+      if (ds.buy) {
+        const id = ds.buy, it = ITEM_MAP[id], unit = marketBuyPrice(it);
+        const q = Math.min(Number(ds.bqty), Math.max(0, warehouseCap() - totalInv()));
+        if (q <= 0 || state.cash < q * unit) { showToast("倉庫空きまたは資金不足"); return; }
+        state.cash -= q * unit; state.monthProfit -= q * unit; state.inv[id] += q;
+        showToast(`${it.name} ${q}個 仕入れ`);
+        renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (ds.autobuy) {
+        const id = ds.autobuy;
+        state.autoBuy[id] = clamp((state.autoBuy[id] || 0) + Number(ds.delta), 0, Math.floor(warehouseCap() / Math.max(1, state.upgrades.shelves)));
+        renderAll(); saveState(); return;
+      }
+      if (ds.btab) { state.buildTab = ds.btab; renderPanel(); return; }
+      if (ds.upg) {
+        const u = UPGRADES.find(x => x.key === ds.upg); if (!u) return;
+        const cost = upgradeCost(u);
+        if (state.upgrades[u.key] >= u.max || state.cash < cost) { showToast("資金不足"); return; }
+        state.cash -= cost; state.monthProfit -= cost; state.upgrades[u.key] += 1;
+        fxCoinBurst(160, 96, true);
+        say(`${u.name}が${state.upgrades[u.key]}段になったわ！`);
+        addLog(`🏗 ${u.name} ${state.upgrades[u.key]}段`);
+        renderAll(); saveState(); return;
+      }
+      if (ds.repay) {
+        const amt = Math.min(state.debt, Number(ds.repay));
+        if (amt <= 0 || state.cash < amt) { showToast("資金不足"); return; }
+        state.cash -= amt; state.debt -= amt;
+        if (state.debt === 0) { fxConfetti(); say("やったぁ！借金150,000金を完済したわ！"); }
+        else { fxCoinBurst(160, 100, false); }
+        renderAll(); saveState(); return;
+      }
+      if (ds.invest) {
+        const amt = Number(ds.invest);
+        if (state.cash < amt) { showToast("資金不足"); return; }
+        state.cash -= amt; state.townInvest += amt; state.popularity = Math.min(100, state.popularity + 6);
+        fxConfetti(); renderAll(); saveState(); return;
+      }
+      if (btn.id === "depInBtn") {
+        const p = Math.floor(Math.min(state.cash, 5000) / 1000) * 1000;
+        if (p <= 0) { showToast("現金不足"); return; }
+        state.cash -= p; state.bankDeposit += p; renderAll(); saveState(); return;
+      }
+      if (btn.id === "depOutBtn") {
+        const p = Math.min(state.bankDeposit, 5000);
+        if (p <= 0) { showToast("預金なし"); return; }
+        state.bankDeposit -= p; state.cash += p; renderAll(); saveState(); return;
+      }
+      if (ds.buyAnimal) {
+        const a = ANIMALS.find(x => x.key === ds.buyAnimal);
+        if (!a || state.cash < a.buyPrice) { showToast("資金不足"); return; }
+        state.cash -= a.buyPrice; state.monthProfit -= a.buyPrice; state.animals[a.key].count += 1;
+        fxSpark(false); renderAll(); saveState(); return;
+      }
+      if (ds.dispatch) {
+        const adv = state.adventurers[ds.dispatch], dng = DUNGEONS.find(x => x.id === adv.dungeonId) || DUNGEONS[0];
+        if (adv.dispatched || state.cash < dng.fee) { showToast("資金不足"); return; }
+        state.cash -= dng.fee; state.monthProfit -= dng.fee; adv.dispatched = true; adv.dispatches += 1;
+        renderAll(); saveState(); return;
+      }
+      if (ds.buymap) {
+        const dng = DUNGEONS.find(x => x.id === Number(ds.buymap));
+        if (!dng || state.cash < dng.mapCost) { showToast("資金不足"); return; }
+        state.cash -= dng.mapCost; state.monthProfit -= dng.mapCost; state.unlockedDungeons.push(dng.id);
+        renderAll(); saveState(); return;
+      }
+      if (ds.partner) { state.partnerAction = ds.partner; renderPanel(); saveState(); return; }
+      if (ds.useitem) {
+        const id = ds.useitem, q = Math.min(state.inv[id] || 0, Number(ds.uqty));
+        if (q <= 0) return;
+        const it = ITEM_MAP[id]; state.inv[id] -= q;
+        if (it.isFoodHp) state.hp = Math.min(maxHp(), state.hp + it.isFoodHp * q);
+        if (it.gpGain) state.guildPoints += it.gpGain * q;
+        Workshop.rinaTimer = 0.35; startAnimLoop();
+        renderAll(); saveState(); return;
+      }
+      if (ds.dextab) { state.dexTab = ds.dextab; state.screenPage = 0; renderPanel(); return; }
+      if (ds.route100) {
+        const id = ds.route100, it = ITEM_MAP[id], unit = marketBuyPrice(it);
+        const q = Math.min(100, Math.max(0, warehouseCap() - totalInv()));
+        if (q <= 0 || state.bankDeposit + state.cash < q * unit) { showToast("倉庫空き/資金不足"); return; }
+        const fb = Math.min(state.bankDeposit, q * unit);
+        state.bankDeposit -= fb; state.cash -= (q * unit - fb); state.inv[id] += q;
+        renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (ds.sptab) { state.specialTab = ds.sptab; renderPanel(); return; }
+      if (ds.toggleAnimal) {
+        const a = state.animals[ds.toggleAnimal];
+        a.active = !a.active;
+        renderPanel(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (ds.gp) {
+        if (state.guildPoints < 50) return;
+        state.guildPoints -= 50;
+        const k = ds.gp;
+        if (k === "hp") { state.maxHpBonus += 10; state.hp = Math.min(maxHp(), state.hp + 10); }
+        else if (k === "fame") state.popularity = clamp(state.popularity + 4, 0, 100);
+        else if (k === "tech") state.techLevel = Math.min(techCap(), Number((state.techLevel + 6).toFixed(1)));
+        else state.cash += 3000;
+        fxSpark(false); renderAll(); saveState(); return;
+      }
+      if (ds.automode !== undefined) {
+        state.autoMode = Number(ds.automode);
+        renderAll(); saveState();
+        if (state.autoMode > 0 && state.phase === "prep") openShop();
+        return;
+      }
+      if (btn.id === "spServeBtn") { sellTick(true); renderAll(); saveState(); return; }
+      if (btn.id === "spSortBtn") { autoSortShelves(); return; }
+      if (btn.id === "spRepairBtn") {
+        if (state.hp < 15) { showToast("体力不足"); return; }
+        state.hp -= 15; state.cash += 380; fxSpark(true); renderAll(); saveState(); return;
+      }
+      if (btn.id === "spLoanBtn") { state.cash += 2000; state.loanRepayLeft += 2250; renderAll(); saveState(); return; }
+      if (ds.weather) { setWeather(ds.weather); if (Workshop.particles.length > 0) startAnimLoop(); renderPanel(); return; }
+      if (ds.speed) { state.speedMult = Number(ds.speed); renderPanel(); saveState(); return; }
+      if (btn.id === "resetGameBtn") {
+        stopOpenTimer(); clearAutoTimer(); stopAnimLoop();
+        try { localStorage.removeItem(SAVE_KEY); } catch (_) {}
+        state = createInitialState();
+        Workshop.bgKey = "";
+        renderAll(); requestWorkshopDraw(); return;
+      }
+
+      // イベント応答
+      const eobj = state.pendingEvent;
+      if (!eobj) return;
+      if (btn.id === "evNegPushBtn") {
+        state.hp = Math.max(0, state.hp - 4);
+        if (Math.random() < 0.72) {
+          const p = Math.round(eobj.listPrice * 1.32);
+          state.inv[eobj.itemId] -= eobj.qty; state.sold[eobj.itemId] += eobj.qty;
+          state.cash += p; state.monthProfit += p;
+          fxCoinBurst(160, 104, true); say(`交渉大成功！+${p.toLocaleString()}金！`);
+        } else say("強気に出すぎて帰っちゃった……");
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); saveState(); return;
+      }
+      if (btn.id === "evNegFairBtn") {
+        state.inv[eobj.itemId] -= eobj.qty; state.sold[eobj.itemId] += eobj.qty;
+        state.cash += eobj.listPrice; state.monthProfit += eobj.listPrice;
+        state.popularity = Math.min(100, state.popularity + 2);
+        fxCoinBurst(160, 104, false);
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); saveState(); return;
+      }
+      if (ds.chest) {
+        let c = Math.floor(Math.random() * 13) + 1;
+        if (c === eobj.card) c = eobj.card < 13 ? eobj.card + 1 : 1;
+        const win = (ds.chest === "high" && c > eobj.card) || (ds.chest === "low" && c < eobj.card);
+        if (win) {
+          const q = Math.min(eobj.qty, Math.max(0, warehouseCap() - totalInv()));
+          state.inv[eobj.rewardId] += q; fxConfetti();
+          say(`【${c}】で勝利！${ITEM_MAP[eobj.rewardId].name}+${q}個！`);
+        } else say(`【${c}】……ハズレ！`);
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (btn.id === "evShareAcceptBtn") {
+        const q = Math.min(eobj.qty, Math.max(0, warehouseCap() - totalInv()));
+        state.inv[eobj.itemId] += q;
+        say(`${ITEM_MAP[eobj.itemId].name}+${q}個 ありがとう！`);
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (btn.id === "evPedBuyBtn") {
+        const q = Math.min(eobj.qty, Math.max(0, warehouseCap() - totalInv()));
+        if (q <= 0 || state.cash < eobj.dealPrice) { showToast("資金/倉庫不足"); return; }
+        state.cash -= eobj.dealPrice; state.monthProfit -= eobj.dealPrice; state.inv[eobj.offerId] += q;
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); requestWorkshopDraw(); saveState(); return;
+      }
+      if (btn.id === "evPedDuelBtn") {
+        const m = Math.floor(Math.random() * 9) + 1;
+        if (m >= eobj.duelNum) { state.cash += 300; state.monthProfit += 300; fxCoinBurst(); say(`【${m}】で勝利！+300金！`); }
+        else { state.inv.junk += Math.min(6, Math.max(0, warehouseCap() - totalInv())); say(`【${m}】で敗北……ガラクタ押付！`); }
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); saveState(); return;
+      }
+      if (btn.id === "evPedMapBtn") {
+        if (state.cash < eobj.mapDungeon.mapCost) { showToast("資金不足"); return; }
+        state.cash -= eobj.mapDungeon.mapCost; state.monthProfit -= eobj.mapDungeon.mapCost;
+        state.unlockedDungeons.push(eobj.mapDungeon.id);
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); saveState(); return;
+      }
+      if (btn.id === "evPedPassBtn" || btn.id === "evPedPass2Btn") {
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); return;
+      }
+      if (ds.lot !== undefined) {
+        const q = Number(ds.lot);
+        if (q > 0) {
+          if (state.cash < q * 50) { showToast("資金不足"); return; }
+          state.cash -= q * 50; state.monthProfit -= q * 50; state.lotteryTickets += q;
+        }
+        state.pendingEvent = null; state.activeScreen = "main"; renderAll(); saveState();
+      }
+    });
+  }
+}
+
+function bindGlobalEvents() {
+  if (canvasEl) {
+    canvasEl.addEventListener("click", () => { sellTick(true); renderAll(); saveState(); });
+  }
+  const hintBtn = elById("hintBtn");
+  if (hintBtn) hintBtn.addEventListener("click", ev => { ev.stopPropagation(); showAdvice(); });
+  const eatBtn = elById("eatFoodBtn");
+  if (eatBtn) eatBtn.addEventListener("click", ev => { ev.stopPropagation(); eatRecovery(); });
+  const openBadge = elById("shopOpenBadge");
+  if (openBadge) openBadge.addEventListener("click", ev => {
+    ev.stopPropagation();
+    if (state.phase === "prep") openShop();
+    else if (state.phase === "night") nextDay();
+    else { state.speedMult = state.speedMult === 1 ? 2 : state.speedMult === 2 ? 4 : 1; showToast(`営業速度 ${state.speedMult}倍`); renderHud(); }
+  });
+
+  const cmdGrid = elById("cmdGrid");
+  if (cmdGrid) {
+    cmdGrid.addEventListener("click", ev => {
+      const btn = ev.target.closest("button[data-cmd]");
+      if (!btn) return;
+      const cmd = btn.dataset.cmd;
+      if (cmd === "proceed") {
+        if (state.pendingEvent) { state.pendingEvent = null; state.activeScreen = "main"; }
+        if (state.phase === "prep") openShop();
+        else if (state.phase === "open") { state.speedMult = state.speedMult === 1 ? 2 : state.speedMult === 2 ? 4 : 1; showToast(`営業速度 ${state.speedMult}倍`); renderHud(); }
+        else nextDay();
+      } else if (cmd === "action") {
+        ["action","craft","partner","useitem","explore"].includes(state.activeScreen) ? (state.activeScreen = "main", renderAll()) : toggleScreen("action");
+      } else if (cmd === "outing") {
+        ["outing","market","build","bank","ranch"].includes(state.activeScreen) ? (state.activeScreen = "main", renderAll()) : toggleScreen("outing");
+      } else {
+        toggleScreen(cmd);
+      }
+    });
+  }
+
+  const miniBar = elById("miniBar");
+  if (miniBar) {
+    miniBar.addEventListener("click", ev => {
+      const btn = ev.target.closest("button[data-mini]");
+      if (!btn) return;
+      const m = btn.dataset.mini;
+      if (m === "sort") autoSortShelves(); else toggleScreen(m);
+    });
+  }
+
+  window.addEventListener("resize", resizeStage);
+  window.addEventListener("orientationchange", resizeStage);
+}
+
+// 起動処理（エラーで絶対に止まらないようにtry/catchで保護）
+try {
+  AudioStub.init();
+  initHudCache();
+  resizeStage();
+  setWeather("clear");
+  bindGlobalEvents();
+  bindDelegatedEvents();
+  renderAll();
+  requestWorkshopDraw();
+  if (state.phase === "open") startOpenTimer();
+  setTimeout(resizeStage, 120);
+} catch (err) {
+  console.error("Startup error:", err);
+}
+})();
+</script>
+</body>
+</html>

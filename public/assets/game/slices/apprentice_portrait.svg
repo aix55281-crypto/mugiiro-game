@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">
+  <!-- Warm Cozy Shop Background -->
+  <rect width="32" height="32" fill="#2b1408"/>
+  <!-- Wooden wall planks -->
+  <rect x="0" y="0" width="32" height="32" fill="#3a1c0c"/>
+  <rect x="4" y="0" width="1" height="32" fill="#2a1206"/>
+  <rect x="12" y="0" width="1" height="32" fill="#2a1206"/>
+  <rect x="20" y="0" width="1" height="32" fill="#2a1206"/>
+  <rect x="28" y="0" width="1" height="32" fill="#2a1206"/>
+  <!-- Background shelf & lantern glow -->
+  <rect x="1" y="7" width="8" height="2" fill="#592e14"/>
+  <rect x="2" y="3" width="2" height="4" fill="#c94a38"/>
+  <rect x="5" y="4" width="2" height="3" fill="#4aa366"/>
+  <rect x="24" y="5" width="5" height="6" fill="#ffbe4f" opacity="0.25"/>
+  <rect x="25" y="6" width="3" height="4" fill="#ffd970"/>
+  <rect x="26" y="7" width="1" height="2" fill="#fff7c2"/>
+  <rect x="24" y="5" width="5" height="1" fill="#42210b"/>
+  <rect x="24" y="10" width="5" height="1" fill="#42210b"/>
+
+  <!-- Apprentice Beret Hat (Green) -->
+  <rect x="10" y="3" width="12" height="2" fill="#2d6e43"/>
+  <rect x="8" y="5" width="16" height="2" fill="#3c8a56"/>
+  <rect x="9" y="4" width="10" height="1" fill="#52ab6e"/>
+  <rect x="15" y="2" width="2" height="1" fill="#1e4a2d"/>
+  <rect x="8" y="7" width="16" height="1" fill="#1c3d27"/>
+
+  <!-- Hair (Warm Chestnut Brown) -->
+  <rect x="9" y="8" width="14" height="3" fill="#7a441e"/>
+  <rect x="8" y="9" width="2" height="7" fill="#5c3012"/>
+  <rect x="22" y="9" width="2" height="7" fill="#5c3012"/>
+  <rect x="10" y="8" width="3" height="3" fill="#9c592b"/>
+  <rect x="14" y="8" width="2" height="2" fill="#9c592b"/>
+  <rect x="18" y="8" width="3" height="3" fill="#7a441e"/>
+  <!-- Ahoge / messy hair -->
+  <rect x="11" y="10" width="2" height="2" fill="#7a441e"/>
+  <rect x="19" y="10" width="2" height="2" fill="#7a441e"/>
+
+  <!-- Face & Ears -->
+  <rect x="10" y="11" width="12" height="9" fill="#ffd2a6"/>
+  <rect x="9" y="14" width="1" height="3" fill="#f0b582"/>
+  <rect x="22" y="14" width="1" height="3" fill="#f0b582"/>
+  <rect x="11" y="19" width="10" height="1" fill="#e6a370"/>
+  <!-- Blush -->
+  <rect x="10" y="16" width="2" height="1" fill="#ff9e8a"/>
+  <rect x="20" y="16" width="2" height="1" fill="#ff9e8a"/>
+
+  <!-- Eyes & Brass Round Glasses -->
+  <rect x="11" y="13" width="4" height="1" fill="#4a230e"/>
+  <rect x="17" y="13" width="4" height="1" fill="#4a230e"/>
+  <!-- Glasses frames -->
+  <rect x="11" y="14" width="4" height="3" fill="none" stroke="#d99b26" stroke-width="0.6"/>
+  <rect x="11" y="14" width="1" height="3" fill="#2b1206"/>
+  <rect x="14" y="14" width="1" height="3" fill="#2b1206"/>
+  <rect x="12" y="14" width="2" height="2" fill="#2b1206"/>
+  <rect x="12" y="14" width="1" height="1" fill="#ffffff"/>
+  <rect x="17" y="14" width="1" height="3" fill="#2b1206"/>
+  <rect x="20" y="14" width="1" height="3" fill="#2b1206"/>
+  <rect x="18" y="14" width="2" height="2" fill="#2b1206"/>
+  <rect x="18" y="14" width="1" height="1" fill="#ffffff"/>
+  <!-- Glasses rims -->
+  <rect x="10" y="14" width="1" height="1" fill="#e0a938"/>
+  <rect x="15" y="14" width="2" height="1" fill="#e0a938"/>
+  <rect x="21" y="14" width="1" height="1" fill="#e0a938"/>
+
+  <!-- Cheerful / Earnest Mouth -->
+  <rect x="14" y="18" width="4" height="1" fill="#b84a39"/>
+  <rect x="15" y="18" width="2" height="1" fill="#ffffff"/>
+
+  <!-- Neck & Collar -->
+  <rect x="14" y="20" width="4" height="2" fill="#f0b582"/>
+
+  <!-- Cream Tunic & Green Shop Apron -->
+  <rect x="7" y="22" width="18" height="10" fill="#f5e7cb"/>
+  <rect x="6" y="24" width="2" height="8" fill="#e0cda8"/>
+  <rect x="24" y="24" width="2" height="8" fill="#e0cda8"/>
+  <!-- Green apron -->
+  <rect x="10" y="22" width="12" height="10" fill="#327a4b"/>
+  <rect x="11" y="22" width="2" height="10" fill="#26613a"/>
+  <rect x="19" y="22" width="2" height="10" fill="#26613a"/>
+  <!-- Apron pocket & quill pen -->
+  <rect x="13" y="26" width="6" height="4" fill="#43965f"/>
+  <rect x="14" y="24" width="1" height="3" fill="#fff2cc"/>
+  <rect x="17" y="24" width="1" height="2" fill="#ffd46a"/>
+  <!-- Outline -->
+  <rect x="10" y="21" width="12" height="1" fill="#1e0c04"/>
+</svg>

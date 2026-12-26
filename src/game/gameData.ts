@@ -1,0 +1,319 @@
+import { SPEC_MARKET_ITEMS } from './specCatalog';
+
+export type AnimalId =
+  | 'chicken'
+  | 'cow'
+  | 'sheep'
+  | 'guard_dog'
+  | 'lucky_cat'
+  | 'broom_rabbit'
+  | 'horse'
+  | 'elephant';
+
+export interface AnimalDef {
+  id: AnimalId;
+  name: string;
+  price: number;
+  effectText: string;
+}
+
+export type ExplorerId = 'firu' | 'sio';
+export type ProcessBatchSize = 1 | 5 | 10 | 'max';
+export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
+export type AnimalProductionMode = 'low' | 'normal' | 'max';
+
+export interface LovePieceStats {
+  inheritedFromName: string;
+  category: string;
+  price: number;
+  demand: number;
+  attrs: {
+    medicine: number;
+    food: number;
+    life: number;
+    specialty: number;
+  };
+}
+
+export interface ExpeditionMission {
+  explorer: ExplorerId;
+  areaId: string;
+  areaName: string;
+  targetDropKey: string | null;
+  daysRemaining: number;
+  totalDays: number;
+}
+
+export interface DailyReport {
+  dateLabel: string;
+  visitors: number;
+  buyers: number;
+  soldQty: number;
+  salesGold: number;
+  maintenanceCost: number;
+  netProfit: number;
+  monthlyNetProfit: number;
+  gainedExp: number;
+  leveledUpTo: number | null;
+  notes: string[];
+}
+
+export interface GameState {
+  gold: number;
+  bankDeposit: number;
+  debt: number;
+  debtPaidOff: boolean;
+  investment: number;
+  year: number;
+  month: number;
+  day: number;
+  timeMinutes: number; // 480 (08:00) .. 1080 (18:00)
+  hp: number;
+  maxHp: number;
+  fame: number;
+  tech: number;
+  techExp: number;
+  popularity: number;
+  feverDays: number;
+  hinpu: number; // 0-100: <50 normal customers, >=50 wealthy customers
+  dirt: number;
+  exp: number;
+  level: number;
+  shelfCount: number; // 3 .. 10
+  shelfSlots: Array<number | null>; // length 10
+  maxInventory: number;
+  autoRestockLimit: number;
+  autoRestockItems: Record<number, boolean>;
+  autoRestockItemLimits?: Record<number, number>;
+  strictProcessUnlock: boolean; // true = require 200 sold to process (spec), false = free
+  manualNegotiation: boolean; // true = pause on customer offer for manual price negotiation
+  guildPoints: number;
+  tournamentEntered: boolean;
+  hasLotteryTicket: boolean;
+  newspaperSubscribed: boolean;
+  firuLv: number;
+  sioLv: number;
+  firuInjuryDays: number;
+  sioInjuryDays: number;
+  firuMission: ExpeditionMission | null;
+  sioMission: ExpeditionMission | null;
+  ruveruTask: RuveruTask;
+  animalProductionMode: AnimalProductionMode;
+  lovePieceStats: LovePieceStats | null;
+  processBatchSize: ProcessBatchSize;
+  isRunning: boolean;
+  speed: 1 | 2;
+  soundEnabled: boolean;
+  selectedShelfIndex: number;
+  selectedProcessItemId: number | null;
+  townMessage: string;
+  processMessageLine1: string;
+  processMessageLine2: string;
+  totalSoldCount: number;
+  totalEarnedGold: number;
+  totalSynthesized: number;
+  morningGold: number;
+  todaySales: number;
+  todaySoldQty: number;
+  todayVisitors: number;
+  todayBuyers: number;
+  monthlyNetProfit: number;
+  lastMonthNetProfit: number;
+  lastDailyReport: DailyReport | null;
+  lastMorningAnimalNote: string | null;
+  animals: Record<AnimalId, number>;
+  animalActive: Record<AnimalId, boolean>;
+  unlockedAreaIds: string[];
+  discoveredDropKeys: string[];
+  discoveredItemIds: number[];
+  triggeredEventIds: string[];
+  inventory: Record<number, number>;
+  soldCounts: Record<number, number>;
+  marketStocks: Record<number, number>;
+}
+
+export const ASSET_PATHS = {
+  shopCounter: '/assets/game/shop_counter_bg.jpg',
+  shopCounterFg: '/assets/game/shop_counter_fg.png',
+  shopShelfUnit: '/assets/game/shop_shelf_unit.jpg',
+  spriteMugi: '/assets/game/slices/tico_stand.png',
+  spriteRuveru: '/assets/game/slices/ruveru_stand.png',
+  spriteCustomer: '/assets/game/slices/sprite_customer.png',
+  townMap: '/assets/game/asteria_town_map.jpg',
+  sceneFarm: '/assets/game/scene_farm.jpg',
+  sceneAnimals: '/assets/game/scene_animals.jpg',
+  sceneCave: '/assets/game/scene_cave.jpg',
+  mugiPortrait: '/assets/game/slices/tico_normal.png',
+  apprenticePortrait: '/assets/game/slices/ruveru_normal.png',
+  ticoExpressions: {
+    normal: '/assets/game/slices/tico_normal.png',
+    happy: '/assets/game/slices/tico_happy.png',
+    angry: '/assets/game/slices/tico_angry.png',
+    sad: '/assets/game/slices/tico_sad.png',
+    surprised: '/assets/game/slices/tico_surprised.png',
+    blush: '/assets/game/slices/tico_blush.png',
+  },
+  ruveruExpressions: {
+    normal: '/assets/game/slices/ruveru_normal.png',
+    happy: '/assets/game/slices/ruveru_happy.png',
+    angry: '/assets/game/slices/ruveru_angry.png',
+    surprised: '/assets/game/slices/ruveru_surprised.png',
+    sweat: '/assets/game/slices/ruveru_sweat.png',
+    sigh: '/assets/game/slices/ruveru_sigh.png',
+  },
+  sioStand: '/assets/game/slices/sio_stand.png',
+  firuStand: '/assets/game/slices/firu_stand.png',
+  sioExpressions: {
+    normal: '/assets/game/slices/sio_normal.png',
+    happy: '/assets/game/slices/sio_happy.png',
+    surprised: '/assets/game/slices/sio_surprised.png',
+    angry: '/assets/game/slices/sio_angry.png',
+    sad: '/assets/game/slices/sio_sad.png',
+    tired: '/assets/game/slices/sio_tired.png',
+  },
+  firuExpressions: {
+    normal: '/assets/game/slices/firu_normal.png',
+    happy: '/assets/game/slices/firu_happy.png',
+    surprised: '/assets/game/slices/firu_surprised.png',
+    sweat: '/assets/game/slices/firu_sweat.png',
+    blush: '/assets/game/slices/firu_blush.png',
+    sigh: '/assets/game/slices/firu_sigh.png',
+  },
+  sioChibi: {
+    find: '/assets/game/slices/sio_chibi_find.png',
+    run: '/assets/game/slices/sio_chibi_run.png',
+    rest: '/assets/game/slices/sio_chibi_rest.png',
+  },
+  firuChibi: {
+    find: '/assets/game/slices/firu_chibi_find.png',
+    run: '/assets/game/slices/firu_chibi_run.png',
+    rest: '/assets/game/slices/firu_chibi_rest.png',
+  },
+  alchemyHeader: '/assets/game/slices/alchemy_header.png',
+  parchmentTile: '/assets/game/slices/parchment_tile.png',
+} as const;
+
+export const ANIMAL_DEFS: AnimalDef[] = [
+  { id: 'chicken', name: '鶏', price: 300, effectText: '毎朝 卵を生産' },
+  { id: 'cow', name: '牛', price: 600, effectText: '毎朝 ミルクを生産' },
+  { id: 'sheep', name: '羊', price: 800, effectText: '毎朝 羊毛を生産' },
+  { id: 'guard_dog', name: '番犬', price: 1000, effectText: '泥棒を撃退' },
+  { id: 'lucky_cat', name: '幸運猫', price: 1500, effectText: '来客率アップ' },
+  { id: 'broom_rabbit', name: 'ホウキ兎', price: 1200, effectText: '毎朝 汚れを掃除' },
+  { id: 'horse', name: 'ファシミア馬', price: 3000, effectText: '毎朝 預金収入' },
+  { id: 'elephant', name: '象', price: 5000, effectText: '毎朝 象牙を生産' },
+];
+
+export const INITIAL_ANIMALS: Record<AnimalId, number> = {
+  chicken: 0,
+  cow: 0,
+  sheep: 0,
+  guard_dog: 0,
+  lucky_cat: 0,
+  broom_rabbit: 0,
+  horse: 0,
+  elephant: 0,
+};
+
+export const INITIAL_ANIMAL_ACTIVE: Record<AnimalId, boolean> = {
+  chicken: true,
+  cow: true,
+  sheep: true,
+  guard_dog: true,
+  lucky_cat: true,
+  broom_rabbit: true,
+  horse: true,
+  elephant: true,
+};
+
+export const MAX_SHELF_SLOTS = 10;
+
+export function createInitialMarketStocks(): Record<number, number> {
+  const stocks: Record<number, number> = {};
+  for (const m of SPEC_MARKET_ITEMS) {
+    stocks[m.itemId] = m.market === 'normal' ? 30 : 50;
+  }
+  return stocks;
+}
+
+export function createInitialGameState(): GameState {
+  // Starter inventory from normal Ishwald market (spec: 2,000G, debt 100,000G, 3 shelves, 50 capacity)
+  const initialInventory: Record<number, number> = {
+    380: 15, // イシュワルド水
+    400: 12, // 小麦粉
+    450: 10, // イシュワルド米
+  };
+
+  return {
+    gold: 2000,
+    bankDeposit: 0,
+    debt: 100000,
+    debtPaidOff: false,
+    investment: 0,
+    year: 1,
+    month: 1,
+    day: 1,
+    timeMinutes: 480, // 08:00
+    hp: 50,
+    maxHp: 50,
+    fame: 5,
+    tech: 5,
+    techExp: 0,
+    popularity: 0,
+    feverDays: 0,
+    hinpu: 0,
+    dirt: 0,
+    exp: 10,
+    level: 1,
+    shelfCount: 3,
+    shelfSlots: [380, 400, 450, null, null, null, null, null, null, null],
+    maxInventory: 50,
+    autoRestockLimit: 20,
+    autoRestockItems: {},
+    strictProcessUnlock: true,
+    manualNegotiation: false,
+    guildPoints: 0,
+    tournamentEntered: false,
+    hasLotteryTicket: false,
+    newspaperSubscribed: false,
+    firuLv: 1,
+    sioLv: 30,
+    firuInjuryDays: 0,
+    sioInjuryDays: 0,
+    firuMission: null,
+    sioMission: null,
+    ruveruTask: 'none',
+    animalProductionMode: 'normal',
+    lovePieceStats: null,
+    processBatchSize: 1,
+    isRunning: false,
+    speed: 1,
+    soundEnabled: true,
+    selectedShelfIndex: 0,
+    selectedProcessItemId: 380,
+    townMessage: 'レミュオール開店！目標は借金100,000Gの完済です。まずは「進行」や「市場」を試しましょう！',
+    processMessageLine1: '所持している加工可能な商品を',
+    processMessageLine2: '選んで加工できます（累計200個販売で解禁）',
+    totalSoldCount: 0,
+    totalEarnedGold: 0,
+    totalSynthesized: 0,
+    morningGold: 2000,
+    todaySales: 0,
+    todaySoldQty: 0,
+    todayVisitors: 0,
+    todayBuyers: 0,
+    monthlyNetProfit: 0,
+    lastMonthNetProfit: 0,
+    lastDailyReport: null,
+    lastMorningAnimalNote: null,
+    animals: { ...INITIAL_ANIMALS },
+    animalActive: { ...INITIAL_ANIMAL_ACTIVE },
+    unlockedAreaIds: ['cape'],
+    discoveredDropKeys: [],
+    discoveredItemIds: [380, 400, 450],
+    triggeredEventIds: [],
+    inventory: initialInventory,
+    soldCounts: {},
+    marketStocks: createInitialMarketStocks(),
+  };
+}
