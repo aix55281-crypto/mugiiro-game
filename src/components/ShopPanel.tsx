@@ -8,7 +8,9 @@ import {
   getNegotiationHpCost,
   getTimePhase,
   getUsedInventory,
+  NEWSPAPER_ITEM_ID,
   PendingOffer,
+  ShelfArrangeMode,
 } from '../game/gameEngine';
 import { SPEC_ITEM_MAP, SPEC_MARKET_ITEMS } from '../game/specCatalog';
 
@@ -59,7 +61,8 @@ interface ShopPanelProps {
   onRemoveFromShelf: (slotIndex: number) => void;
   onOpenProcessForItem: (itemId: number) => void;
   onUseItem: (itemId: number) => void;
-  onAutoReplaceSoldOut: () => void;
+  onDiscardItem: (itemId: number, qty: number | 'all') => void;
+  onAutoReplaceSoldOut: (mode: ShelfArrangeMode) => void;
   onClearAllShelves: () => void;
   onToggleItemAutoRestock: (itemId: number) => void;
 }
@@ -373,7 +376,7 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
       ruveruMood: 'normal',
     },
     {
-      tico: '100個売った商品の「自動仕入れ」、上限を決められるようになったんだね！',
+      tico: '夜に棚へ並べておいた商品の「自動仕入れ」、上限を決められるんだね！',
       ticoMood: 'happy',
       ruveru: 'はい！在庫が上限に達したら自動で止まるので、買いすぎの心配もありません。',
       ruveruMood: 'happy',
@@ -484,11 +487,21 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onRemoveFromShelf,
   onOpenProcessForItem,
   onUseItem,
+  onDiscardItem,
   onAutoReplaceSoldOut,
   onClearAllShelves,
   onToggleItemAutoRestock,
 }) => {
   const [showItemInspector, setShowItemInspector] = useState(false);
+  const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
+  const [arrangeModeIdx, setArrangeModeIdx] = useState(0);
+  const ARRANGE_MODES: Array<{ mode: ShelfArrangeMode; label: string; tip: string }> = [
+    { mode: 'soldout', label: '🔄 入替:売切', tip: '売切・空き棚だけ補充（押すたびに 在庫多 → 高価格 → 売れ筋 へ切替）' },
+    { mode: 'stock_desc', label: '📦 入替:在庫多', tip: '在庫が多い順に全棚を自動並べ替え（次: 高価格）' },
+    { mode: 'price_desc', label: '💰 入替:高価格', tip: '価格が高い順に全棚を自動並べ替え（次: 売れ筋）' },
+    { mode: 'demand_desc', label: '🔥 入替:売れ筋', tip: '売れやすい順に全棚を自動並べ替え（次: 売切補充）' },
+  ];
+  const currentArrange = ARRANGE_MODES[arrangeModeIdx % ARRANGE_MODES.length];
 
   // Automatically close item description and show live log when progression starts
   useEffect(() => {
@@ -606,12 +619,12 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       <header className="h-[46px] shrink-0 px-2.5 bg-gradient-to-b from-[#542a14] via-[#3e1d0b] to-[#2c1306] border-b-[2.5px] border-[#1c0a03] shadow-[inset_0_1px_0_rgba(255,214,148,0.28),0_2px_6px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2 text-[#fdf3df] tabular-nums">
         {/* Left Group: Calendar & Clock Inset Plaque */}
         <div className="flex items-center gap-1.5 shrink-0" data-testid="town-date">
-          <div className="h-[32px] w-[156px] px-2.5 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center justify-between gap-1.5 leading-none">
-            <span className="text-[13px] font-bold text-[#f3e1c0] whitespace-nowrap tabular-nums">
+          <div className="h-[32px] w-[164px] px-2.5 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center justify-between gap-1.5 leading-none">
+            <span className="flex-1 text-[13px] font-bold text-[#f3e1c0] whitespace-nowrap tabular-nums">
               {formatDateJa(state.year, state.month, state.day)}
             </span>
             <span className="w-[1px] h-3.5 bg-amber-200/25 shrink-0" aria-hidden="true" />
-            <span className="w-[44px] text-right text-[14.5px] font-extrabold text-[#ffd86b] tracking-tight tabular-nums shrink-0">
+            <span className="w-[48px] text-center font-mono text-[14px] font-extrabold text-[#ffd86b] tracking-normal tabular-nums whitespace-nowrap shrink-0">
               {formatTimeJa(state.timeMinutes)}
             </span>
           </div>
@@ -690,11 +703,14 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={onAutoReplaceSoldOut}
+              onClick={() => {
+                onAutoReplaceSoldOut(currentArrange.mode);
+                setArrangeModeIdx((i) => (i + 1) % ARRANGE_MODES.length);
+              }}
               className="parchment-pill-btn px-1.5 py-1 text-[11.5px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap"
-              title="売り切れ・空き棚を在庫のあるおすすめ商品に自動入替"
+              title={currentArrange.tip}
             >
-              🔄 売切自動入替
+              {currentArrange.label}
             </button>
             <button
               type="button"
@@ -1191,9 +1207,66 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       >
                         外す
                       </button>
+                      {(state.inventory[selectedDef.id] ?? 0) > 0 && !confirmDiscardShelf && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDiscardShelf(true)}
+                          className="parchment-pill-btn px-2 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer"
+                          title="在庫を捨てる"
+                        >
+                          捨てる
+                        </button>
+                      )}
+                      {confirmDiscardShelf && (state.inventory[selectedDef.id] ?? 0) > 0 && (
+                        <div className="flex items-center gap-1 bg-[#fff1f0] border border-[#c2410c] rounded px-1.5 py-0.5">
+                          <span className="text-[11px] font-bold text-[#7f1d1d]">捨:</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDiscardItem(selectedDef.id, 1);
+                              if ((state.inventory[selectedDef.id] ?? 0) <= 1) setConfirmDiscardShelf(false);
+                            }}
+                            className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-bold text-[#8c1d18] cursor-pointer leading-none"
+                          >
+                            1個
+                          </button>
+                          {(state.inventory[selectedDef.id] ?? 0) >= 10 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDiscardItem(selectedDef.id, 10);
+                                if ((state.inventory[selectedDef.id] ?? 0) <= 10) setConfirmDiscardShelf(false);
+                              }}
+                              className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-bold text-[#8c1d18] cursor-pointer leading-none"
+                            >
+                              10個
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDiscardItem(selectedDef.id, 'all');
+                              setConfirmDiscardShelf(false);
+                            }}
+                            className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-extrabold text-[#8c1d18] cursor-pointer leading-none"
+                          >
+                            全部
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDiscardShelf(false)}
+                            className="parchment-pill-btn px-1 py-0.5 text-[11px] font-bold cursor-pointer leading-none"
+                          >
+                            戻
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setShowItemInspector(false)}
+                        onClick={() => {
+                          setConfirmDiscardShelf(false);
+                          setShowItemInspector(false);
+                        }}
                         className="parchment-pill-btn px-1.5 py-1 text-[12.5px] font-bold leading-none cursor-pointer"
                         title="ログ表示へ戻す"
                       >
@@ -1218,8 +1291,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         <span className="text-[#7c5333]">加工不可</span>
                       )}
                     </div>
-                    {SPEC_MARKET_ITEMS.some((m) => m.itemId === selectedDef.id) &&
-                      (selectedSold >= 100 ? (() => {
+                    {(SPEC_MARKET_ITEMS.some((m) => m.itemId === selectedDef.id) ||
+                      (state.newspaperSubscribed && selectedDef.id === NEWSPAPER_ITEM_ID)) &&
+                      (() => {
                         const itemLimit =
                           (state.autoRestockItems?.[selectedDef.id] ?? true) === false
                             ? 0
@@ -1228,19 +1302,15 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => onToggleItemAutoRestock(selectedDef.id)}
-                            title="タップで個別の上限数を切り替え (OFF / 20 / 50 / 100 / 200)"
+                            title="タップで毎朝の自動仕入れ上限数を切り替え (OFF / 20 / 50 / 100 / 200)"
                             className={`parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold leading-none cursor-pointer shrink-0 ${
                               itemLimit > 0 ? 'is-active' : 'opacity-70'
                             }`}
                           >
-                            自動仕入:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
+                            自動仕入上限:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
                           </button>
                         );
-                      })() : (
-                        <span className="text-[11.5px] font-bold text-[#7c5333] shrink-0">
-                          自動仕入:あと{100 - selectedSold}個
-                        </span>
-                      ))}
+                      })()}
                   </div>
 
                   <div className="text-[13.5px] font-bold leading-snug line-clamp-2 text-[#4a2410]">

@@ -44,6 +44,47 @@ export interface ExpeditionMission {
   totalDays: number;
 }
 
+export interface LevelUpReport {
+  fromLevel: number;
+  toLevel: number;
+  maxHpGain: number;
+  fameGain: number;
+  techGain: number;
+  newMaxHp: number;
+  newFame: number;
+  newTech: number;
+}
+
+export interface ExpeditionReturnReport {
+  id: string;
+  explorer: ExplorerId;
+  areaId: string;
+  areaName: string;
+  targetDropKey: string | null;
+  succeeded: boolean;
+  foundItemId: number | null;
+  foundItemName: string | null;
+  qty: number;
+  newlyDiscovered: boolean;
+  lvUp: number;
+  injured: 'none' | 'light' | 'heavy';
+  summaryMessage: string;
+}
+
+export interface DailyHistoryEntry {
+  dateLabel: string;
+  salesGold: number;
+  netProfit: number;
+  visitors: number;
+}
+
+export interface DailyRecords {
+  bestSalesGold: number | null;
+  bestNetProfit: number | null;
+  worstNetDeficit: number | null;
+  bestVisitors: number | null;
+}
+
 export interface DailyReport {
   dateLabel: string;
   visitors: number;
@@ -56,6 +97,10 @@ export interface DailyReport {
   gainedExp: number;
   leveledUpTo: number | null;
   notes: string[];
+  newRecords?: Array<{
+    kind: 'sales' | 'profit' | 'deficit' | 'visitors';
+    label: string;
+  }>;
 }
 
 export interface GameState {
@@ -82,6 +127,7 @@ export interface GameState {
   shelfCount: number; // 3 .. 10
   shelfSlots: Array<number | null>; // length 10
   maxInventory: number;
+  maxItemTypes: number;
   autoRestockLimit: number;
   autoRestockItems: Record<number, boolean>;
   autoRestockItemLimits?: Record<number, number>;
@@ -97,6 +143,8 @@ export interface GameState {
   sioInjuryDays: number;
   firuMission: ExpeditionMission | null;
   sioMission: ExpeditionMission | null;
+  pendingExpeditionReports?: ExpeditionReturnReport[];
+  pendingLevelUp?: LevelUpReport | null;
   ruveruTask: RuveruTask;
   animalProductionMode: AnimalProductionMode;
   lovePieceStats: LovePieceStats | null;
@@ -104,6 +152,8 @@ export interface GameState {
   isRunning: boolean;
   speed: 1 | 2;
   soundEnabled: boolean;
+  bgmEnabled: boolean;
+  bgmVolume: number; // 0 .. 1
   selectedShelfIndex: number;
   selectedProcessItemId: number | null;
   townMessage: string;
@@ -120,10 +170,13 @@ export interface GameState {
   monthlyNetProfit: number;
   lastMonthNetProfit: number;
   lastDailyReport: DailyReport | null;
+  dailyHistory?: DailyHistoryEntry[];
+  dailyRecords?: DailyRecords;
   lastMorningAnimalNote: string | null;
   animals: Record<AnimalId, number>;
   animalActive: Record<AnimalId, boolean>;
   unlockedAreaIds: string[];
+  areaExploreCounts?: Record<string, number>;
   discoveredDropKeys: string[];
   discoveredItemIds: number[];
   triggeredEventIds: string[];
@@ -268,6 +321,7 @@ export function createInitialGameState(): GameState {
     shelfCount: 3,
     shelfSlots: [380, 400, 450, null, null, null, null, null, null, null],
     maxInventory: 50,
+    maxItemTypes: 6,
     autoRestockLimit: 20,
     autoRestockItems: {},
     strictProcessUnlock: true,
@@ -282,6 +336,8 @@ export function createInitialGameState(): GameState {
     sioInjuryDays: 0,
     firuMission: null,
     sioMission: null,
+    pendingExpeditionReports: [],
+    pendingLevelUp: null,
     ruveruTask: 'none',
     animalProductionMode: 'normal',
     lovePieceStats: null,
@@ -289,6 +345,8 @@ export function createInitialGameState(): GameState {
     isRunning: false,
     speed: 1,
     soundEnabled: true,
+    bgmEnabled: true,
+    bgmVolume: 0.5,
     selectedShelfIndex: 0,
     selectedProcessItemId: 380,
     townMessage: 'レミュオール開店！目標は借金100,000Gの完済です。まずは「進行」や「市場」を試しましょう！',
@@ -305,10 +363,18 @@ export function createInitialGameState(): GameState {
     monthlyNetProfit: 0,
     lastMonthNetProfit: 0,
     lastDailyReport: null,
+    dailyHistory: [],
+    dailyRecords: {
+      bestSalesGold: null,
+      bestNetProfit: null,
+      worstNetDeficit: null,
+      bestVisitors: null,
+    },
     lastMorningAnimalNote: null,
     animals: { ...INITIAL_ANIMALS },
     animalActive: { ...INITIAL_ANIMAL_ACTIVE },
     unlockedAreaIds: ['cape'],
+    areaExploreCounts: {},
     discoveredDropKeys: [],
     discoveredItemIds: [380, 400, 450],
     triggeredEventIds: [],

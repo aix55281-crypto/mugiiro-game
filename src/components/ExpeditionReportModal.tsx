@@ -1,0 +1,681 @@
+import React, { useEffect, useState } from 'react';
+import { ASSET_PATHS, ExpeditionReturnReport, GameState } from '../game/gameData';
+import { getAreaQuantityBonus, getExpeditionCost, getExpeditionDays } from '../game/gameEngine';
+import { SPEC_EXPLORATION_TABLES, SPEC_ITEM_MAP } from '../game/specCatalog';
+
+export type ExpeditionInstruction =
+  | { type: 'repeat' }
+  | { type: 'custom'; areaId: string; targetDropKey: string | null }
+  | { type: 'rest' };
+
+interface ExpeditionReportModalProps {
+  report: ExpeditionReturnReport;
+  state: GameState;
+  onQuickPlaceOnShelf: (itemId: number) => void;
+  onInstruct: (instruction: ExpeditionInstruction) => void;
+  onFinish: () => void;
+}
+
+type ReportDialogueLine = {
+  speaker: 'tico' | 'explorer';
+  ticoExpr?: keyof typeof ASSET_PATHS.ticoExpressions;
+  expExpr?: string;
+  text: string;
+};
+
+function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine[] {
+  const isFiru = report.explorer === 'firu';
+  const lvNoteFiru = report.lvUp > 0 ? `おかげで腕も上がってLv+${report.lvUp}になったよ！` : '';
+  const lvNoteSio = report.lvUp > 0 ? `いい鍛錬になった（Lv+${report.lvUp}）。` : '';
+  const discNoteFiru = report.newlyDiscovered ? 'しかも初めて見る新発見だよ！' : '';
+  const discNoteSio = report.newlyDiscovered ? 'これまで見かけなかった新発見の品だ。' : '';
+
+  if (report.succeeded && report.foundItemName) {
+    // 0個（倉庫の種類枠がいっぱいで持ち帰れなかった）
+    if (report.qty <= 0) {
+      return isFiru
+        ? [
+            {
+              speaker: 'explorer',
+              expExpr: 'sweat',
+              text: `ただいまー…ティコ！「${report.areaName}」で「${report.foundItemName}」を見つけたのに、倉庫の種類枠がいっぱいで持ち帰れなかったよ…`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `あっ、本当だ！大工さんに種類枠を増築してもらうか、不要な商品を整理しなきゃね！`,
+            },
+          ]
+        : [
+            {
+              speaker: 'explorer',
+              expExpr: 'sad',
+              text: `戻ったぞ。「${report.areaName}」で「${report.foundItemName}」を見つけたが、倉庫の種類枠が満杯で持ち帰れなかった。`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `すみませんシオさん！倉庫を整理するか、大工さんに拡張をお願いしておきますね！`,
+            },
+          ];
+    }
+
+    // 少量（1〜3個）
+    if (report.qty <= 3) {
+      return isFiru
+        ? [
+            {
+              speaker: 'explorer',
+              expExpr: report.newlyDiscovered ? 'happy' : 'sweat',
+              text: `ただいまー、ティコ！「${report.areaName}」から「${report.foundItemName}」を${report.qty}個持ち帰ったよ！${discNoteFiru || 'まだ慣れなくて数は控えめだけど、大事に運んできたんだ！'}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: report.newlyDiscovered ? 'surprised' : 'happy',
+              text: report.newlyDiscovered
+                ? `わぁっ、新発見！？${report.qty}個でもすごい収穫だよフィル！次回から狙い撃ちもできるね！`
+                : `おかえりフィル！${report.qty}個でも立派な収穫だよ！何度も通えばもっと見つけられるようになるはず！`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `${lvNoteFiru}次はもっとたくさん見つけてみせるよ！どこへ行こうか？`,
+            },
+          ]
+        : [
+            {
+              speaker: 'explorer',
+              expExpr: report.newlyDiscovered ? 'happy' : 'normal',
+              text: `戻ったぞ、ティコ。「${report.areaName}」から「${report.foundItemName}」を${report.qty}個確保してきた。${discNoteSio || '数は少ないが品質は悪くない。'}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: report.newlyDiscovered ? 'surprised' : 'happy',
+              text: report.newlyDiscovered
+                ? `わぁ、新発見ですね！少ない数でもすごく貴重です、ありがとうございます！`
+                : `おかえりなさい、シオさん！大切に棚に並べて売りますね！`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `${lvNoteSio}土地勘がつくにつれ持ち帰り数も増やせるはずだ。次の指示を頼む。`,
+            },
+          ];
+    }
+
+    // ほどほど（4〜9個）
+    if (report.qty <= 9) {
+      return isFiru
+        ? [
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `ただいま戻ったよ、ティコ！「${report.areaName}」から「${report.foundItemName}」を${report.qty}個持ち帰ったよ！${discNoteFiru || 'いい感じに集まってきたね！'}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: report.newlyDiscovered ? 'surprised' : 'happy',
+              text: `おかえりフィル！${report.qty}個もあればお店でもしっかり売れるね！${report.newlyDiscovered ? 'しかも新発見なんて最高だよ！' : 'ありがとう！'}`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `${lvNoteFiru}まだまだ元気だよ！このまま同じ探索を続ける？それとも他のアイテムを狙う？`,
+            },
+          ]
+        : [
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `ただいま戻った。「${report.areaName}」から「${report.foundItemName}」を${report.qty}個持ち帰ったぞ。${discNoteSio || '順調な成果だ。'}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: report.newlyDiscovered ? 'surprised' : 'happy',
+              text: `おかえりなさい、シオさん！${report.qty}個もしっかり回収してくれて助かります！${report.newlyDiscovered ? '新発見もうれしいです！' : ''}`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `${lvNoteSio}次の指示を聞こう。同じ場所へ向かうか、別の品を狙うか選んでくれ。`,
+            },
+          ];
+    }
+
+    // たっぷり（10〜19個）
+    if (report.qty <= 19) {
+      return isFiru
+        ? [
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `ただいまーっ！見て見てティコ！「${report.areaName}」で「${report.foundItemName}」をどっさり${report.qty}個も回収してきたよ！袋がパンパン！${discNoteFiru}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `うわぁ、${report.qty}個も！？すごいよフィル！棚に並べたらお客さんも大喜びだね！`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `${lvNoteFiru}この調子でどんどん稼いじゃおう！次はどうする？`,
+            },
+          ]
+        : [
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `戻ったぞ、ティコ。「${report.areaName}」の地形もすっかり頭に入った。「${report.foundItemName}」を${report.qty}個持ち帰ったぞ。${discNoteSio}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `わぁっ、${report.qty}個もですか！？さすがシオさん、頼もしすぎます！`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: `${lvNoteSio}まだ余力はある。次の探索先を指示してくれ。`,
+            },
+          ];
+    }
+
+    // 大豊作（20個以上）
+    return isFiru
+      ? [
+          {
+            speaker: 'explorer',
+            expExpr: 'happy',
+            text: `ただいまー！！大収穫だよティコ！！「${report.areaName}」で「${report.foundItemName}」をなんと${report.qty}個も担いできたよ！もう運びきれないくらい！${discNoteFiru}`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'surprised',
+            text: `ええっ！？${report.qty}個も持って帰ってきたの！？フィル、もはや伝説の冒険者だよー！！`,
+          },
+          {
+            speaker: 'explorer',
+            expExpr: 'blush',
+            text: `えへへ、褒められちゃった！${lvNoteFiru}よし、次もバッチリ任せてよ！`,
+          },
+        ]
+      : [
+          {
+            speaker: 'explorer',
+            expExpr: 'happy',
+            text: `ただいま戻った。「${report.areaName}」で過去最高クラスの大収穫だ。「${report.foundItemName}」を${report.qty}個運び込んだぞ。${discNoteSio}`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'surprised',
+            text: `ひゃぁっ、${report.qty}個！？お店の倉庫が宝の山になっちゃいますね！ありがとうございます！`,
+          },
+          {
+            speaker: 'explorer',
+            expExpr: 'happy',
+            text: `${lvNoteSio}店の繁盛が楽しみだな。次はどう動くか決めてくれ。`,
+          },
+        ];
+  }
+
+  if (report.injured === 'heavy') {
+    return isFiru
+      ? [
+          {
+            speaker: 'explorer',
+            expExpr: 'sweat',
+            text: `いってて…ただいま、ティコ。「${report.areaName}」でちょっと油断してケガしちゃった…`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'sad',
+            text: `うわっ、大丈夫！？無理しないで、しばらくゆっくり休んでてね！`,
+          },
+        ]
+      : [
+          {
+            speaker: 'explorer',
+            expExpr: 'tired',
+            text: `すまない、ティコ。「${report.areaName}」で少し深追いして重傷を負ってしまった…3日ほど休養をもらう。`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'sad',
+            text: `大変…！お店のことは大丈夫だから、傷が治るまでしっかり休んでくださいね！`,
+          },
+        ];
+  }
+
+  return isFiru
+    ? [
+        {
+          speaker: 'explorer',
+          expExpr: 'sigh',
+          text: `ただいまー…ごめん、今回は「${report.areaName}」で目ぼしいものを見つけられなかったよ…`,
+        },
+        {
+          speaker: 'tico',
+          ticoExpr: 'normal',
+          text: `無事でよかったよ、フィル！気を取り直して次はどうしようか？`,
+        },
+      ]
+    : [
+        {
+          speaker: 'explorer',
+          expExpr: 'sad',
+          text: `戻ったぞ。だがすまない、今回は「${report.areaName}」で成果を挙げられなかった。`,
+        },
+        {
+          speaker: 'tico',
+          ticoExpr: 'normal',
+          text: `お疲れさまでした、シオさん！次はどこをお願いしましょうか？`,
+        },
+      ];
+}
+
+export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
+  report,
+  state,
+  onQuickPlaceOnShelf,
+  onInstruct,
+  onFinish,
+}) => {
+  const isFiru = report.explorer === 'firu';
+  const explorerName = isFiru ? 'フィル' : 'シオ';
+  const explorerLv = isFiru ? state.firuLv : state.sioLv;
+  const injuryDays = isFiru ? (state.firuInjuryDays ?? 0) : (state.sioInjuryDays ?? 0);
+  const areas = SPEC_EXPLORATION_TABLES[report.explorer];
+  const unlockedAreas = state.unlockedAreaIds ?? ['cape'];
+  const discoveredKeys = state.discoveredDropKeys ?? [];
+
+  const lines = buildReportDialogue(report);
+  const [lineIndex, setLineIndex] = useState(0);
+  const [showCustomPicker, setShowCustomPicker] = useState(false);
+  const [pickedAreaId, setPickedAreaId] = useState(report.areaId);
+  const [pickedDropKey, setPickedDropKey] = useState<string | null>(report.targetDropKey);
+  const [placedOnShelf, setPlacedOnShelf] = useState(false);
+  const [closingLine, setClosingLine] = useState<ReportDialogueLine | null>(null);
+
+  useEffect(() => {
+    setLineIndex(0);
+    setShowCustomPicker(false);
+    setPickedAreaId(report.areaId);
+    setPickedDropKey(report.targetDropKey);
+    setPlacedOnShelf(false);
+    setClosingLine(null);
+  }, [report.id, report.areaId, report.targetDropKey]);
+
+  const isAtOrders = closingLine === null && lineIndex >= lines.length - 1;
+  const currentLine = closingLine ?? lines[Math.min(lineIndex, lines.length - 1)];
+
+  // Resolve portraits
+  let ticoExpr: keyof typeof ASSET_PATHS.ticoExpressions = 'normal';
+  let expExpr = 'normal';
+  const history = closingLine ? [...lines, closingLine] : lines.slice(0, lineIndex + 1);
+  for (const h of history) {
+    if (h.speaker === 'tico' && h.ticoExpr) ticoExpr = h.ticoExpr;
+    if (h.speaker === 'explorer' && h.expExpr) expExpr = h.expExpr;
+  }
+
+  const explorerPortrait = isFiru
+    ? ASSET_PATHS.firuExpressions[expExpr as keyof typeof ASSET_PATHS.firuExpressions] ??
+      ASSET_PATHS.firuExpressions.normal
+    : ASSET_PATHS.sioExpressions[expExpr as keyof typeof ASSET_PATHS.sioExpressions] ??
+      ASSET_PATHS.sioExpressions.normal;
+
+  const reportArea = areas.find((a) => a.id === report.areaId) ?? areas[0];
+  const repeatCost = getExpeditionCost(report.explorer, reportArea.areaNumber);
+  const pickedArea = areas.find((a) => a.id === pickedAreaId) ?? areas[0];
+  const pickedAreaDays = getExpeditionDays(explorerLv, pickedArea.areaNumber);
+  const pickedCost = getExpeditionCost(report.explorer, pickedArea.areaNumber);
+  const foundItemDef = report.foundItemId ? SPEC_ITEM_MAP[report.foundItemId] : null;
+  const hasEmptyShelf = state.shelfSlots.slice(0, state.shelfCount).some((s) => s === null);
+  const alreadyOnShelf =
+    report.foundItemId !== null && state.shelfSlots.slice(0, state.shelfCount).includes(report.foundItemId);
+
+  const handleAdvance = () => {
+    if (closingLine) {
+      onFinish();
+      return;
+    }
+    if (lineIndex < lines.length - 1) {
+      setLineIndex((i) => i + 1);
+    }
+  };
+
+  const handleOrder = (instruction: ExpeditionInstruction) => {
+    onInstruct(instruction);
+    if (instruction.type === 'repeat') {
+      setClosingLine({
+        speaker: 'explorer',
+        expExpr: 'happy',
+        text: isFiru
+          ? `了解！それじゃあもう一回「${report.areaName}」へ行ってくるね！`
+          : `わかった。再び「${report.areaName}」へ向かおう。任せておけ。`,
+      });
+    } else if (instruction.type === 'custom') {
+      const targetArea = areas.find((a) => a.id === instruction.areaId) ?? pickedArea;
+      const targetDrop = instruction.targetDropKey
+        ? targetArea.drops.find((d) => d.dropKey === instruction.targetDropKey)
+        : null;
+      const targetLabel = targetDrop ? `「${targetDrop.itemName}」狙いで` : '自由探索で';
+      setClosingLine({
+        speaker: 'explorer',
+        expExpr: 'happy',
+        text: isFiru
+          ? `オッケー！「${targetArea.name}」へ${targetLabel}出発してくるね！`
+          : `承知した。「${targetArea.name}」へ${targetLabel}向かおう。成果を待っていてくれ。`,
+      });
+    } else {
+      setClosingLine({
+        speaker: 'explorer',
+        expExpr: 'normal',
+        text: isFiru
+          ? `ありがとうティコ！ちょっと休んでから、またいつでも声をかけてね！`
+          : `助かる。しっかり英気を養っておく。必要になったら声をかけてくれ。`,
+      });
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (closingLine) {
+          e.preventDefault();
+          onFinish();
+        } else if (lineIndex < lines.length - 1) {
+          e.preventDefault();
+          setLineIndex((i) => i + 1);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closingLine, lineIndex, lines.length, onFinish]);
+
+  const isTicoSpeaking = currentLine.speaker === 'tico';
+
+  return (
+    <div
+      className="absolute inset-0 z-50 bg-black/60 flex flex-col justify-between p-4 select-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${explorerName}の探索帰還報告`}
+    >
+      {/* Top Badge */}
+      <div className="flex justify-center">
+        <div className="px-4 py-1 rounded-full bg-gradient-to-b from-[#2b3768] to-[#171f40] border-2 border-[#e2be68] text-[#fde68a] text-[14px] font-extrabold tracking-wide shadow-lg">
+          🧭 探索帰還報告 — {explorerName}（Lv{explorerLv}）
+        </div>
+      </div>
+
+      {/* Center Result Card + Instruction Panel */}
+      <div className="flex-1 flex flex-col items-center justify-center gap-2.5 my-2 min-h-0">
+        {/* Loot / Result Summary Pill */}
+        <div className="w-full max-w-[540px] rounded-[10px] bg-gradient-to-r from-[#24160c]/95 via-[#321e10]/95 to-[#24160c]/95 border-2 border-[#d4a459] px-4 py-2 flex items-center justify-between gap-3 text-[#fef3c7] shadow-lg">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {foundItemDef ? (
+              <img
+                src={foundItemDef.icon}
+                alt=""
+                className="pixel-art w-9 h-9 object-contain shrink-0 bg-black/25 rounded p-0.5"
+              />
+            ) : (
+              <span className="text-[24px] leading-none shrink-0">
+                {report.injured !== 'none' ? '🩹' : '🧭'}
+              </span>
+            )}
+            <div className="min-w-0">
+              <div className="text-[15px] font-extrabold truncate">
+                {report.succeeded && report.foundItemName
+                  ? `${report.foundItemName} × ${report.qty} を持ち帰った！`
+                  : report.injured === 'heavy'
+                    ? `「${report.areaName}」で重傷（休養が必要）`
+                    : `「${report.areaName}」から帰還（成果なし）`}
+              </div>
+              <div className="text-[12px] font-bold text-[#fde68a]/85 truncate">
+                探索地: {report.areaName}
+                {report.newlyDiscovered ? ' ・ ✨新発見！' : ''}
+                {report.lvUp > 0 ? ` ・ ⬆Lv+${report.lvUp}` : ''}
+              </div>
+            </div>
+          </div>
+
+          {report.succeeded && report.foundItemId !== null && hasEmptyShelf && !alreadyOnShelf && !placedOnShelf && (
+            <button
+              type="button"
+              onClick={() => {
+                onQuickPlaceOnShelf(report.foundItemId!);
+                setPlacedOnShelf(true);
+              }}
+              className="px-2.5 py-1.5 rounded-[6px] border border-[#f6d97e] bg-[#9a3412] text-[#fffbeb] text-[12px] font-extrabold whitespace-nowrap cursor-pointer hover:brightness-110 shrink-0"
+            >
+              棚に並べる
+            </button>
+          )}
+          {placedOnShelf && (
+            <span className="px-2.5 py-1 rounded-[6px] bg-emerald-800/80 border border-emerald-400/60 text-emerald-100 text-[12px] font-bold whitespace-nowrap shrink-0">
+              ✓ 棚に陳列済み
+            </span>
+          )}
+        </div>
+
+        {/* Center Instruction Menu (appears after dialogue finishes) */}
+        {isAtOrders && (
+          <div className="w-full max-w-[540px] rounded-[12px] bg-gradient-to-b from-[#1f2952]/95 to-[#121836]/95 border-[2.5px] border-[#e2be68] shadow-[0_14px_38px_rgba(0,0,0,0.75)] px-4 py-3.5 flex flex-col gap-2.5">
+            {!showCustomPicker ? (
+              <>
+                <div className="text-center text-[15.5px] font-extrabold text-[#fde68a]">
+                  {explorerName}への次の指示を選んでください
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    disabled={injuryDays > 0 || state.gold < repeatCost}
+                    onClick={() => handleOrder({ type: 'repeat' })}
+                    className="py-2.5 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
+                  >
+                    <span>🔁 もう一度「{report.areaName}」の探索を頼む</span>
+                    <span className="text-[12px] text-[#fef3c7] tabular-nums">
+                      {injuryDays > 0
+                        ? `休養中(あと${injuryDays}日)`
+                        : state.gold < repeatCost
+                          ? `資金不足(${repeatCost.toLocaleString()}G)`
+                          : `依頼料 ${repeatCost.toLocaleString()}G`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={injuryDays > 0}
+                    onClick={() => setShowCustomPicker(true)}
+                    className="py-2.5 px-4 rounded-[8px] border-2 border-[#93c5fd] bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] text-[#eff6ff] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
+                  >
+                    <span>🎯 別のアイテム・探索地を指定して回収する</span>
+                    <span className="text-[12px] text-[#dbeafe]">エリア＆狙い変更</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOrder({ type: 'rest' })}
+                    className="py-2 px-4 rounded-[8px] border-2 border-[#cbd5e1]/70 bg-gradient-to-b from-[#334155] to-[#1e293b] text-[#f8fafc] text-[14.5px] font-extrabold shadow cursor-pointer hover:brightness-110 flex items-center justify-between"
+                  >
+                    <span>☕ 今回は休ませる（待機にする）</span>
+                    <span className="text-[12px] text-[#cbd5e1]">あとで指示可能</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-[14.5px] font-extrabold text-[#fde68a]">
+                    🎯 探索先と回収したいアイテムを指定
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomPicker(false)}
+                    className="px-2.5 py-0.5 rounded bg-slate-700 text-slate-100 text-[12px] font-bold cursor-pointer hover:brightness-110"
+                  >
+                    戻る
+                  </button>
+                </div>
+
+                {/* Area selector */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {areas.map((area) => {
+                    const isUnlocked = unlockedAreas.includes(area.id);
+                    const rate = Math.max(5, Math.min(90, explorerLv + area.modifier));
+                    const days = getExpeditionDays(explorerLv, area.areaNumber);
+                    const areaCost = getExpeditionCost(report.explorer, area.areaNumber);
+                    const runs = state.areaExploreCounts?.[area.id] ?? 0;
+                    const bonus = getAreaQuantityBonus(runs);
+                    const active = area.id === pickedArea.id;
+                    return (
+                      <button
+                        key={area.id}
+                        type="button"
+                        disabled={!isUnlocked}
+                        onClick={() => {
+                          setPickedAreaId(area.id);
+                          setPickedDropKey(null);
+                        }}
+                        className={`px-2 py-1 rounded-[6px] border text-left text-[12.5px] font-bold truncate ${
+                          !isUnlocked
+                            ? 'bg-slate-800/60 border-slate-700 text-slate-500 cursor-not-allowed'
+                            : active
+                              ? 'bg-amber-600/90 border-[#fde68a] text-white cursor-pointer'
+                              : 'bg-slate-800/90 border-slate-500/70 text-slate-100 cursor-pointer hover:bg-slate-700'
+                        }`}
+                      >
+                        <div className="truncate">{isUnlocked ? area.name : '🔒 ？？？'}</div>
+                        <div className="text-[10.5px] opacity-85 tabular-nums">
+                          {isUnlocked
+                            ? `${rate}% / ${days}日 / ${areaCost.toLocaleString()}G${bonus > 0 ? ` (+${bonus})` : ''}`
+                            : '未解放'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Target item selector */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPickedDropKey(null)}
+                    className={`px-2 py-1 rounded-[6px] border text-left text-[12px] font-bold truncate cursor-pointer ${
+                      pickedDropKey === null
+                        ? 'bg-emerald-700 border-emerald-300 text-white'
+                        : 'bg-slate-800/90 border-slate-600 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {pickedDropKey === null ? '▶ ' : ''}自由探索（新発見）
+                  </button>
+                  {pickedArea.drops.map((drop) => {
+                    const found = discoveredKeys.includes(drop.dropKey);
+                    const active = pickedDropKey === drop.dropKey;
+                    return (
+                      <button
+                        key={drop.dropKey}
+                        type="button"
+                        disabled={!found}
+                        onClick={() => setPickedDropKey(drop.dropKey)}
+                        className={`px-2 py-1 rounded-[6px] border text-left text-[12px] font-bold truncate ${
+                          !found
+                            ? 'bg-slate-800/50 border-slate-700 text-slate-500 cursor-not-allowed'
+                            : active
+                              ? 'bg-emerald-700 border-emerald-300 text-white cursor-pointer'
+                              : 'bg-slate-800/90 border-slate-600 text-slate-200 cursor-pointer hover:bg-slate-700'
+                        }`}
+                      >
+                        {active ? '▶ ' : ''}
+                        {found ? drop.itemName : '？？？'}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={state.gold < pickedCost}
+                  onClick={() =>
+                    handleOrder({
+                      type: 'custom',
+                      areaId: pickedArea.id,
+                      targetDropKey: pickedDropKey,
+                    })
+                  }
+                  className="py-2 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[14.5px] font-black shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {state.gold < pickedCost
+                    ? `所持金不足（依頼料 ${pickedCost.toLocaleString()}G）`
+                    : `「${pickedArea.name}」へ出発させる！（依頼料 ${pickedCost.toLocaleString()}G / 所要 ${pickedAreaDays}日）`}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Portraits & Dialogue Box */}
+      <div className="w-full max-w-[780px] mx-auto flex flex-col">
+        <div className="flex items-end justify-between px-6 -mb-1 pointer-events-none">
+          <div
+            className={`transition-all duration-200 ${
+              isTicoSpeaking ? 'opacity-100 scale-105 -translate-y-1' : 'opacity-65 scale-95'
+            }`}
+          >
+            <img
+              src={ASSET_PATHS.ticoExpressions[ticoExpr]}
+              alt="ティコ"
+              className="pixel-art w-[82px] h-[82px] object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]"
+              draggable={false}
+            />
+          </div>
+          <div
+            className={`transition-all duration-200 ${
+              !isTicoSpeaking ? 'opacity-100 scale-105 -translate-y-1' : 'opacity-65 scale-95'
+            }`}
+          >
+            <img
+              src={explorerPortrait}
+              alt={explorerName}
+              className="pixel-art w-[82px] h-[82px] object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)]"
+              draggable={false}
+            />
+          </div>
+        </div>
+
+        <div className={`flex ${isTicoSpeaking ? 'justify-start pl-4' : 'justify-end pr-4'}`}>
+          <div className="inline-flex items-center px-4 py-0.5 rounded-t-[8px] bg-[#1a2244] border-2 border-b-0 border-[#e2be68] text-[#fde68a] text-[14.5px] font-extrabold shadow-md">
+            {isTicoSpeaking ? 'ティコ' : explorerName}
+          </div>
+        </div>
+
+        <div
+          role={isAtOrders ? undefined : 'button'}
+          tabIndex={isAtOrders ? undefined : 0}
+          onClick={handleAdvance}
+          className={`rounded-[10px] bg-gradient-to-b from-[#1a2244] to-[#121731] border-[2.5px] border-[#e2be68] shadow-[0_8px_24px_rgba(0,0,0,0.65),inset_0_0_0_1px_rgba(255,235,170,0.2)] px-6 py-3.5 min-h-[92px] text-[#f8fafc] flex flex-col justify-between relative ${
+            isAtOrders ? '' : 'cursor-pointer hover:brightness-105'
+          }`}
+        >
+          <p className="m-0 text-[16.5px] font-bold leading-relaxed pr-8">{currentLine.text}</p>
+          <div className="flex items-center justify-between text-[12px] font-bold text-[#cbd5e1]/80 mt-1.5">
+            <span>
+              {closingLine
+                ? 'クリックで閉じる'
+                : isAtOrders
+                  ? '中央のメニューから次の指示を選んでください'
+                  : `報告 ${lineIndex + 1} / ${lines.length}（クリックで次へ）`}
+            </span>
+            {!isAtOrders && (
+              <span className="text-[14px] text-[#fde68a] animate-bounce" aria-hidden="true">
+                ▼
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

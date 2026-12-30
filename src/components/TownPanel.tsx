@@ -15,15 +15,22 @@ import {
   formatDateJa,
   formatTimeJa,
   getAvailableMarketItems,
+  getAreaQuantityBonus,
   getEffectiveItemDef,
+  getExpandInventoryCost,
+  getExpandItemTypesCost,
+  getExpandShelfCost,
+  getExpeditionCost,
   getExpeditionDays,
   getItemUseEffect,
   getTotalAnimals,
   getUsedInventory,
+  getUsedItemTypes,
   isCarpenterOrAnimalOpen,
   isFruitMarketDay,
   isHerbMarketDay,
   isMarketOrBankOpen,
+  isNewspaperOfferUnlocked,
   LOVE_PIECE_ITEM_ID,
 } from '../game/gameEngine';
 import { SPEC_EXPLORATION_TABLES, SPEC_ITEM_MAP, SPEC_ITEMS } from '../game/specCatalog';
@@ -60,6 +67,7 @@ interface TownPanelProps {
   onBuyFromMarket: (itemId: number, qty: number) => void;
   onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
   onUseItem: (itemId: number) => void;
+  onDiscardItem: (itemId: number, qty: number | 'all') => void;
   onInheritLovePiece: (itemId: number) => void;
   onRest: () => void;
   onDeposit: (amount: number) => void;
@@ -70,6 +78,7 @@ interface TownPanelProps {
   onToggleNewspaper: () => void;
   onExpandShelf: () => void;
   onExpandInventory: () => void;
+  onExpandItemTypes: () => void;
   onCleanDirt: () => void;
   onBuyAnimal: (animalId: AnimalId) => void;
   onToggleAnimalActive: (animalId: AnimalId) => void;
@@ -77,6 +86,8 @@ interface TownPanelProps {
   onExplore: (explorer: ExplorerId, areaId: string, targetDropKey: string | null) => void;
   onToggleSpeed: () => void;
   onToggleSound: () => void;
+  onToggleBgm: () => void;
+  onChangeBgmVolume: (volume: number) => void;
   onChangeBatchSize: (size: ProcessBatchSize) => void;
   onToggleStrictProcess: () => void;
   onToggleManualNegotiation: () => void;
@@ -219,6 +230,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onBuyFromMarket,
   onPlaceOnShelf,
   onUseItem,
+  onDiscardItem,
   onInheritLovePiece,
   onRest,
   onDeposit,
@@ -229,6 +241,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onToggleNewspaper,
   onExpandShelf,
   onExpandInventory,
+  onExpandItemTypes,
   onCleanDirt,
   onBuyAnimal,
   onToggleAnimalActive,
@@ -236,6 +249,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onExplore,
   onToggleSpeed,
   onToggleSound,
+  onToggleBgm,
+  onChangeBgmVolume,
   onChangeBatchSize,
   onToggleStrictProcess,
   onToggleManualNegotiation,
@@ -251,12 +266,18 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   const [settingsTab, setSettingsTab] = useState<'settings' | 'info' | 'encyclopedia'>('settings');
   const [encCategory, setEncCategory] = useState<string>('全て');
   const [encPage, setEncPage] = useState<number>(0);
+  const [warehouseSort, setWarehouseSort] = useState<
+    'stock_desc' | 'price_desc' | 'price_asc' | 'demand_desc' | 'id_asc'
+  >('stock_desc');
+  const [discardTargetId, setDiscardTargetId] = useState<number | null>(null);
 
   const isSceneView =
     viewMode === 'town' || viewMode === 'animals_scene' || viewMode === 'cave_scene';
 
   const marketItems = getAvailableMarketItems(state);
   const usedInventory = getUsedInventory(state);
+  const usedItemTypes = getUsedItemTypes(state);
+  const maxItemTypes = state.maxItemTypes ?? 6;
   const totalAnimals = getTotalAnimals(state);
   const storeAttrs = computeStoreAttributes(state);
 
@@ -274,7 +295,13 @@ export const TownPanel: React.FC<TownPanelProps> = ({
     .filter(([idStr, count]) => count > 0 && !onShelfItemIds.has(Number(idStr)))
     .map(([idStr, count]) => ({ def: getEffectiveItemDef(state, Number(idStr)), count }))
     .filter((entry): entry is { def: NonNullable<ReturnType<typeof getEffectiveItemDef>>; count: number } => !!entry.def)
-    .sort((a, b) => a.def.id - b.def.id);
+    .sort((a, b) => {
+      if (warehouseSort === 'stock_desc') return b.count - a.count || b.def.price - a.def.price || a.def.id - b.def.id;
+      if (warehouseSort === 'price_desc') return b.def.price - a.def.price || b.count - a.count || a.def.id - b.def.id;
+      if (warehouseSort === 'price_asc') return a.def.price - b.def.price || b.count - a.count || a.def.id - b.def.id;
+      if (warehouseSort === 'demand_desc') return b.def.demand - a.def.demand || b.def.price - a.def.price || a.def.id - b.def.id;
+      return a.def.id - b.def.id;
+    });
 
   const discoveredItems = state.discoveredItemIds ?? [];
   const filteredEncItems =
@@ -288,8 +315,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   const selectedMission =
     selectedExplorer === 'firu' ? state.firuMission : state.sioMission;
   const estimatedDays = getExpeditionDays(explorerLv, selectedArea.areaNumber);
+  const expeditionCost = getExpeditionCost(selectedExplorer, selectedArea.areaNumber);
 
-  const nextShelfCost = state.shelfCount * 400;
+  const nextShelfCost = getExpandShelfCost(state.shelfCount);
+  const nextInventoryCost = getExpandInventoryCost(state.maxInventory);
+  const nextItemTypesCost = getExpandItemTypesCost(maxItemTypes);
   const marketBankOpen = isMarketOrBankOpen(state.timeMinutes);
   const carpenterAnimalOpen = isCarpenterOrAnimalOpen(state.timeMinutes);
 
@@ -399,23 +429,32 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   ? { label: 'Bランク', color: 'text-[#2563eb]', star: '✨' }
                   : { label: 'Cランク', color: 'text-[#64748b]', star: '📝' };
 
-          // Build a 7-point SVG trend line reflecting today's sales & monthly momentum
-          const base = Math.max(100, rpt.salesGold);
-          const trendFactor = rpt.netProfit >= 0 ? 1 : 0.65;
-          const rawPts = [
-            0.22,
-            0.30,
-            0.38,
-            0.54,
-            0.72 * trendFactor + 0.12,
-            0.64 * trendFactor + 0.16,
-            Math.min(0.95, 0.35 + (base / (base + 500)) * 0.6),
-          ];
-          const svgPts = rawPts.map((v, idx) => ({
-            x: 18 + idx * 34,
-            y: Math.round(74 - v * 58),
-          }));
+          // Build SVG trend line from ACTUAL dailyHistory (up to last 7 days)
+          const historyPoints =
+            state.dailyHistory && state.dailyHistory.length > 0
+              ? state.dailyHistory.slice(-7)
+              : [
+                  {
+                    dateLabel: rpt.dateLabel,
+                    salesGold: rpt.salesGold,
+                    netProfit: rpt.netProfit,
+                    visitors: rpt.visitors,
+                  },
+                ];
+          const maxSales = Math.max(100, ...historyPoints.map((h) => h.salesGold));
+          const svgPts = historyPoints.map((h, idx) => {
+            const count = historyPoints.length;
+            const x = count === 1 ? 120 : Math.round(20 + (idx / (count - 1)) * 200);
+            const ratio = Math.max(0, Math.min(1, h.salesGold / maxSales));
+            const y = Math.round(72 - ratio * 54);
+            return { x, y, salesGold: h.salesGold, netProfit: h.netProfit, label: h.dateLabel };
+          });
           const polyPoints = svgPts.map((p) => `${p.x},${p.y}`).join(' ');
+          const newRecords = rpt.newRecords ?? [];
+          const hasSalesRecord = newRecords.some((r) => r.kind === 'sales');
+          const hasProfitRecord = newRecords.some((r) => r.kind === 'profit');
+          const hasDeficitRecord = newRecords.some((r) => r.kind === 'deficit');
+          const hasVisitorsRecord = newRecords.some((r) => r.kind === 'visitors');
 
           return (
           <div
@@ -462,14 +501,42 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   </span>
                 </div>
 
+                {/* New Record Banner Strip (if any new record was set today) */}
+                {newRecords.length > 0 && (
+                  <div className="shrink-0 bg-gradient-to-r from-[#fef3c7] via-[#fde68a] to-[#fef3c7] border-b-2 border-[#d97706] px-4 py-1 flex items-center justify-center gap-2 flex-wrap">
+                    <span className="text-[12px] font-black tracking-wider text-[#92400e] bg-white/80 px-2 py-0.5 rounded border border-[#f59e0b]">
+                      NEW RECORD!
+                    </span>
+                    {newRecords.map((rec) => (
+                      <span
+                        key={rec.kind}
+                        className={`text-[13px] font-extrabold px-2.5 py-0.5 rounded-full shadow-sm ${
+                          rec.kind === 'deficit'
+                            ? 'bg-[#fee2e2] text-[#991b1b] border border-[#ef4444]'
+                            : 'bg-[#fffbeb] text-[#92400e] border border-[#d97706]'
+                        }`}
+                      >
+                        {rec.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {/* Screen Content: Left Stats | Center Space for Ruveru | Right Graph & Rank */}
                 <div className="flex-1 min-h-0 grid grid-cols-[1fr_170px_1fr] gap-2.5 px-4 py-2 items-stretch bg-[radial-gradient(ellipse_at_50%_0%,#ffffff_0%,#e6edf7_100%)]">
                   {/* Left Column: Today's Sales + Breakdown */}
                   <div className="flex flex-col justify-between gap-1.5 min-w-0">
                     <div className="flex flex-col items-start gap-0.5 shrink-0">
-                      <span className="px-3 py-0.5 rounded-full bg-[#d9e2f2] border border-[#9ab0d6] text-[#28386b] text-[14.5px] font-extrabold">
-                        本日の売上
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-3 py-0.5 rounded-full bg-[#d9e2f2] border border-[#9ab0d6] text-[#28386b] text-[14.5px] font-extrabold">
+                          本日の売上
+                        </span>
+                        {hasSalesRecord && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#f59e0b] text-white text-[11px] font-black shadow-sm">
+                            🏆 新記録
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2 pl-1">
                         <img
                           src="/assets/game/icons_px/coin_gold.png"
@@ -492,7 +559,19 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[17px] font-bold text-[#25325c]">
-                        <span>💰 純利益</span>
+                        <span className="flex items-center gap-1">
+                          <span>💰 純利益</span>
+                          {hasProfitRecord && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#f59e0b] text-white text-[10.5px] font-black">
+                              新記録
+                            </span>
+                          )}
+                          {hasDeficitRecord && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#dc2626] text-white text-[10.5px] font-black">
+                              最大赤字
+                            </span>
+                          )}
+                        </span>
                         <span
                           className={`tabular-nums font-black ${
                             rpt.netProfit >= 0 ? 'text-[#15803d]' : 'text-[#dc2626]'
@@ -527,46 +606,65 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
                   {/* Right Column: Sales Trend Graph + Visitors + Rank */}
                   <div className="flex flex-col justify-between gap-1.5 min-w-0">
-                    {/* Sales Trend Chart Card */}
+                    {/* Sales Trend Chart Card (Linked to actual dailyHistory) */}
                     <div className="rounded-[8px] bg-white/90 border-2 border-[#b7c7e2] px-3 py-1 flex flex-col items-center shadow-sm">
-                      <span className="px-3 py-0.5 rounded bg-[#dfe7f5] text-[#2a3b70] text-[14px] font-extrabold">
-                        売上推移
-                      </span>
+                      <div className="w-full flex items-center justify-between">
+                        <span className="px-2.5 py-0.5 rounded bg-[#dfe7f5] text-[#2a3b70] text-[13px] font-extrabold">
+                          売上推移（直近{historyPoints.length}日）
+                        </span>
+                        <span className="text-[11px] font-bold text-[#526596] tabular-nums">
+                          最大 {maxSales.toLocaleString()}G
+                        </span>
+                      </div>
                       <svg viewBox="0 0 240 84" className="w-full h-[56px] overflow-visible">
                         {/* Grid lines */}
                         {[18, 36, 54, 72].map((gy) => (
                           <line key={gy} x1="10" y1={gy} x2="232" y2={gy} stroke="#d5e0f0" strokeWidth="1" />
                         ))}
-                        {[18, 52, 86, 120, 154, 188, 222].map((gx) => (
-                          <line key={gx} x1={gx} y1="10" x2={gx} y2="76" stroke="#e4ecf7" strokeWidth="1" />
-                        ))}
-                        <polyline
-                          fill="none"
-                          stroke="#3b82f6"
-                          strokeWidth="3"
-                          strokeLinejoin="round"
-                          strokeLinecap="round"
-                          points={polyPoints}
-                        />
                         {svgPts.map((p, idx) => (
-                          <circle
-                            key={idx}
-                            cx={p.x}
-                            cy={p.y}
-                            r="4.5"
-                            fill="#60a5fa"
-                            stroke="#1d4ed8"
-                            strokeWidth="2"
-                          />
+                          <line key={`g-${idx}`} x1={p.x} y1="10" x2={p.x} y2="76" stroke="#e4ecf7" strokeWidth="1" />
                         ))}
+                        {svgPts.length > 1 && (
+                          <polyline
+                            fill="none"
+                            stroke="#3b82f6"
+                            strokeWidth="3"
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                            points={polyPoints}
+                          />
+                        )}
+                        {svgPts.map((p, idx) => {
+                          const isLatest = idx === svgPts.length - 1;
+                          return (
+                            <circle
+                              key={idx}
+                              cx={p.x}
+                              cy={p.y}
+                              r={isLatest ? '5.5' : '4'}
+                              fill={isLatest ? '#f59e0b' : p.netProfit < 0 ? '#f87171' : '#60a5fa'}
+                              stroke={isLatest ? '#b45309' : p.netProfit < 0 ? '#b91c1c' : '#1d4ed8'}
+                              strokeWidth="2"
+                            >
+                              <title>{`${p.label}: 売上 ${p.salesGold.toLocaleString()}G (純利益 ${p.netProfit >= 0 ? '+' : ''}${p.netProfit.toLocaleString()}G)`}</title>
+                            </circle>
+                          );
+                        })}
                       </svg>
                     </div>
 
                     {/* Visitors Card */}
                     <div className="rounded-[8px] bg-white/90 border-2 border-[#b7c7e2] px-3 py-1 flex flex-col items-center shadow-sm">
-                      <span className="px-3 py-0.5 rounded bg-[#dfe7f5] text-[#2a3b70] text-[14px] font-extrabold">
-                        来店者数
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-3 py-0.5 rounded bg-[#dfe7f5] text-[#2a3b70] text-[14px] font-extrabold">
+                          来店者数
+                        </span>
+                        {hasVisitorsRecord && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#f59e0b] text-white text-[11px] font-black shadow-sm">
+                            👥 新記録
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[23px] font-black tabular-nums text-[#233163] leading-tight">
                         👥 {rpt.visitors}人
                         <span className="text-[14.5px] font-bold text-[#526596] ml-1.5">
@@ -639,26 +737,93 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             <div className="flex items-center justify-between gap-2 shrink-0">
               <span className="text-[17px] font-bold text-[#2c1509]">
                 📦 倉庫 → 棚{targetShelfSlot + 1}に並べる商品をタップ
+                <span className="ml-2 text-[13px] text-[#6e4526] tabular-nums">
+                  （種類 {usedItemTypes}/{maxItemTypes}・在庫 {usedInventory}/{state.maxInventory}）
+                </span>
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {currentMission && (
-                  <button
-                    type="button"
-                    onClick={() => onCancelExploration(selectedExplorer)}
-                    className="parchment-pill-btn px-3 py-1 text-[13.5px] font-bold text-[#8c1d18] cursor-pointer"
-                  >
-                    探索を中止
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onChangeView('town')}
-                  className="parchment-pill-btn is-active px-3.5 py-1 text-[14px] font-bold cursor-pointer"
-                >
-                  閉じる
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onChangeView('town')}
+                className="parchment-pill-btn is-active px-3.5 py-1 text-[14px] font-bold cursor-pointer shrink-0"
+              >
+                閉じる
+              </button>
             </div>
+            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <span className="text-[12.5px] font-bold text-[#6e4526]">並び替え:</span>
+              {(
+                [
+                  { id: 'stock_desc', label: '在庫多い順' },
+                  { id: 'price_desc', label: '価格高い順' },
+                  { id: 'price_asc', label: '価格安い順' },
+                  { id: 'demand_desc', label: '売れやすさ順' },
+                  { id: 'id_asc', label: '標準順' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setWarehouseSort(opt.id)}
+                  className={`parchment-pill-btn px-2.5 py-0.5 text-[12.5px] font-bold cursor-pointer ${
+                    warehouseSort === opt.id ? 'is-active' : ''
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {discardTargetId !== null && (() => {
+              const targetEntry = warehouseItems.find((w) => w.def.id === discardTargetId);
+              if (!targetEntry) return null;
+              return (
+                <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2 bg-[#fff1f0] border-[#c2410c] shrink-0">
+                  <span className="text-[13.5px] font-extrabold text-[#7f1d1d] truncate">
+                    🗑 「{targetEntry.def.name}」（在庫 {targetEntry.count}個）を捨てる：
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDiscardItem(targetEntry.def.id, 1);
+                        if (targetEntry.count <= 1) setDiscardTargetId(null);
+                      }}
+                      className="parchment-pill-btn px-2.5 py-0.5 text-[12.5px] font-bold text-[#8c1d18] cursor-pointer"
+                    >
+                      1個
+                    </button>
+                    {targetEntry.count >= 10 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDiscardItem(targetEntry.def.id, 10);
+                          if (targetEntry.count <= 10) setDiscardTargetId(null);
+                        }}
+                        className="parchment-pill-btn px-2.5 py-0.5 text-[12.5px] font-bold text-[#8c1d18] cursor-pointer"
+                      >
+                        10個
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDiscardItem(targetEntry.def.id, 'all');
+                        setDiscardTargetId(null);
+                      }}
+                      className="parchment-pill-btn px-2.5 py-0.5 text-[12.5px] font-extrabold text-[#8c1d18] cursor-pointer"
+                    >
+                      全部
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscardTargetId(null)}
+                      className="parchment-pill-btn px-2 py-0.5 text-[12.5px] font-bold cursor-pointer"
+                    >
+                      やめる
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
             {warehouseItems.length === 0 ? (
               <div className="flex-1 flex items-center justify-center text-[16px] font-bold text-[#6e4526]">
                 倉庫に在庫がありません。「市場」や「探索」で入手しましょう。
@@ -701,36 +866,45 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         </div>
                       )}
                     </div>
-                    {(useEffect || (count >= 100 && def.id !== LOVE_PIECE_ITEM_ID)) && (
-                      <div className="flex flex-col gap-1 shrink-0">
-                        {useEffect && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUseItem(def.id);
-                            }}
-                            title={useEffect.description}
-                            className="parchment-pill-btn px-2.5 py-1 text-[13.5px] font-bold cursor-pointer leading-none"
-                          >
-                            使う
-                          </button>
-                        )}
-                        {count >= 100 && def.id !== LOVE_PIECE_ITEM_ID && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onInheritLovePiece(def.id);
-                            }}
-                            className="parchment-pill-btn px-2.5 py-1 text-[13.5px] font-bold text-[#8c1d18] cursor-pointer leading-none"
-                            title="100個消費してラヴピースに能力継承"
-                          >
-                            ★LP継承
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    <div className="flex flex-col gap-1 shrink-0">
+                      {useEffect && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUseItem(def.id);
+                          }}
+                          title={useEffect.description}
+                          className="parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer leading-none"
+                        >
+                          使う
+                        </button>
+                      )}
+                      {count >= 100 && def.id !== LOVE_PIECE_ITEM_ID && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInheritLovePiece(def.id);
+                          }}
+                          className="parchment-pill-btn px-2.5 py-1 text-[13px] font-bold text-[#8c1d18] cursor-pointer leading-none"
+                          title="100個消費してラヴピースに能力継承"
+                        >
+                          ★LP継承
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDiscardTargetId((curr) => (curr === def.id ? null : def.id));
+                        }}
+                        title="この商品を捨てる"
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold text-[#8c1d18] cursor-pointer leading-none"
+                      >
+                        捨てる
+                      </button>
+                    </div>
                   </div>
                   );
                 })}
@@ -865,9 +1039,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex gap-1.5">
                       <button type="button" onClick={() => onInvest(1000)} className="parchment-pill-btn px-2.5 py-1 text-[13.5px] font-bold cursor-pointer">投資1000</button>
                       <button type="button" onClick={() => onInvest(5000)} className="parchment-pill-btn px-2.5 py-1 text-[13.5px] font-bold cursor-pointer">投資5000</button>
-                      <button type="button" onClick={onToggleNewspaper} className={`parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer ${state.newspaperSubscribed ? 'is-active' : ''}`}>
-                        新聞:{state.newspaperSubscribed ? '契約中' : '未契約'}
-                      </button>
+                      {(isNewspaperOfferUnlocked(state) || state.newspaperSubscribed) && (
+                        <button type="button" onClick={onToggleNewspaper} className={`parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer ${state.newspaperSubscribed ? 'is-active' : ''}`}>
+                          新聞仕入:{state.newspaperSubscribed ? '契約中' : '未契約'}
+                        </button>
+                      )}
                       {state.day === 29 && (
                         <button type="button" onClick={onBuyLottery} className="parchment-pill-btn is-active px-2.5 py-1 text-[13px] font-bold cursor-pointer">
                           宝くじ500G
@@ -890,16 +1066,25 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     onClick={onExpandShelf}
                     className="parchment-pill-btn is-active px-4 py-1.5 text-[14.5px] font-bold cursor-pointer disabled:opacity-50"
                   >
-                    {state.shelfCount >= MAX_SHELF_SLOTS ? '最大' : `${nextShelfCost} G`}
+                    {state.shelfCount >= MAX_SHELF_SLOTS ? '最大' : `${nextShelfCost.toLocaleString()} G`}
                   </button>
                 </div>
                 <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[16px] font-bold">倉庫・在庫容量を拡張 (+50)</div>
-                    <div className="text-[13px] text-[#6e4526] tabular-nums">現在 {usedInventory} / {state.maxInventory}</div>
+                    <div className="text-[13px] text-[#6e4526] tabular-nums">現在 {usedInventory} / {state.maxInventory} 個</div>
                   </div>
-                  <button type="button" onClick={onExpandInventory} className="parchment-pill-btn is-active px-4 py-1.5 text-[14.5px] font-bold cursor-pointer">
-                    500 G
+                  <button type="button" onClick={onExpandInventory} className="parchment-pill-btn is-active px-4 py-1.5 text-[14.5px] font-bold cursor-pointer whitespace-nowrap">
+                    {nextInventoryCost.toLocaleString()} G
+                  </button>
+                </div>
+                <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[16px] font-bold">倉庫・保管できる種類枠を拡張 (+2種類)</div>
+                    <div className="text-[13px] text-[#6e4526] tabular-nums">現在 {usedItemTypes} / {maxItemTypes} 種類</div>
+                  </div>
+                  <button type="button" onClick={onExpandItemTypes} className="parchment-pill-btn is-active px-4 py-1.5 text-[14.5px] font-bold cursor-pointer whitespace-nowrap">
+                    {nextItemTypesCost.toLocaleString()} G
                   </button>
                 </div>
                 <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
@@ -1084,6 +1269,33 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   </div>
                 </div>
                 <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[15.5px] font-bold">音楽 (BGM)</span>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onToggleBgm}
+                      className={`parchment-pill-btn px-3 py-1 text-[14px] font-bold cursor-pointer ${
+                        state.bgmEnabled ? 'is-active' : ''
+                      }`}
+                    >
+                      BGM: {state.bgmEnabled ? 'ON' : 'OFF'}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round((state.bgmVolume ?? 0.5) * 100)}
+                      onChange={(e) => onChangeBgmVolume(Number(e.target.value) / 100)}
+                      aria-label="音楽ボリューム"
+                      className="w-32 accent-[#8b5a2b] cursor-pointer"
+                    />
+                    <span className="text-[13.5px] font-bold tabular-nums w-10 text-right">
+                      {Math.round((state.bgmVolume ?? 0.5) * 100)}%
+                    </span>
+                  </div>
+                </div>
+                <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
                   <span className="text-[15.5px] font-bold">一度に加工する数</span>
                   <div className="flex gap-1.5">
                     {(
@@ -1108,7 +1320,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   </div>
                 </div>
                 <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="text-[15.5px] font-bold whitespace-nowrap">毎朝の自動仕入れ数（100個〜）</span>
+                  <span className="text-[15.5px] font-bold whitespace-nowrap">毎朝の自動仕入れ上限（棚の商品）</span>
                   <div className="flex gap-1">
                     {(
                       [
@@ -1306,7 +1518,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 </button>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {currentMission && (
+                {selectedMission && (
                   <button
                     type="button"
                     onClick={() => onCancelExploration(selectedExplorer)}
@@ -1329,6 +1541,10 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               {explorerAreas.map((area) => {
                 const isAreaUnlocked = unlockedAreas.includes(area.id);
                 const rate = Math.max(5, Math.min(90, explorerLv + area.modifier));
+                const areaDays = getExpeditionDays(explorerLv, area.areaNumber);
+                const areaCost = getExpeditionCost(selectedExplorer, area.areaNumber);
+                const areaRuns = state.areaExploreCounts?.[area.id] ?? 0;
+                const qtyBonus = getAreaQuantityBonus(areaRuns);
                 const isSelected = area.id === selectedArea.id;
                 return (
                   <button
@@ -1346,8 +1562,10 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="text-[14px] font-bold leading-tight truncate">
                       {isAreaUnlocked ? area.name : '🔒 ？？？'}
                     </div>
-                    <div className="text-[12.5px] font-bold tabular-nums text-[#7c3d0c] leading-tight">
-                      {isAreaUnlocked ? `成功率 ${rate}%` : '未解放'}
+                    <div className="text-[11.5px] font-bold tabular-nums text-[#7c3d0c] leading-tight">
+                      {isAreaUnlocked
+                        ? `${rate}% / ${areaDays}日 / ${areaCost.toLocaleString()}G${qtyBonus > 0 ? ` (+${qtyBonus})` : ''}`
+                        : '未解放'}
                     </div>
                   </button>
                 );
@@ -1386,7 +1604,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               </div>
               <button
                 type="button"
-                disabled={selectedInjuryDays > 0 || !!selectedMission}
+                disabled={selectedInjuryDays > 0 || !!selectedMission || state.gold < expeditionCost}
                 onClick={() => onExplore(selectedExplorer, selectedArea.id, selectedTargetDropKey)}
                 className="parchment-pill-btn is-active w-full py-1.5 text-[15px] font-bold cursor-pointer disabled:opacity-50"
               >
@@ -1394,7 +1612,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   ? `「${selectedMission.areaName}」を探索中…（あと${selectedMission.daysRemaining}日で帰還）`
                   : selectedInjuryDays > 0
                     ? `重傷休養中（あと${selectedInjuryDays}日で復帰）`
-                    : `${selectedArea.name}へ出発！（所要 ${estimatedDays}日）`}
+                    : state.gold < expeditionCost
+                      ? `所持金不足（依頼料 ${expeditionCost.toLocaleString()}G）`
+                      : `${selectedArea.name}へ出発！（依頼料 ${expeditionCost.toLocaleString()}G / 所要 ${estimatedDays}日）`}
               </button>
             </div>
           </div>

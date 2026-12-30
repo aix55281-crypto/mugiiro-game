@@ -3,6 +3,7 @@ import {
   AnimalId,
   createInitialGameState,
   createInitialMarketStocks,
+  DailyReport,
   ExpeditionMission,
   ExplorerId,
   GameState,
@@ -63,6 +64,33 @@ export function getFreeInventory(state: GameState): number {
   return Math.max(0, state.maxInventory - getUsedInventory(state));
 }
 
+export function getUsedItemTypes(state: GameState): number {
+  return Object.values(state.inventory).filter((n) => (n || 0) > 0).length;
+}
+
+export function canHoldItemType(state: GameState, itemId: number): boolean {
+  if ((state.inventory[itemId] ?? 0) > 0) return true;
+  const maxTypes = state.maxItemTypes ?? 6;
+  return getUsedItemTypes(state) < maxTypes;
+}
+
+const SHELF_EXPANSION_COSTS = [2000, 3500, 5500, 8500, 12500, 18000, 25000] as const;
+
+export function getExpandShelfCost(shelfCount: number): number {
+  const idx = Math.max(0, Math.min(SHELF_EXPANSION_COSTS.length - 1, shelfCount - 3));
+  return SHELF_EXPANSION_COSTS[idx];
+}
+
+export function getExpandInventoryCost(maxInventory: number): number {
+  const steps = Math.max(0, Math.floor((maxInventory - 50) / 50));
+  return Math.round((1000 * Math.pow(1.45, steps)) / 100) * 100;
+}
+
+export function getExpandItemTypesCost(maxItemTypes: number): number {
+  const steps = Math.max(0, Math.floor((maxItemTypes - 6) / 2));
+  return Math.round((800 * Math.pow(1.45, steps)) / 100) * 100;
+}
+
 export function getTotalAnimals(state: GameState): number {
   return Object.values(state.animals ?? INITIAL_ANIMALS).reduce((sum, n) => sum + n, 0);
 }
@@ -75,13 +103,30 @@ export function isFruitMarketDay(day: number): boolean {
   return day === 9 || day === 19 || day === 29;
 }
 
+export const NEWSPAPER_ITEM_ID = 2000;
+export const NEWSPAPER_MARKET_ENTRY = {
+  itemId: NEWSPAPER_ITEM_ID,
+  name: 'イシュワルド新聞',
+  buyPrice: 64,
+  market: 'normal' as const,
+};
+
+export function isNewspaperOfferUnlocked(state: GameState): boolean {
+  const totalDays = (state.year - 1) * 360 + (state.month - 1) * 30 + state.day;
+  return totalDays >= 15 || state.level >= 3 || state.fame >= 15;
+}
+
 export function getAvailableMarketItems(state: GameState) {
-  return SPEC_MARKET_ITEMS.filter((m) => {
+  const base = SPEC_MARKET_ITEMS.filter((m) => {
     if (m.market === 'normal') return true;
     if (m.market === 'herb') return isHerbMarketDay(state.day);
     if (m.market === 'fruit') return isFruitMarketDay(state.day);
     return false;
   });
+  if (state.newspaperSubscribed) {
+    return [...base, NEWSPAPER_MARKET_ENTRY];
+  }
+  return base;
 }
 
 /**
@@ -303,50 +348,94 @@ export function removeItemFromShelf(state: GameState, slotIndex: number): GameSt
   };
 }
 
-export function autoReplaceSoldOutShelves(state: GameState): GameState {
+export type ShelfArrangeMode = 'soldout' | 'stock_desc' | 'price_desc' | 'demand_desc';
+
+export function autoReplaceSoldOutShelves(
+  state: GameState,
+  mode: ShelfArrangeMode = 'soldout'
+): GameState {
   const nextSlots = [...state.shelfSlots];
-  const keptIds = new Set<number>();
-  for (let i = 0; i < state.shelfCount; i++) {
-    const id = nextSlots[i];
-    if (id !== null && SPEC_ITEM_MAP[id] && (state.inventory[id] ?? 0) > 0) {
-      keptIds.add(id);
+
+  if (mode === 'soldout') {
+    const keptIds = new Set<number>();
+    for (let i = 0; i < state.shelfCount; i++) {
+      const id = nextSlots[i];
+      if (id !== null && SPEC_ITEM_MAP[id] && (state.inventory[id] ?? 0) > 0) {
+        keptIds.add(id);
+      }
     }
-  }
 
-  const candidates = Object.entries(state.inventory)
-    .map(([idStr, count]) => ({ id: Number(idStr), count }))
-    .filter(
-      ({ id, count }) => count > 0 && !!SPEC_ITEM_MAP[id] && !keptIds.has(id)
-    )
-    .sort((a, b) => {
-      const defA = SPEC_ITEM_MAP[a.id];
-      const defB = SPEC_ITEM_MAP[b.id];
-      const scoreDiff = defB.demand * defB.price - defA.demand * defA.price;
-      return scoreDiff !== 0 ? scoreDiff : a.id - b.id;
-    });
+    const candidates = Object.entries(state.inventory)
+      .map(([idStr, count]) => ({ id: Number(idStr), count }))
+      .filter(({ id, count }) => count > 0 && !!SPEC_ITEM_MAP[id] && !keptIds.has(id))
+      .sort((a, b) => {
+        const defA = getEffectiveItemDef(state, a.id) ?? SPEC_ITEM_MAP[a.id];
+        const defB = getEffectiveItemDef(state, b.id) ?? SPEC_ITEM_MAP[b.id];
+        const scoreDiff = defB.demand * defB.price - defA.demand * defA.price;
+        return scoreDiff !== 0 ? scoreDiff : a.id - b.id;
+      });
 
-  let replaced = 0;
-  for (let i = 0; i < state.shelfCount; i++) {
-    const id = nextSlots[i];
-    const needsFill = id === null || !SPEC_ITEM_MAP[id] || (state.inventory[id] ?? 0) <= 0;
-    if (!needsFill) continue;
-    const nextCandidate = candidates.shift();
-    if (!nextCandidate) break;
-    nextSlots[i] = nextCandidate.id;
-    replaced++;
-  }
+    let replaced = 0;
+    for (let i = 0; i < state.shelfCount; i++) {
+      const id = nextSlots[i];
+      const needsFill = id === null || !SPEC_ITEM_MAP[id] || (state.inventory[id] ?? 0) <= 0;
+      if (!needsFill) continue;
+      const nextCandidate = candidates.shift();
+      if (!nextCandidate) break;
+      nextSlots[i] = nextCandidate.id;
+      replaced++;
+    }
 
-  if (replaced === 0) {
+    if (replaced === 0) {
+      return {
+        ...state,
+        townMessage: '【売切入替】入れ替え対象の売切棚や予備在庫がありません。',
+      };
+    }
+
     return {
       ...state,
-      townMessage: '入れ替え対象の売切棚や予備在庫がありません。',
+      shelfSlots: nextSlots,
+      townMessage: `【売切入替】売切・空き棚${replaced}か所を在庫商品へ自動入替しました！`,
     };
   }
 
+  // Full shelf auto-arrange by selected priority (stock_desc / price_desc / demand_desc)
+  const sortedItems = Object.entries(state.inventory)
+    .map(([idStr, count]) => ({ id: Number(idStr), count }))
+    .filter(({ id, count }) => count > 0 && !!SPEC_ITEM_MAP[id])
+    .sort((a, b) => {
+      const defA = getEffectiveItemDef(state, a.id) ?? SPEC_ITEM_MAP[a.id];
+      const defB = getEffectiveItemDef(state, b.id) ?? SPEC_ITEM_MAP[b.id];
+      if (mode === 'stock_desc') {
+        return b.count - a.count || defB.price - defA.price || a.id - b.id;
+      }
+      if (mode === 'price_desc') {
+        return defB.price - defA.price || b.count - a.count || a.id - b.id;
+      }
+      return defB.demand - defA.demand || defB.price - defA.price || a.id - b.id;
+    });
+
+  if (sortedItems.length === 0) {
+    return {
+      ...state,
+      townMessage: '棚に並べられる在庫商品がありません。',
+    };
+  }
+
+  let placed = 0;
+  for (let i = 0; i < state.shelfCount; i++) {
+    const picked = sortedItems[i];
+    nextSlots[i] = picked ? picked.id : null;
+    if (picked) placed++;
+  }
+
+  const modeLabel =
+    mode === 'stock_desc' ? '在庫多い順' : mode === 'price_desc' ? '価格高い順' : '売れ筋順';
   return {
     ...state,
     shelfSlots: nextSlots,
-    townMessage: `売切・空き棚${replaced}か所を在庫商品へ自動入替しました！`,
+    townMessage: `【${modeLabel}】上位${placed}品を自動で棚に並べ替えました！`,
   };
 }
 
@@ -751,7 +840,7 @@ export function getItemUseEffect(def: SpecItemDef | undefined): ItemUseEffect | 
       return {
         description: '店内の汚れをすべてきれいにする',
         apply: () => ({
-          shopDirt: 0,
+          dirt: 0,
           townMessage: `「${def.name}」を使用！店内がピカピカになった！`,
         }),
       };
@@ -761,7 +850,7 @@ export function getItemUseEffect(def: SpecItemDef | undefined): ItemUseEffect | 
         description: '名声が +2 上昇し、店内の汚れを少し落とす',
         apply: (state) => ({
           fame: state.fame + 2,
-          shopDirt: Math.max(0, state.shopDirt - 30),
+          dirt: Math.max(0, state.dirt - 30),
           townMessage: `「${def.name}」を使用！良い香りで名声 +2 ＆ 店内が少しきれいになった！`,
         }),
       };
@@ -818,6 +907,29 @@ export function useInventoryItem(state: GameState, itemId: number): GameState {
   };
 }
 
+export function discardInventoryItem(
+  state: GameState,
+  itemId: number,
+  qty: number | 'all'
+): GameState {
+  const stock = state.inventory[itemId] ?? 0;
+  if (stock <= 0) return state;
+  const def = SPEC_ITEM_MAP[itemId];
+  const removeQty = qty === 'all' ? stock : Math.min(stock, Math.max(1, Math.floor(qty)));
+  const remaining = stock - removeQty;
+  const nextInventory = { ...state.inventory };
+  if (remaining <= 0) {
+    delete nextInventory[itemId];
+  } else {
+    nextInventory[itemId] = remaining;
+  }
+  return {
+    ...state,
+    inventory: nextInventory,
+    townMessage: `「${def?.name ?? '商品'}」を ${removeQty}個 捨てました（残り ${remaining}個）。`,
+  };
+}
+
 export function buyLotteryTicket(state: GameState): GameState {
   if (state.day !== 29) {
     return { ...state, townMessage: '宝くじは毎月29日のみ購入できます。' };
@@ -838,12 +950,17 @@ export function buyLotteryTicket(state: GameState): GameState {
 
 export function toggleNewspaper(state: GameState): GameState {
   const next = !state.newspaperSubscribed;
+  const nextMarketStocks = { ...state.marketStocks };
+  if (next && (nextMarketStocks[NEWSPAPER_ITEM_ID] ?? 0) <= 0) {
+    nextMarketStocks[NEWSPAPER_ITEM_ID] = 30;
+  }
   return {
     ...state,
     newspaperSubscribed: next,
+    marketStocks: nextMarketStocks,
     townMessage: next
-      ? '新聞購読を契約しました（毎月25日に200Gで名声＆人気UP）。'
-      : '新聞購読を解約しました。',
+      ? 'イシュワルド新聞の取り扱い契約を結びました！市場で「イシュワルド新聞」(仕入64G)を仕入れられます。'
+      : 'イシュワルド新聞の取り扱い契約を解除しました。',
   };
 }
 
@@ -1196,14 +1313,36 @@ export function closeDayAndStartNextMorning(
   let fame = state.fame;
   let tech = state.tech;
   let levelUpMsg = '';
+  let maxHpGain = 0;
+  let fameGain = 0;
+  let techGain = 0;
   while (exp >= 100) {
     exp -= 100;
     level += 1;
-    maxHp += 5 + Math.floor(rng() * 5);
-    fame += 1 + Math.floor(rng() * 5);
-    tech += 1 + Math.floor(rng() * 5);
+    const hpUp = 5 + Math.floor(rng() * 5);
+    const fameUp = 1 + Math.floor(rng() * 5);
+    const techUp = 1 + Math.floor(rng() * 5);
+    maxHp += hpUp;
+    fame += fameUp;
+    tech += techUp;
+    maxHpGain += hpUp;
+    fameGain += fameUp;
+    techGain += techUp;
     levelUpMsg = ` Lv${level}に成長！`;
   }
+  const pendingLevelUp =
+    level > state.level
+      ? {
+          fromLevel: state.level,
+          toLevel: level,
+          maxHpGain,
+          fameGain,
+          techGain,
+          newMaxHp: maxHp,
+          newFame: fame,
+          newTech: tech,
+        }
+      : (state.pendingLevelUp ?? null);
 
   // 4. Advance calendar (30 days/month)
   let day = state.day + 1;
@@ -1242,6 +1381,9 @@ export function closeDayAndStartNextMorning(
       marketStocks[m.itemId] = specialBase;
     }
   }
+  if (state.newspaperSubscribed) {
+    marketStocks[NEWSPAPER_ITEM_ID] = 30;
+  }
 
   // 7. Morning animal production (respecting animalActive ON/OFF) & Ruveru nightly helper
   const inventory = { ...state.inventory };
@@ -1249,7 +1391,13 @@ export function closeDayAndStartNextMorning(
   let dirt = Math.min(100, state.dirt + 1);
   const animals = state.animals ?? INITIAL_ANIMALS;
   const activeFlags = { ...INITIAL_ANIMAL_ACTIVE, ...(state.animalActive ?? {}) };
+  const maxTypes = state.maxItemTypes ?? 6;
   const addWithCap = (itemId: number, amount: number): number => {
+    const isNewType = (inventory[itemId] ?? 0) <= 0;
+    if (isNewType) {
+      const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+      if (currentTypes >= maxTypes) return 0;
+    }
     const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
     const space = Math.max(0, state.maxInventory - used);
     const actual = Math.min(space, amount);
@@ -1325,17 +1473,21 @@ export function closeDayAndStartNextMorning(
   }
   let autoRestockTotalQty = 0;
   let autoRestockTotalCost = 0;
+  const seenRestockIds = new Set<number>();
   for (let i = 0; i < state.shelfCount; i++) {
     const itemId = state.shelfSlots[i];
-    if (!itemId) continue;
-    if ((state.soldCounts[itemId] ?? 0) < 100) continue;
+    if (!itemId || seenRestockIds.has(itemId)) continue;
+    seenRestockIds.add(itemId);
     if ((state.autoRestockItems?.[itemId] ?? true) === false) continue;
     const itemLimit = state.autoRestockItemLimits?.[itemId] ?? state.autoRestockLimit;
     if (itemLimit <= 0) continue;
     const currentStock = inventory[itemId] ?? 0;
-    const needed = Math.max(0, itemLimit - currentStock);
-    if (needed <= 0) continue;
-    const marketDef = SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId);
+    // 上限に設定した個数以上は絶対に買わない
+    if (currentStock >= itemLimit) continue;
+    const needed = itemLimit - currentStock;
+    const marketDef =
+      SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+      (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
     if (!marketDef) continue;
     const mStock = marketStocks[itemId] ?? 0;
     if (mStock <= 0) continue;
@@ -1398,14 +1550,8 @@ export function closeDayAndStartNextMorning(
     }
   }
 
-  // 25th: Monthly Tax (20% of previous month net profit) + Newspaper
+  // 25th: Monthly Tax (20% of previous month net profit)
   if (day === 25) {
-    if (state.newspaperSubscribed && gold >= 200) {
-      gold -= 200;
-      fame += 2;
-      popularity = Math.min(100, popularity + 5);
-      notes.push('新聞購読(-200G)で名声+2＆人気+5');
-    }
     if (lastMonthNetProfit > 0) {
       const tax = Math.floor(lastMonthNetProfit * 0.2);
       if (bankDeposit >= tax) {
@@ -1474,7 +1620,7 @@ export function closeDayAndStartNextMorning(
   let triggeredEventIds = [...(state.triggeredEventIds ?? [])];
   if (day === 3 && !triggeredEventIds.includes('tut_day3')) {
     triggeredEventIds.push('tut_day3');
-    notes.push('【案内】累計100個販売で自動仕入れ、200個で加工が解禁されます！');
+    notes.push('【案内】棚に並べた商品は毎朝自動で上限まで仕入れ、累計200個販売で加工が解禁されます！');
   } else if (day === 4 && !triggeredEventIds.includes('tut_day4')) {
     triggeredEventIds.push('tut_day4');
     notes.push('【執事ルヴェル】設定画面から毎晩のお手伝いを指示できます！');
@@ -1488,7 +1634,75 @@ export function closeDayAndStartNextMorning(
     dailyNet >= 0 ? '+' : ''
   }${dailyNet.toLocaleString()}G / 維持費-${maintenance}G${levelUpMsg}）`;
 
-  const report = {
+  const prevHistory = state.dailyHistory ?? [];
+  const prevRec = state.dailyRecords ?? {
+    bestSalesGold: null,
+    bestNetProfit: null,
+    worstNetDeficit: null,
+    bestVisitors: null,
+  };
+  const hasPrevDay = prevHistory.length > 0;
+  const newRecords: NonNullable<DailyReport['newRecords']> = [];
+
+  if (hasPrevDay && prevRec.bestSalesGold !== null && state.todaySales > prevRec.bestSalesGold) {
+    newRecords.push({
+      kind: 'sales',
+      label: `🏆 最高売上新記録 ${state.todaySales.toLocaleString()}G`,
+    });
+  }
+  if (hasPrevDay && dailyNet > 0 && (prevRec.bestNetProfit === null || dailyNet > prevRec.bestNetProfit)) {
+    newRecords.push({
+      kind: 'profit',
+      label: `👑 最高黒字新記録 +${dailyNet.toLocaleString()}G`,
+    });
+  }
+  if (hasPrevDay && dailyNet < 0 && (prevRec.worstNetDeficit === null || dailyNet < prevRec.worstNetDeficit)) {
+    newRecords.push({
+      kind: 'deficit',
+      label: `📉 最大赤字記録更新 ${dailyNet.toLocaleString()}G`,
+    });
+  }
+  if (hasPrevDay && prevRec.bestVisitors !== null && state.todayVisitors > prevRec.bestVisitors) {
+    newRecords.push({
+      kind: 'visitors',
+      label: `👥 最多来店新記録 ${state.todayVisitors}人`,
+    });
+  }
+
+  const nextDailyRecords = {
+    bestSalesGold:
+      prevRec.bestSalesGold === null
+        ? state.todaySales
+        : Math.max(prevRec.bestSalesGold, state.todaySales),
+    bestNetProfit:
+      dailyNet > 0
+        ? prevRec.bestNetProfit === null
+          ? dailyNet
+          : Math.max(prevRec.bestNetProfit, dailyNet)
+        : prevRec.bestNetProfit,
+    worstNetDeficit:
+      dailyNet < 0
+        ? prevRec.worstNetDeficit === null
+          ? dailyNet
+          : Math.min(prevRec.worstNetDeficit, dailyNet)
+        : prevRec.worstNetDeficit,
+    bestVisitors:
+      prevRec.bestVisitors === null
+        ? state.todayVisitors
+        : Math.max(prevRec.bestVisitors, state.todayVisitors),
+  };
+
+  const nextDailyHistory = [
+    ...prevHistory,
+    {
+      dateLabel: `${state.year}年目 ${state.month}月 ${state.day}日`,
+      salesGold: state.todaySales,
+      netProfit: dailyNet,
+      visitors: state.todayVisitors,
+    },
+  ].slice(-7);
+
+  const report: DailyReport = {
     dateLabel: `${state.year}年目 ${state.month}月 ${state.day}日`,
     visitors: state.todayVisitors,
     buyers: state.todayBuyers,
@@ -1500,6 +1714,7 @@ export function closeDayAndStartNextMorning(
     gainedExp: baseExp,
     leveledUpTo: level > state.level ? level : null,
     notes,
+    newRecords,
   };
 
   const nextMorningState: GameState = {
@@ -1536,6 +1751,9 @@ export function closeDayAndStartNextMorning(
     monthlyNetProfit,
     lastMonthNetProfit,
     lastDailyReport: report,
+    dailyHistory: nextDailyHistory,
+    dailyRecords: nextDailyRecords,
+    pendingLevelUp,
     lastMorningAnimalNote,
     inventory,
     marketStocks,
@@ -1563,35 +1781,35 @@ export function closeDayAndStartNextMorning(
         `${expKey === 'firu' ? 'フィル' : 'シオ'}は「${mission.areaName}」探索中（あと${rem}日）`
       );
     } else {
-      // Clear mission first, then resolve expedition return!
+      // Clear mission first, then resolve expedition return & queue interactive report!
       const cleared =
         expKey === 'firu'
           ? { ...workingState, firuMission: null }
           : { ...workingState, sioMission: null };
       const outcome = runExploration(cleared, expKey, mission.areaId, mission.targetDropKey, rng);
-      workingState = outcome.nextState;
+      const reportEntry = {
+        id: `exp_${expKey}_${workingState.year}_${workingState.month}_${workingState.day}_${mission.areaId}`,
+        explorer: expKey,
+        areaId: mission.areaId,
+        areaName: mission.areaName,
+        targetDropKey: mission.targetDropKey,
+        succeeded: outcome.succeeded,
+        foundItemId: outcome.foundItemId,
+        foundItemName: outcome.foundItemName,
+        qty: outcome.qty,
+        newlyDiscovered: outcome.newlyDiscovered,
+        lvUp: outcome.lvUp,
+        injured: outcome.injured,
+        summaryMessage: outcome.nextState.townMessage,
+      };
+      workingState = {
+        ...outcome.nextState,
+        pendingExpeditionReports: [
+          ...(outcome.nextState.pendingExpeditionReports ?? []),
+          reportEntry,
+        ],
+      };
       extraNotes.push(outcome.nextState.townMessage);
-
-      // Automatically re-dispatch the same exploration until gold runs out or user cancels
-      const injuryDays = expKey === 'firu' ? (workingState.firuInjuryDays ?? 0) : (workingState.sioInjuryDays ?? 0);
-      const explorerName = expKey === 'firu' ? 'フィル' : 'シオ';
-      if (workingState.gold > 0) {
-        workingState = dispatchExploration(workingState, expKey, mission.areaId, mission.targetDropKey);
-        if (injuryDays > 0) {
-          // Keep the mission queued even if injured (wait out injury days)
-          const queued = {
-            ...mission,
-            daysRemaining: mission.totalDays + injuryDays,
-          };
-          workingState =
-            expKey === 'firu'
-              ? { ...workingState, firuMission: queued }
-              : { ...workingState, sioMission: queued };
-        }
-        extraNotes.push(`${explorerName}は「${mission.areaName}」の探索を継続します`);
-      } else {
-        extraNotes.push(`所持金が尽きたため${explorerName}の探索を終了しました`);
-      }
     }
   }
 
@@ -1670,8 +1888,17 @@ export function buyFromMarket(state: GameState, itemId: number, qty: number): Ga
   if (!isMarketOrBankOpen(state.timeMinutes)) {
     return { ...state, townMessage: '市場は19:00で閉店しました（明日08:00から利用できます）。' };
   }
-  const mDef = SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId);
+  const mDef =
+    SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+    (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
   if (!mDef || qty <= 0) return state;
+  if (!canHoldItemType(state, itemId)) {
+    const maxTypes = state.maxItemTypes ?? 6;
+    return {
+      ...state,
+      townMessage: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）！「大工」で種類枠を増築するか、不要な商品を捨ててください。`,
+    };
+  }
   const mStock = state.marketStocks[itemId] ?? 0;
   const free = getFreeInventory(state);
   const actualQty = Math.min(qty, mStock, free);
@@ -1824,6 +2051,22 @@ export function performProcessing(
     ...state.inventory,
     [itemId]: Math.max(0, stock - consumedInput),
   };
+  const outIsNewType = (nextInventory[outDef.id] ?? 0) <= 0;
+  if (outIsNewType) {
+    const usedTypesAfterInput = Object.values(nextInventory).filter((n) => (n || 0) > 0).length;
+    const maxTypes = state.maxItemTypes ?? 6;
+    if (usedTypesAfterInput >= maxTypes) {
+      return {
+        succeeded: false,
+        nextState: {
+          ...state,
+          processMessageLine1: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）`,
+          processMessageLine2: '大工で種類枠を増築するか、不要な商品を捨ててください。',
+          townMessage: `倉庫の種類枠がいっぱいで「${outDef.name}」を加工できません（${maxTypes}種類まで）。`,
+        },
+      };
+    }
+  }
   if (successCount > 0) {
     nextInventory[outDef.id] = (nextInventory[outDef.id] ?? 0) + successCount;
   }
@@ -1947,7 +2190,7 @@ export function expandShelf(state: GameState): GameState {
   if (state.shelfCount >= MAX_SHELF_SLOTS) {
     return { ...state, townMessage: '売り棚はすでに最大（10棚）です！' };
   }
-  const cost = state.shelfCount * 400;
+  const cost = getExpandShelfCost(state.shelfCount);
   if (state.gold < cost) {
     return { ...state, townMessage: `売り棚の増設には ${cost.toLocaleString()} G 必要です。` };
   }
@@ -1963,7 +2206,7 @@ export function expandInventory(state: GameState): GameState {
   if (!isCarpenterOrAnimalOpen(state.timeMinutes)) {
     return { ...state, townMessage: '大工は19:00で閉店しました（明日08:00から利用できます）。' };
   }
-  const cost = 500;
+  const cost = getExpandInventoryCost(state.maxInventory);
   if (state.gold < cost) {
     return { ...state, townMessage: `倉庫拡張には ${cost.toLocaleString()} G 必要です。` };
   }
@@ -1972,6 +2215,23 @@ export function expandInventory(state: GameState): GameState {
     gold: state.gold - cost,
     maxInventory: state.maxInventory + 50,
     townMessage: `大工に倉庫を拡張してもらいました（総在庫容量 ${state.maxInventory + 50}）。`,
+  };
+}
+
+export function expandItemTypes(state: GameState): GameState {
+  if (!isCarpenterOrAnimalOpen(state.timeMinutes)) {
+    return { ...state, townMessage: '大工は19:00で閉店しました（明日08:00から利用できます）。' };
+  }
+  const currentMax = state.maxItemTypes ?? 6;
+  const cost = getExpandItemTypesCost(currentMax);
+  if (state.gold < cost) {
+    return { ...state, townMessage: `倉庫の種類枠拡張には ${cost.toLocaleString()} G 必要です。` };
+  }
+  return {
+    ...state,
+    gold: state.gold - cost,
+    maxItemTypes: currentMax + 2,
+    townMessage: `大工に倉庫の種類枠を拡張してもらいました！（保管可能：${currentMax + 2}種類）`,
   };
 }
 
@@ -2008,19 +2268,37 @@ export function buyAnimal(state: GameState, animalId: AnimalId): GameState {
 export interface ExplorationOutcome {
   nextState: GameState;
   succeeded: boolean;
+  foundItemId: number | null;
   foundItemName: string | null;
   newlyDiscovered: boolean;
   qty: number;
   lvUp: number;
+  injured: 'none' | 'light' | 'heavy';
 }
 
 /**
  * Spec 7.1 - 7.3: Exploration success rate, random discovery -> targeted search, quantity & level-up
  */
 export function getExpeditionDays(explorerLv: number, areaNumber: number): number {
-  // Low level or deeper areas take multiple days (1 to 4 days)
-  const raw = areaNumber - Math.floor(explorerLv / 18);
-  return Math.max(1, Math.min(4, raw));
+  // Base 4..9 days by area depth; every 20 explorer levels speeds up return by 1 day
+  const baseDays = 3 + areaNumber;
+  const speedBonus = Math.floor(Math.max(0, explorerLv) / 20);
+  const minDays = Math.max(2, Math.ceil(areaNumber / 2) + 1);
+  return Math.max(minDays, baseDays - speedBonus);
+}
+
+export function getAreaQuantityBonus(exploreCount: number): number {
+  // Each completed expedition to the same area raises the brought-back item floor (+1/run, max +15)
+  return Math.min(15, Math.max(0, Math.floor(exploreCount)));
+}
+
+const FIRU_EXPEDITION_COSTS = [300, 600, 1000, 1600, 2400, 3500] as const;
+const SIO_EXPEDITION_COSTS = [500, 900, 1500, 2400, 3500, 5000] as const;
+
+export function getExpeditionCost(explorer: ExplorerId, areaNumber: number): number {
+  const table = explorer === 'firu' ? FIRU_EXPEDITION_COSTS : SIO_EXPEDITION_COSTS;
+  const idx = Math.max(0, Math.min(table.length - 1, areaNumber - 1));
+  return table[idx];
 }
 
 export function dispatchExploration(
@@ -2046,6 +2324,13 @@ export function dispatchExploration(
   }
   const areas = SPEC_EXPLORATION_TABLES[explorer];
   const area = areas.find((a) => a.id === areaId) ?? areas[0];
+  const cost = getExpeditionCost(explorer, area.areaNumber);
+  if (state.gold < cost) {
+    return {
+      ...state,
+      townMessage: `${explorerName}への「${area.name}」探索依頼には ${cost.toLocaleString()} G 必要です。`,
+    };
+  }
   const level = explorer === 'firu' ? state.firuLv : state.sioLv;
   const days = getExpeditionDays(level, area.areaNumber);
   const mission: ExpeditionMission = {
@@ -2058,9 +2343,10 @@ export function dispatchExploration(
   };
   return {
     ...state,
+    gold: state.gold - cost,
     firuMission: explorer === 'firu' ? mission : state.firuMission,
     sioMission: explorer === 'sio' ? mission : state.sioMission,
-    townMessage: `${explorerName}が「${area.name}」へ出発しました！（帰還まで ${days}日）`,
+    townMessage: `${explorerName}が「${area.name}」へ出発しました！（依頼料 -${cost.toLocaleString()}G / 帰還まで ${days}日）`,
   };
 }
 export function runExploration(
@@ -2075,10 +2361,12 @@ export function runExploration(
   if (injuryDays > 0) {
     return {
       succeeded: false,
+      foundItemId: null,
       foundItemName: null,
       newlyDiscovered: false,
       qty: 0,
       lvUp: 0,
+      injured: 'heavy',
       nextState: {
         ...state,
         townMessage: `${explorerName}は重傷のため休養中です（あと${injuryDays}日で復帰）。`,
@@ -2092,6 +2380,11 @@ export function runExploration(
   const successRate = Math.max(5, Math.min(90, level + area.modifier));
   const roll = 1 + Math.floor(rng() * 100);
   const succeeded = roll <= successRate;
+  const prevAreaCount = state.areaExploreCounts?.[area.id] ?? 0;
+  const nextAreaExploreCounts: Record<string, number> = {
+    ...(state.areaExploreCounts ?? {}),
+    [area.id]: prevAreaCount + 1,
+  };
 
   if (succeeded) {
     const discovered = state.discoveredDropKeys ?? [];
@@ -2121,9 +2414,17 @@ export function runExploration(
     const def = SPEC_ITEM_MAP[chosen.itemId];
     const demand = def?.demand ?? 30;
     const price = def?.price ?? 20;
-    const rawQty = Math.max(5, Math.floor(demand / 10) + Math.floor(level / 2) - Math.max(1, Math.floor(price / 20)));
+    const areaQtyBonus = getAreaQuantityBonus(prevAreaCount);
+    const lvBonus = Math.floor(level / 5);
+    const demandBonus = Math.floor(demand / 40);
+    const pricePenalty = Math.floor(price / 60);
+    const baseRawQty = Math.max(2, 2 + lvBonus + demandBonus - pricePenalty);
+    const rawQty = baseRawQty + areaQtyBonus;
     const free = getFreeInventory(state);
-    const qty = Math.min(999, Math.max(1, Math.min(rawQty, free > 0 ? free : 1)));
+    const canHoldType = canHoldItemType(state, chosen.itemId);
+    const qty = canHoldType
+      ? Math.min(999, Math.max(1, Math.min(rawQty, free > 0 ? free : 1)))
+      : 0;
 
     const newlyDiscovered = !discovered.includes(chosen.dropKey);
     const nextDiscovered = newlyDiscovered ? [...discovered, chosen.dropKey] : discovered;
@@ -2139,12 +2440,16 @@ export function runExploration(
       ...state,
       firuLv: explorer === 'firu' ? Math.min(100, level + lvUp) : state.firuLv,
       sioLv: explorer === 'sio' ? Math.min(100, level + lvUp) : state.sioLv,
+      areaExploreCounts: nextAreaExploreCounts,
       discoveredDropKeys: nextDiscovered,
       discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, chosen.itemId),
-      inventory: {
-        ...state.inventory,
-        [chosen.itemId]: (state.inventory[chosen.itemId] ?? 0) + qty,
-      },
+      inventory:
+        qty > 0
+          ? {
+              ...state.inventory,
+              [chosen.itemId]: (state.inventory[chosen.itemId] ?? 0) + qty,
+            }
+          : state.inventory,
     });
     const unlockMsg =
       unlockedCheck.newlyUnlockedNames.length > 0
@@ -2153,15 +2458,20 @@ export function runExploration(
 
     return {
       succeeded: true,
+      foundItemId: qty > 0 ? chosen.itemId : null,
       foundItemName: chosen.itemName,
       newlyDiscovered,
       qty,
       lvUp,
+      injured: 'none',
       nextState: {
         ...unlockedCheck.nextState,
-        townMessage: `${explorerName}が「${chosen.itemName}」×${qty}を持ち帰った！${
-          newlyDiscovered ? '【新発見！次回から狙い撃ち可能】' : ''
-        }${lvUp > 0 ? `（Lv+${lvUp}）` : ''}${unlockMsg}`,
+        townMessage:
+          qty > 0
+            ? `${explorerName}が「${chosen.itemName}」×${qty}を持ち帰った！${
+                newlyDiscovered ? '【新発見！次回から狙い撃ち可能】' : ''
+              }${lvUp > 0 ? `（Lv+${lvUp}）` : ''}${unlockMsg}`
+            : `${explorerName}は「${chosen.itemName}」を見つけたが、倉庫の種類枠がいっぱいで持ち帰れなかった…（大工で種類枠を増築しよう）`,
       },
     };
   }
@@ -2173,12 +2483,15 @@ export function runExploration(
     const lvUp = explorer === 'firu' && rng() < 0.5 ? 1 : 0;
     return {
       succeeded: false,
+      foundItemId: null,
       foundItemName: null,
       newlyDiscovered: false,
       qty: 0,
       lvUp,
+      injured: 'none',
       nextState: {
         ...state,
+        areaExploreCounts: nextAreaExploreCounts,
         firuLv: explorer === 'firu' ? Math.min(100, level + lvUp) : state.firuLv,
         townMessage: `${explorerName}は「${area.name}」で何も見つけられなかったが無傷で帰還！${
           lvUp > 0 ? '（経験でLv+1！）' : ''
@@ -2191,12 +2504,15 @@ export function runExploration(
     const lightCost = Math.min(state.gold, Math.floor(area.treatCost / 2));
     return {
       succeeded: false,
+      foundItemId: null,
       foundItemName: null,
       newlyDiscovered: false,
       qty: 0,
       lvUp: 0,
+      injured: 'light',
       nextState: {
         ...state,
+        areaExploreCounts: nextAreaExploreCounts,
         gold: state.gold - lightCost,
         townMessage: `${explorerName}は「${area.name}」で軽傷を負った… 治療費 ${lightCost.toLocaleString()} G。`,
       },
@@ -2206,12 +2522,15 @@ export function runExploration(
   const heavyCost = Math.min(state.gold, area.treatCost);
   return {
     succeeded: false,
+    foundItemId: null,
     foundItemName: null,
     newlyDiscovered: false,
     qty: 0,
     lvUp: 0,
+    injured: 'heavy',
     nextState: {
       ...state,
+      areaExploreCounts: nextAreaExploreCounts,
       gold: state.gold - heavyCost,
       firuInjuryDays: explorer === 'firu' ? 3 : (state.firuInjuryDays ?? 0),
       sioInjuryDays: explorer === 'sio' ? 3 : (state.sioInjuryDays ?? 0),
@@ -2243,17 +2562,48 @@ export function loadGameState(): GameState {
       discoveredDropKeys: Array.isArray(parsed.discoveredDropKeys) ? parsed.discoveredDropKeys : [],
       firuMission: parsed.firuMission ?? null,
       sioMission: parsed.sioMission ?? null,
+      pendingExpeditionReports: Array.isArray(parsed.pendingExpeditionReports)
+        ? parsed.pendingExpeditionReports
+        : [],
+      pendingLevelUp: parsed.pendingLevelUp ?? null,
+      dailyHistory: Array.isArray(parsed.dailyHistory) ? parsed.dailyHistory.slice(-7) : [],
+      dailyRecords:
+        parsed.dailyRecords && typeof parsed.dailyRecords === 'object'
+          ? {
+              bestSalesGold: parsed.dailyRecords.bestSalesGold ?? null,
+              bestNetProfit: parsed.dailyRecords.bestNetProfit ?? null,
+              worstNetDeficit: parsed.dailyRecords.worstNetDeficit ?? null,
+              bestVisitors: parsed.dailyRecords.bestVisitors ?? null,
+            }
+          : base.dailyRecords,
       unlockedAreaIds:
         Array.isArray(parsed.unlockedAreaIds) && parsed.unlockedAreaIds.length > 0
           ? parsed.unlockedAreaIds
           : ['cape'],
+      areaExploreCounts:
+        parsed.areaExploreCounts && typeof parsed.areaExploreCounts === 'object'
+          ? parsed.areaExploreCounts
+          : {},
       discoveredItemIds: Array.isArray(parsed.discoveredItemIds) ? parsed.discoveredItemIds : base.discoveredItemIds,
       triggeredEventIds: Array.isArray(parsed.triggeredEventIds) ? parsed.triggeredEventIds : [],
       inventory: parsed.inventory && typeof parsed.inventory === 'object' ? parsed.inventory : base.inventory,
+      maxItemTypes:
+        typeof parsed.maxItemTypes === 'number'
+          ? parsed.maxItemTypes
+          : Math.max(
+              base.maxItemTypes,
+              parsed.inventory && typeof parsed.inventory === 'object'
+                ? Object.values(parsed.inventory).filter((n) => (n || 0) > 0).length
+                : base.maxItemTypes
+            ),
       soldCounts: parsed.soldCounts && typeof parsed.soldCounts === 'object' ? parsed.soldCounts : {},
       autoRestockItems:
         parsed.autoRestockItems && typeof parsed.autoRestockItems === 'object'
           ? parsed.autoRestockItems
+          : {},
+      autoRestockItemLimits:
+        parsed.autoRestockItemLimits && typeof parsed.autoRestockItemLimits === 'object'
+          ? parsed.autoRestockItemLimits
           : {},
       techExp: typeof parsed.techExp === 'number' ? parsed.techExp : 0,
       isRunning: false,
