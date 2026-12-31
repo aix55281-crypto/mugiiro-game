@@ -358,13 +358,13 @@ export const ShopCat: React.FC<ShopCatProps> = ({
       <button
         type="button"
         onClick={handlePet}
-        title="看板猫をなでる"
-        aria-label="看板猫をなでる"
+        title="モモをなでる"
+        aria-label="看板猫モモをなでる"
         className="pointer-events-auto relative block w-full cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-2 focus-visible:outline-amber-300 rounded-md"
       >
         <img
           src={spriteSrc}
-          alt="お店の看板猫"
+          alt="看板猫モモ"
           draggable={false}
           className={`item-pixel relative block w-full h-auto select-none transition-[filter] duration-1000 drop-shadow-[0_2px_3px_rgba(20,8,2,0.5)] ${
             action === 'jump'

@@ -850,15 +850,15 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
       ruveruMood: 'sweat',
     },
     {
-      tico: 'うちの看板猫ちゃん、いつの間にかレジの上でお昼寝してるんだよね〜',
+      tico: 'うちの看板猫モモ、いつの間にかレジの上でお昼寝してるんだよね〜',
       ticoMood: 'happy',
-      ruveru: 'お客さんにも大人気ですからね。招き猫としてしっかり働いてくれています。',
+      ruveru: 'モモはお客さんにも大人気ですからね。招き猫としてしっかり働いてくれています。',
       ruveruMood: 'happy',
     },
     {
-      tico: 'にゃんこに「おいしいお魚あげるよ〜」って言ったら、尻尾ぴんって立てて寄ってきた！',
+      tico: 'モモに「おいしいお魚あげるよ〜」って言ったら、尻尾ぴんって立てて寄ってきた！',
       ticoMood: 'blush',
-      ruveru: 'ティコ様、お店の食材を勝手に食べさせてはいけませんよ？',
+      ruveru: 'ティコ様、モモにお店の食材を勝手に食べさせてはいけませんよ？',
       ruveruMood: 'sweat',
     }
   );
@@ -972,13 +972,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         register: [
           {
             speaker: 'tico',
-            text: 'こら〜、レジの上はあたたかいからって占領しちゃだめだよ〜！',
+            text: 'こら〜モモ！レジの上はあたたかいからって占領しちゃだめだよ〜！',
             ticoMood: 'surprised',
             ruveruMood: 'sigh',
           },
           {
             speaker: 'ruveru',
-            text: 'またレジの上ですか…お会計のたびにどいていただくのが大変です。',
+            text: 'モモ、またレジの上ですか…お会計のたびにどいていただくのが大変です。',
             ticoMood: 'happy',
             ruveruMood: 'sigh',
           },
@@ -986,13 +986,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         counter: [
           {
             speaker: 'ruveru',
-            text: 'おっと、薬瓶のそばを歩くときは気をつけてくださいね？',
+            text: 'おっとモモ、薬瓶のそばを歩くときは気をつけてくださいね？',
             ticoMood: 'happy',
             ruveruMood: 'sweat',
           },
           {
             speaker: 'tico',
-            text: 'カウンターのパトロールかな？異常なしだって〜♪',
+            text: 'モモ、カウンターのパトロールかな？異常なしだって〜♪',
             ticoMood: 'happy',
             ruveruMood: 'normal',
           },
@@ -1000,13 +1000,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         floor: [
           {
             speaker: 'tico',
-            text: 'あ、陽だまりのところ歩いてる〜！私もゴロゴロしたいな〜',
+            text: 'あ、モモが陽だまりのところ歩いてる〜！私もゴロゴロしたいな〜',
             ticoMood: 'blush',
             ruveruMood: 'normal',
           },
           {
             speaker: 'ruveru',
-            text: '日向ぼっこ日和ですね。お客さんの足元には気をつけてください。',
+            text: 'モモ、日向ぼっこ日和ですね。お客さんの足元には気をつけてください。',
             ticoMood: 'happy',
             ruveruMood: 'happy',
           },
@@ -1014,13 +1014,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         petted: [
           {
             speaker: 'tico',
-            text: 'えへへ、ゴロゴロ喉鳴らしてる〜！よしよし、いい子いい子♪',
+            text: 'えへへ、モモがゴロゴロ喉鳴らしてる〜！よしよし、いい子いい子♪',
             ticoMood: 'happy',
             ruveruMood: 'happy',
           },
           {
             speaker: 'ruveru',
-            text: '…たまにはこうして撫でてあげるのも、お店の和みになりますね。',
+            text: '…たまにはこうしてモモを撫でてあげるのも、お店の和みになりますね。',
             ticoMood: 'blush',
             ruveruMood: 'happy',
           },
@@ -1028,7 +1028,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         customer_startle: [
           {
             speaker: 'tico',
-            text: 'あ、お客さんだ！にゃんこ店長もお出迎えありがとう〜！',
+            text: 'あ、お客さんだ！モモ店長もお出迎えありがとう〜！',
             ticoMood: 'happy',
             ruveruMood: 'normal',
           },
@@ -1044,10 +1044,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       if (event === 'customer_startle') {
         const noteText =
           meta?.spotId === 'register'
-            ? 'わ、レジの上に猫ちゃんが！'
+            ? 'わ、レジの上に看板猫のモモがいる！'
             : Math.random() < 0.5
-              ? 'わっ、かわいい看板猫がいる♪'
-              : '猫がいるお店なんだね〜';
+              ? 'わっ、かわいい看板猫のモモだ♪'
+              : 'ここ、モモちゃんがいるお店なんだね〜';
         setCustomerCatNote({
           id: Date.now() + Math.random(),
           text: noteText,
