@@ -483,7 +483,7 @@ export function createInitialGameState(): GameState {
     selectedProcessItemId: 380,
     townMessage: 'レミュオール開店！目標は借金100,000Gの完済です。まずは「進行」や「市場」を試しましょう！',
     processMessageLine1: '所持している加工可能な商品を',
-    processMessageLine2: '選んで加工できます（累計200個販売＋技術力・ボス撃破で解禁）',
+    processMessageLine2: '選んで加工できます（R1商品はボス未撃破でもOK・累計200個販売＋技術力で解禁）',
     totalSoldCount: 0,
     totalEarnedGold: 0,
     totalSynthesized: 0,

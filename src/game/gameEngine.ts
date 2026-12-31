@@ -449,11 +449,12 @@ export function getProcessingLockStatus(state: GameState, itemId: number): Proce
       message: 'この商品は加工できません',
     };
   }
+  const srcRank = getItemRank(def);
   const rank = getItemRank(outDef);
   const requiredTech = RANK_TECH_REQUIREMENTS[rank];
   const requiredSold = getProcessUnlockThreshold(state);
   const currentSold = state.soldCounts[itemId] ?? 0;
-  const boss = getRequiredBossForRank(rank);
+  const boss = srcRank <= 1 ? null : getRequiredBossForRank(rank);
   const bossDefeated = !boss || (state.defeatedBossAreaIds ?? []).includes(boss.areaId);
 
   // 1. Strict 6-rank boss lock: even with enough tech & sales, locked until boss is beaten!
