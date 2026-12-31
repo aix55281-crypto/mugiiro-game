@@ -178,7 +178,13 @@ export const CommandModal: React.FC<CommandModalProps> = ({
                 onClick={onToggleSpeed}
                 className="parchment-pill-btn px-3 py-1 text-[14px] font-bold cursor-pointer"
               >
-                {state.speed === 1 ? '通常 (×1)' : '高速 (×2)'}
+                {state.speed === 1
+                  ? '通常 (×1)'
+                  : state.speed === 2
+                    ? '高速 (×2)'
+                    : state.speed === 3
+                      ? '超速 (×3)'
+                      : '最速 (×4)'}
               </button>
             </div>
             <div className="parchment-box rounded-[6px] p-2.5 flex items-center justify-between">

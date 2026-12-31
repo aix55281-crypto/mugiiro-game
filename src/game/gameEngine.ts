@@ -4479,6 +4479,10 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
         return clean;
       })(),
       todaySynthesized: typeof parsed.todaySynthesized === 'number' ? parsed.todaySynthesized : 0,
+      speed:
+        parsed.speed === 1 || parsed.speed === 2 || parsed.speed === 3 || parsed.speed === 4
+          ? parsed.speed
+          : base.speed,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : base.soundEnabled,
       saleSfxPattern: normalizeSaleSfxPattern(parsed.saleSfxPattern),
       bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : base.bgmEnabled,

@@ -238,7 +238,7 @@ export interface GameState {
   lovePieceStats: LovePieceStats | null;
   processBatchSize: ProcessBatchSize;
   isRunning: boolean;
-  speed: 1 | 2;
+  speed: 1 | 2 | 3 | 4;
   soundEnabled: boolean;
   saleSfxPattern: SaleSfxPatternId;
   bgmEnabled: boolean;

@@ -350,6 +350,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   const [slotRefreshTick, setSlotRefreshTick] = useState(0);
   const [confirmOverwriteSlot, setConfirmOverwriteSlot] = useState<SaveSlotId | null>(null);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<SaveSlotId | null>(null);
+  const [confirmTestPlay, setConfirmTestPlay] = useState(false);
   const [resetConfirmStep, setResetConfirmStep] = useState<0 | 1 | 2>(0);
 
   useEffect(() => {
@@ -358,6 +359,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
       setResetConfirmStep(0);
       setConfirmOverwriteSlot(null);
       setConfirmDeleteSlot(null);
+      setConfirmTestPlay(false);
       setSlotRefreshTick((n) => n + 1);
     }
   }, [initialSettingsTab, viewMode]);
@@ -2574,8 +2576,21 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
                       <span className="text-[15.5px] font-bold">営業スピード / 効果音</span>
                       <div className="flex items-center gap-2">
-                        <button type="button" onClick={onToggleSpeed} className="parchment-pill-btn px-3 py-1 text-[14px] font-bold cursor-pointer">
-                          {state.speed === 1 ? '通常 ×1' : '高速 ×2'}
+                        <button
+                          type="button"
+                          onClick={onToggleSpeed}
+                          title="タップで進行速度を切替（×1 / ×2 / ×3 / ×4）"
+                          className={`parchment-pill-btn px-3 py-1 text-[14px] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
+                            state.speed > 1 ? 'is-active' : ''
+                          }`}
+                        >
+                          {state.speed === 1
+                            ? '通常 ×1'
+                            : state.speed === 2
+                              ? '高速 ×2'
+                              : state.speed === 3
+                                ? '超速 ×3'
+                                : '最速 ×4'}
                         </button>
                         <button
                           type="button"
@@ -2786,25 +2801,59 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     {state.manualNegotiation ? '手動交渉' : '自動販売'}
                   </button>
                 </div>
-                <div className="parchment-box rounded-[8px] px-4 py-2.5 flex items-center justify-between gap-3 bg-gradient-to-r from-[#fef3c7] to-[#fde68a] border-2 border-[#d97706]">
-                  <div className="min-w-0">
-                    <div className="text-[16px] font-black text-[#3b1c0a]">
-                      <RpgIcon name="alchemy" className="w-4 h-4 mr-1" />テストプレイ（物語中盤から開始）
+                <div className="parchment-box rounded-[8px] px-4 py-2.5 flex flex-col gap-2 bg-gradient-to-r from-[#fef3c7] to-[#fde68a] border-2 border-[#d97706]">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[16px] font-black text-[#3b1c0a]">
+                        <RpgIcon name="alchemy" className="w-4 h-4 mr-1" />テストプレイ（物語中盤から開始）
+                      </div>
+                      <div className="text-[13px] font-bold text-[#6e4526]">
+                        所持金・武器・経験値アイテム・加工品・ボス挑戦直前状態をすぐ体験できます
+                      </div>
                     </div>
-                    <div className="text-[13px] font-bold text-[#6e4526]">
-                      所持金・武器・経験値アイテム・加工品・ボス挑戦直前状態をすぐ体験できます
-                    </div>
+                    {!confirmTestPlay && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSfx('cursor', state.soundEnabled);
+                          setConfirmTestPlay(true);
+                        }}
+                        className="px-4 py-2 rounded-[8px] border-2 border-[#3d1c0a] bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white text-[14.5px] font-black cursor-pointer shrink-0 shadow hover:brightness-110"
+                      >
+                        開始する
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartTestPlay();
-                      onChangeView('town');
-                    }}
-                    className="px-4 py-2 rounded-[8px] border-2 border-[#3d1c0a] bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white text-[14.5px] font-black cursor-pointer shrink-0 shadow hover:brightness-110"
-                  >
-                    開始する
-                  </button>
+                  {confirmTestPlay && (
+                    <div className="pt-2 border-t border-dashed border-[#b45309]/60 flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[12.5px] font-extrabold text-[#7c2d12]">
+                        今の進行データがテストプレイに切り替わります（未セーブ分は失われます）。よろしいですか？
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSfx('close', state.soundEnabled);
+                            setConfirmTestPlay(false);
+                          }}
+                          className="parchment-pill-btn px-3 py-1.5 text-[13px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          キャンセル
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmTestPlay(false);
+                            onStartTestPlay();
+                            onChangeView('town');
+                          }}
+                          className="px-3.5 py-1.5 rounded-[8px] border-2 border-[#3d1c0a] bg-gradient-to-b from-[#dc2626] to-[#b91c1c] text-white text-[13px] font-black cursor-pointer shadow hover:brightness-110 whitespace-nowrap"
+                        >
+                          はい、開始する
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3 Save Slots Section */}

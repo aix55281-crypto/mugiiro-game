@@ -307,7 +307,8 @@ export default function App() {
       return;
     }
 
-    const tickMs = game.speed === 2 ? 320 : 620;
+    const tickMs =
+      game.speed === 4 ? 95 : game.speed === 3 ? 175 : game.speed === 2 ? 320 : 620;
     const clockTimer = window.setInterval(() => {
       if (
         pendingOfferRef.current ||
@@ -371,7 +372,8 @@ export default function App() {
           const outcome = wave.featuredOutcome;
           if (!outcome) return;
 
-          const pace = game.speed === 2 ? 0.58 : 1;
+          const pace =
+            game.speed === 4 ? 0.24 : game.speed === 3 ? 0.36 : game.speed === 2 ? 0.58 : 1;
 
           // Manual negotiation pause (always show immediately)
           if (wave.pendingOffer) {
@@ -979,7 +981,10 @@ export default function App() {
 
   const handleToggleSpeed = useCallback(() => {
     playSfx('cursor', soundRef.current);
-    setGame((prev) => ({ ...prev, speed: prev.speed === 1 ? 2 : 1 }));
+    setGame((prev) => ({
+      ...prev,
+      speed: prev.speed === 1 ? 2 : prev.speed === 2 ? 3 : prev.speed === 3 ? 4 : 1,
+    }));
   }, []);
 
   const handleToggleSound = useCallback(() => {
