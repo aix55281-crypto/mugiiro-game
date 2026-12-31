@@ -2385,9 +2385,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       return (
                         <button
                           type="button"
-                          onClick={() => onToggleItemAutoRestock(selectedDef.id)}
+                          disabled
                           title={`累計${AUTO_RESTOCK_UNLOCK_SOLD}個販売すると自動仕入れが解放されます（現在 ${selectedSold}/${AUTO_RESTOCK_UNLOCK_SOLD}個）`}
-                          className="parchment-pill-btn px-2 py-1 text-[11px] font-bold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums opacity-60"
+                          className="px-2 py-1 rounded-[5px] border border-[#9ca3af] bg-[#d1d5db] text-[#6b7280] text-[11px] font-bold leading-none whitespace-nowrap shrink-0 tabular-nums cursor-not-allowed select-none"
                         >
                           自動({selectedSold}/{AUTO_RESTOCK_UNLOCK_SOLD})
                         </button>

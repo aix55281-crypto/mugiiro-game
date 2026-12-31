@@ -953,7 +953,8 @@ export default function App() {
   const handleToggleItemAutoRestock = useCallback(
     (itemId: number, mode: 'cycle' | 'inc' | 'dec' = 'cycle') => {
       setGame((prev) => {
-        playSfx(canItemAutoRestock(prev, itemId) ? 'cursor' : 'error', soundRef.current);
+        if (!canItemAutoRestock(prev, itemId)) return prev;
+        playSfx('cursor', soundRef.current);
         return toggleItemAutoRestock(prev, itemId, mode);
       });
     },
