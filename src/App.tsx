@@ -20,12 +20,15 @@ import type { TrainingCourseId } from './game/adventureCatalog';
 import {
   advanceClockTick,
   attemptOfferNegotiation,
+  AUTO_RESTOCK_LIMIT_STEPS,
   autoReplaceSoldOutShelves,
   buyAnimal,
   buyAllFromMarket,
+  buyFromEncyclopedia,
   buyFromMarket,
   buyLotteryTicket,
   cancelExploration,
+  canItemAutoRestock,
   cleanShopDirt,
   clearAllShelves,
   completeMonthlyMeeting,
@@ -664,6 +667,14 @@ export default function App() {
     });
   }, []);
 
+  const handleBuyFromEncyclopedia = useCallback((itemId: number, qty: number | 'max') => {
+    setGame((prev) => {
+      const next = buyFromEncyclopedia(prev, itemId, qty);
+      playSfx(next.gold < prev.gold ? 'coin' : 'error', soundRef.current);
+      return next;
+    });
+  }, []);
+
   const handleRest = useCallback(() => {
     playSfx('action', soundRef.current);
     setGame((prev) => restAtShop(prev));
@@ -905,10 +916,9 @@ export default function App() {
 
   const handleCycleAutoRestock = useCallback(() => {
     playSfx('cursor', soundRef.current);
-    const steps = [0, 20, 50, 100, 200];
     setGame((prev) => {
-      const idx = steps.indexOf(prev.autoRestockLimit);
-      const next = steps[(idx + 1) % steps.length];
+      const idx = AUTO_RESTOCK_LIMIT_STEPS.findIndex((v) => v > prev.autoRestockLimit);
+      const next = idx === -1 ? 0 : AUTO_RESTOCK_LIMIT_STEPS[idx];
       return {
         ...prev,
         autoRestockLimit: next,
@@ -938,10 +948,15 @@ export default function App() {
     }));
   }, []);
 
-  const handleToggleItemAutoRestock = useCallback((itemId: number) => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => toggleItemAutoRestock(prev, itemId));
-  }, []);
+  const handleToggleItemAutoRestock = useCallback(
+    (itemId: number, mode: 'cycle' | 'inc' | 'dec' = 'cycle') => {
+      setGame((prev) => {
+        playSfx(canItemAutoRestock(prev, itemId) ? 'cursor' : 'error', soundRef.current);
+        return toggleItemAutoRestock(prev, itemId, mode);
+      });
+    },
+    []
+  );
 
   const handleToggleStrictProcess = useCallback(() => {
     playSfx('cursor', soundRef.current);
@@ -1235,6 +1250,7 @@ export default function App() {
                     onChangeView={handleChangeTownView}
                     onBuyFromMarket={handleBuyFromMarket}
                     onBuyAllFromMarket={handleBuyAllFromMarket}
+                    onBuyFromEncyclopedia={handleBuyFromEncyclopedia}
                     onPlaceOnShelf={handlePlaceOnShelf}
                     onUseItem={handleUseItem}
                     onDiscardItem={handleDiscardItem}

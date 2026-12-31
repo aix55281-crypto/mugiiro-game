@@ -20,7 +20,7 @@ export interface AnimalDef {
 
 export type ExplorerId = 'firu' | 'sio';
 export type ProcessBatchSize = 1 | 5 | 10 | 'max';
-export type AutoProcessCount = 1 | 3 | 5 | 10 | 20 | 'max';
+export type AutoProcessCount = number | 'max';
 export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
 export type AnimalProductionMode = 'low' | 'normal' | 'max';
 export type MonthlyPolicyId = 'none' | 'aggressive' | 'alchemy' | 'saving';

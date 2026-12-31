@@ -3,8 +3,13 @@ import { ASSET_PATHS, GameState } from '../game/gameData';
 import { CatEventType, CatSpotId, ShopCat } from './ShopCat';
 import { RpgIcon, RpgIconName } from './RpgIcon';
 import {
+  AUTO_RESTOCK_LIMIT_STEPS,
+  AUTO_RESTOCK_UNLOCK_SOLD,
+  canItemAutoRestock,
   formatDateJa,
   formatTimeJa,
+  getDirectWholesaleUnitPrice,
+  getEffectiveItemAutoRestockLimit,
   getEffectiveItemDef,
   getItemUseEffect,
   getNegotiationHpCost,
@@ -360,7 +365,7 @@ interface ShopPanelProps {
   onDiscardItem: (itemId: number, qty: number | 'all') => void;
   onAutoReplaceSoldOut: (mode: ShelfArrangeMode) => void;
   onClearAllShelves: () => void;
-  onToggleItemAutoRestock: (itemId: number) => void;
+  onToggleItemAutoRestock: (itemId: number, mode?: 'cycle' | 'inc' | 'dec') => void;
   onOpenGoalInfo: () => void;
 }
 
@@ -852,8 +857,14 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
     {
       tico: 'つい気持ちよくなって仕入れすぎたら、倉庫のドアが閉まらなくなっちゃった…',
       ticoMood: 'sad',
-      ruveru: '下の「自動」で毎朝の仕入れ上限をOFF〜200個まで設定できるのでご安心を。',
+      ruveru: '下の「自動」で毎朝の仕入れ上限をOFF〜500個まで10刻み等で設定できるのでご安心を。',
       ruveruMood: 'sigh',
+    },
+    {
+      tico: '同じ商品が毎日ずら〜っと売れると、なんだか名物屋さんみたいで嬉しいな！',
+      ticoMood: 'happy',
+      ruveru: '100個販売で自動仕入れが解放、999個で「図鑑」からいつでも再仕入れできますよ！',
+      ruveruMood: 'happy',
     },
     {
       tico: 'お料理が美味しそうすぎて、つい売り物につまみ食いしたくなっちゃう…',
@@ -2004,20 +2015,20 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       )}
                     </div>
 
-                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-[5px]">
-                      <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex-1 min-w-0 flex flex-col gap-[4px]">
+                      <div className="h-[24px] flex items-center justify-between gap-2 min-w-0">
                         <span className="text-[20px] font-black leading-none truncate text-[#241005]">
                           {selectedDef.name}
                         </span>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="flex items-baseline gap-0.5 tabular-nums">
-                            <span className="text-[21px] font-black leading-none text-[#8f3f06]">
+                          <span className="flex items-baseline gap-0.5 tabular-nums leading-none">
+                            <span className="text-[20px] font-black leading-none text-[#8f3f06]">
                               {selectedDef.price.toLocaleString()}
                             </span>
-                            <span className="text-[12.5px] font-extrabold text-[#7c3d0c]">G</span>
+                            <span className="text-[12.5px] font-extrabold leading-none text-[#7c3d0c]">G</span>
                           </span>
                           <span
-                            className={`px-2.5 py-1 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 inline-flex items-center gap-1 ${
+                            className={`h-[22px] px-2.5 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 inline-flex items-center justify-center gap-1 ${
                               inspectorPage === 2
                                 ? 'bg-gradient-to-b from-[#274a78] to-[#173052] border-[#d8a952] text-[#fef08a]'
                                 : 'bg-gradient-to-b from-[#fff9e8] to-[#edd29b] border-[#9c6a27] text-[#3f1d09]'
@@ -2324,28 +2335,65 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       </div>
                     )}
                   </div>
-                  {(SPEC_MARKET_ITEMS.some((m) => m.itemId === selectedDef.id) ||
-                    getGoalMarketItems(state.goalStage ?? 0).some((m) => m.itemId === selectedDef.id) ||
-                    getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).some((m) => m.itemId === selectedDef.id) ||
-                    (state.newspaperSubscribed && selectedDef.id === NEWSPAPER_ITEM_ID)) &&
-                    (() => {
-                      const itemLimit =
-                        (state.autoRestockItems?.[selectedDef.id] ?? true) === false
-                          ? 0
-                          : (state.autoRestockItemLimits?.[selectedDef.id] ?? state.autoRestockLimit);
+                  {(() => {
+                    const restockUnlocked = canItemAutoRestock(state, selectedDef.id);
+                    if (restockUnlocked) {
+                      const itemLimit = getEffectiveItemAutoRestockLimit(state, selectedDef.id);
+                      const restockCost = getDirectWholesaleUnitPrice(state, selectedDef.id);
+                      const maxRestockStep = AUTO_RESTOCK_LIMIT_STEPS[AUTO_RESTOCK_LIMIT_STEPS.length - 1];
+                      return (
+                        <div className="inline-flex items-center gap-0.5 shrink-0">
+                          {!confirmDiscardShelf && (
+                            <button
+                              type="button"
+                              disabled={itemLimit <= 0}
+                              onClick={() => onToggleItemAutoRestock(selectedDef.id, 'dec')}
+                              aria-label="自動仕入れ数を減らす"
+                              title="自動仕入れ上限を下げる"
+                              className="parchment-pill-btn px-1.5 py-1 text-[12px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              −
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onToggleItemAutoRestock(selectedDef.id, 'cycle')}
+                            title={`毎朝の自動仕入れ上限数 (仕入単価 ${restockCost.toLocaleString()}G・10刻み〜最大${maxRestockStep}個)`}
+                            className={`parchment-pill-btn px-2 py-1 text-[12px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+                              itemLimit > 0 ? 'is-active' : 'opacity-75'
+                            }`}
+                          >
+                            自動:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
+                          </button>
+                          {!confirmDiscardShelf && (
+                            <button
+                              type="button"
+                              disabled={itemLimit >= maxRestockStep}
+                              onClick={() => onToggleItemAutoRestock(selectedDef.id, 'inc')}
+                              aria-label="自動仕入れ数を増やす"
+                              title="自動仕入れ上限を上げる"
+                              className="parchment-pill-btn px-1.5 py-1 text-[12px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              +
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (!confirmDiscardShelf) {
                       return (
                         <button
                           type="button"
                           onClick={() => onToggleItemAutoRestock(selectedDef.id)}
-                          title="毎朝の自動仕入れ上限数 (タップで OFF / 20 / 50 / 100 / 200 を切替)"
-                          className={`parchment-pill-btn px-2.5 py-1 text-[12px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
-                            itemLimit > 0 ? 'is-active' : 'opacity-75'
-                          }`}
+                          title={`累計${AUTO_RESTOCK_UNLOCK_SOLD}個販売すると自動仕入れが解放されます（現在 ${selectedSold}/${AUTO_RESTOCK_UNLOCK_SOLD}個）`}
+                          className="parchment-pill-btn px-2 py-1 text-[11px] font-bold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums opacity-60"
                         >
-                          自動:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
+                          自動({selectedSold}/{AUTO_RESTOCK_UNLOCK_SOLD})
                         </button>
                       );
-                    })()}
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
             ) : (
@@ -2377,12 +2425,12 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             className="rpg-info-divider min-w-0 h-full pl-3 flex flex-col gap-1 overflow-hidden"
             data-testid="town-message"
           >
-            <div className="flex items-center justify-between gap-2 shrink-0 px-0.5">
-              <span className="text-[12px] font-black text-[#5c3018] whitespace-nowrap inline-flex items-center gap-1">
+            <div className="h-[24px] flex items-center justify-between gap-2 shrink-0 px-0.5">
+              <span className="text-[12.5px] font-black leading-none text-[#5c3018] whitespace-nowrap inline-flex items-center gap-1">
                 <RpgIcon name="clipboard" className="w-3.5 h-3.5" />
                 <span>お店の記録</span>
               </span>
-              <span className="px-2 py-[2px] rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold tabular-nums whitespace-nowrap">
+              <span className="h-[22px] px-2 rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold leading-none tabular-nums whitespace-nowrap inline-flex items-center">
                 本日 来店 {state.todayVisitors}人 / 購入 {state.todayBuyers}人
               </span>
             </div>

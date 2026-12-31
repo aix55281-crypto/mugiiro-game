@@ -25,11 +25,15 @@ import {
   RuveruTask,
 } from '../game/gameData';
 import {
+  AUTO_RESTOCK_UNLOCK_SOLD,
+  canHoldItemType,
   computeStoreAttributes,
+  ENCYCLOPEDIA_BUY_UNLOCK_SOLD,
   getAreaDangerAssessment,
   getAreaDiscoveryCounts,
   getAvailableMarketItems,
   getAreaQuantityBonus,
+  getDirectWholesaleUnitPrice,
   getEffectiveItemDef,
   getExpandAutoProcessSlotsCost,
   getExpandInventoryCost,
@@ -38,6 +42,7 @@ import {
   getExpeditionCost,
   getExpeditionDays,
   getExplorerCombatStats,
+  getFreeInventory,
   getItemUseEffect,
   getSaveSlotSummaries,
   getTotalAnimals,
@@ -107,6 +112,7 @@ interface TownPanelProps {
   onChangeView: (view: BottomViewMode) => void;
   onBuyFromMarket: (itemId: number, qty: number) => void;
   onBuyAllFromMarket: (itemIds: number[], qtyPerItem: number | 'max') => void;
+  onBuyFromEncyclopedia: (itemId: number, qty: number | 'max') => void;
   onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
   onUseItem: (itemId: number) => void;
   onDiscardItem: (itemId: number, qty: number | 'all') => void;
@@ -279,6 +285,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onChangeView,
   onBuyFromMarket,
   onBuyAllFromMarket,
+  onBuyFromEncyclopedia,
   onPlaceOnShelf,
   onUseItem,
   onDiscardItem,
@@ -497,8 +504,15 @@ export const TownPanel: React.FC<TownPanelProps> = ({
     });
 
   const discoveredItems = state.discoveredItemIds ?? [];
+  const repurchasableEncCount = SPEC_ITEMS.filter(
+    (it) => (state.soldCounts[it.id] ?? 0) >= ENCYCLOPEDIA_BUY_UNLOCK_SOLD
+  ).length;
   const filteredEncItems =
-    encCategory === '全て' ? SPEC_ITEMS : SPEC_ITEMS.filter((it) => it.category === encCategory);
+    encCategory === '全て'
+      ? SPEC_ITEMS
+      : encCategory === '再仕入可'
+        ? SPEC_ITEMS.filter((it) => (state.soldCounts[it.id] ?? 0) >= ENCYCLOPEDIA_BUY_UNLOCK_SOLD)
+        : SPEC_ITEMS.filter((it) => it.category === encCategory);
   const ENC_PER_PAGE = 12;
   const encTotalPages = Math.max(1, Math.ceil(filteredEncItems.length / ENC_PER_PAGE));
   const safeEncPage = Math.min(encPage, encTotalPages - 1);
@@ -932,8 +946,28 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   {((rpt.expiredQty ?? 0) > 0 || rpt.notes.length > 0 || firstFairNote) && (
                     <div className="rounded-[7px] bg-[#f7ebd4]/85 border border-[#d4b07e] px-2.5 py-1.5 shrink-0 flex flex-col gap-0.5 text-[12px] font-bold text-[#5a3316] leading-snug">
                       {(rpt.expiredQty ?? 0) > 0 && (
-                        <div className="rounded px-1.5 py-0.5 bg-[#fee2e2] border border-[#ef4444]/60 text-[#991b1b] font-black truncate tabular-nums">
-                          期限切れ廃棄: {(rpt.expiredItems ?? []).slice(0, 3).map((e) => (e.remainingQty > 0 ? `${e.name}×${e.qty}(新${e.remainingQty}残)` : `${e.name}×${e.qty}`)).join('・')}{(rpt.expiredItems?.length ?? 0) > 3 ? 'ほか' : ''}（計{rpt.expiredQty}個 / {(rpt.expiredValueGold ?? 0).toLocaleString()}G相当）
+                        <div className="rounded px-1.5 py-1 bg-[#fee2e2] border border-[#ef4444]/60 text-[#991b1b] tabular-nums flex flex-col gap-0.5">
+                          <div className="flex items-center justify-between gap-2 leading-tight">
+                            <span className="text-[11.5px] font-black whitespace-nowrap shrink-0">
+                              期限切れ廃棄
+                            </span>
+                            <span className="text-[12px] font-black whitespace-nowrap shrink-0">
+                              計{(rpt.expiredQty ?? 0).toLocaleString()}個 / {(rpt.expiredValueGold ?? 0).toLocaleString()}G相当
+                            </span>
+                          </div>
+                          {(rpt.expiredItems?.length ?? 0) > 0 && (
+                            <div className="text-[11px] font-bold text-[#7f1d1d] leading-tight break-words line-clamp-2">
+                              {(rpt.expiredItems ?? [])
+                                .slice(0, 3)
+                                .map((e) =>
+                                  e.remainingQty > 0
+                                    ? `${e.name}×${e.qty}(新${e.remainingQty}残)`
+                                    : `${e.name}×${e.qty}`
+                                )
+                                .join('・')}
+                              {(rpt.expiredItems?.length ?? 0) > 3 ? ' ほか' : ''}
+                            </div>
+                          )}
                         </div>
                       )}
                       {rpt.notes
@@ -2653,16 +2687,33 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     ))}
                   </div>
                 </div>
-                <div className="parchment-box rounded-[6px] px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="text-[15.5px] font-bold whitespace-nowrap">毎朝の自動仕入れ上限（棚の商品）</span>
-                  <div className="flex gap-1">
+                <div className="parchment-box rounded-[6px] px-3 py-2 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[15px] font-bold whitespace-nowrap">毎朝の自動仕入れ上限（棚の商品）</span>
+                    <span className="text-[12.5px] font-black text-[#7c3d0c] tabular-nums whitespace-nowrap">
+                      現在:{' '}
+                      {state.autoRestockLimit <= 0
+                        ? 'OFF'
+                        : state.autoRestockLimit >= 999
+                          ? '最大'
+                          : `${state.autoRestockLimit}個`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
                     {(
                       [
                         { value: 0, label: 'OFF' },
-                        { value: 10, label: '10個' },
-                        { value: 20, label: '20個' },
-                        { value: 30, label: '30個' },
-                        { value: 50, label: '50個' },
+                        { value: 10, label: '10' },
+                        { value: 20, label: '20' },
+                        { value: 30, label: '30' },
+                        { value: 40, label: '40' },
+                        { value: 50, label: '50' },
+                        { value: 80, label: '80' },
+                        { value: 100, label: '100' },
+                        { value: 150, label: '150' },
+                        { value: 200, label: '200' },
+                        { value: 300, label: '300' },
+                        { value: 500, label: '500' },
                         { value: 999, label: '最大' },
                       ] as const
                     ).map((opt) => (
@@ -2670,7 +2721,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         key={opt.value}
                         type="button"
                         onClick={() => onSetAutoRestockLimit(opt.value)}
-                        className={`parchment-pill-btn px-2 py-1 text-[13.5px] font-bold cursor-pointer ${
+                        className={`parchment-pill-btn px-2 py-1 text-[12.5px] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
                           state.autoRestockLimit === opt.value ? 'is-active' : ''
                         }`}
                       >
@@ -3071,7 +3122,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               <div className="flex flex-col gap-1.5 flex-1 min-h-0">
                 <div className="flex items-center justify-between gap-1 shrink-0 flex-wrap">
                   <div className="flex gap-1 flex-wrap">
-                    {(['全て', '薬品', '食品', '生活用品', '名産品', '武器'] as const).map((cat) => (
+                    {(['全て', '薬品', '食品', '生活用品', '名産品', '武器', '再仕入可'] as const).map((cat) => (
                       <button
                         key={cat}
                         type="button"
@@ -3079,44 +3130,112 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           setEncCategory(cat);
                           setEncPage(0);
                         }}
-                        className={`parchment-pill-btn px-2.5 py-0.5 text-[13px] font-bold cursor-pointer ${
+                        className={`parchment-pill-btn px-2 py-0.5 text-[12.5px] font-bold cursor-pointer whitespace-nowrap ${
                           encCategory === cat ? 'is-active' : ''
                         }`}
                       >
-                        {cat}
+                        {cat === '再仕入可' ? `再仕入可(${repurchasableEncCount})` : cat}
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
-                    <button type="button" onClick={() => setEncPage((p) => (p - 1 + encTotalPages) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">‹ 前</button>
+                  <div className="flex items-center gap-1.5 text-[13px] font-bold shrink-0">
+                    <button type="button" onClick={() => setEncPage((p) => (p - 1 + encTotalPages) % encTotalPages)} className="parchment-pill-btn px-2 py-0.5 cursor-pointer">‹ 前</button>
                     <span className="tabular-nums">{safeEncPage + 1} / {encTotalPages}</span>
-                    <button type="button" onClick={() => setEncPage((p) => (p + 1) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">次 ›</button>
+                    <button type="button" onClick={() => setEncPage((p) => (p + 1) % encTotalPages)} className="parchment-pill-btn px-2 py-0.5 cursor-pointer">次 ›</button>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 flex-1 overflow-y-auto pr-1">
-                  {encPageItems.map((it) => {
-                    const found = discoveredItems.includes(it.id) || (state.soldCounts[it.id] ?? 0) > 0;
-                    const sold = state.soldCounts[it.id] ?? 0;
-                    return (
-                      <div
-                        key={it.id}
-                        className={`parchment-box rounded-[7px] px-2.5 py-1.5 flex items-center gap-2 min-w-0 ${
-                          found ? '' : 'opacity-60'
-                        }`}
-                      >
-                        <img src={it.icon} alt="" className={`pixel-art w-8 h-8 object-contain shrink-0 ${found ? '' : 'brightness-0 opacity-40'}`} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex justify-between gap-1 text-[13.5px] font-bold leading-tight">
-                            <span className="truncate">{found ? it.name : `No.${it.id} ？？？`}</span>
-                            {found && <span className="text-[#7c3d0c] shrink-0">{it.price}G</span>}
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-bold text-[#5c3018] shrink-0">
+                  <span className="truncate">累計100個販売で自動仕入れ解放・累計999個販売で図鑑からいつでも再仕入れ可能</span>
+                  <span className="tabular-nums whitespace-nowrap shrink-0">倉庫 {usedInventory}/{state.maxInventory}・{usedItemTypes}/{maxItemTypes}種</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 flex-1 overflow-y-auto pr-1 content-start">
+                  {encPageItems.length === 0 ? (
+                    <div className="col-span-3 parchment-box rounded-[8px] px-4 py-6 text-center text-[13.5px] font-bold text-[#6e4526]">
+                      {encCategory === '再仕入可'
+                        ? `累計${ENCYCLOPEDIA_BUY_UNLOCK_SOLD}個以上販売した商品がまだありません。`
+                        : '該当する商品がありません。'}
+                    </div>
+                  ) : (
+                    encPageItems.map((it) => {
+                      const effDef = getEffectiveItemDef(state, it.id) ?? it;
+                      const sold = state.soldCounts[it.id] ?? 0;
+                      const found = discoveredItems.includes(it.id) || sold > 0;
+                      const canRepurchase = sold >= ENCYCLOPEDIA_BUY_UNLOCK_SOLD;
+                      const canAutoBySales = sold >= AUTO_RESTOCK_UNLOCK_SOLD;
+                      const unitCost = canRepurchase ? getDirectWholesaleUnitPrice(state, it.id) : 0;
+                      const stock = state.inventory[it.id] ?? 0;
+                      const freeSpace = getFreeInventory(state);
+                      const typeOk = canHoldItemType(state, it.id);
+                      const canBuy1 = typeOk && freeSpace >= 1 && state.gold >= unitCost;
+                      const canBuy10 = typeOk && freeSpace >= 1 && state.gold >= unitCost * Math.min(10, freeSpace);
+                      const canBuyMax = typeOk && freeSpace >= 1 && state.gold >= unitCost;
+                      return (
+                        <div
+                          key={it.id}
+                          className={`parchment-box rounded-[7px] px-2.5 py-1.5 flex flex-col justify-between gap-1 min-w-0 ${
+                            found ? '' : 'opacity-60'
+                          } ${canRepurchase ? 'border-[#c88a2b] bg-[#fffaf0]' : ''}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <img src={effDef.icon} alt="" className={`pixel-art w-8 h-8 object-contain shrink-0 ${found ? '' : 'brightness-0 opacity-40'}`} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex justify-between items-center gap-1 text-[13px] font-bold leading-tight">
+                                <span className="truncate">{found ? effDef.name : `No.${it.id} ？？？`}</span>
+                                {found && <span className="text-[#7c3d0c] shrink-0 tabular-nums">{effDef.price.toLocaleString()}G</span>}
+                              </div>
+                              <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#6e4526] leading-tight">
+                                <span className="truncate tabular-nums">
+                                  {found ? `需${effDef.demand} / 売${sold} / ${RANK_LABELS[getItemRank(effDef)]}` : `${it.category}（未発見）`}
+                                </span>
+                                {canRepurchase ? (
+                                  <span className="px-1 py-[1px] rounded bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[9.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                                    ★999売
+                                  </span>
+                                ) : canAutoBySales ? (
+                                  <span className="px-1 py-[1px] rounded bg-[#ecfdf5] border border-[#10b981] text-[#065f46] text-[9.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                                    自動可
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[11.5px] font-bold text-[#6e4526] leading-tight truncate">
-                            {found ? `需${it.demand} / 売${sold} / ${RANK_LABELS[getItemRank(it)]}` : `${it.category}（未発見）`}
-                          </div>
+                          {canRepurchase && (
+                            <div className="pt-1 border-t border-[#d8be98]/80 flex items-center justify-between gap-1 tabular-nums">
+                              <span className="text-[10.5px] font-extrabold text-[#6e4526] truncate">
+                                仕入{unitCost.toLocaleString()}G(在庫{stock})
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!canBuy1}
+                                  onClick={() => onBuyFromEncyclopedia(it.id, 1)}
+                                  className="parchment-pill-btn is-active px-1.5 py-[2px] text-[10.5px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canBuy10}
+                                  onClick={() => onBuyFromEncyclopedia(it.id, 10)}
+                                  className="parchment-pill-btn is-active px-1.5 py-[2px] text-[10.5px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                                >
+                                  +10
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canBuyMax}
+                                  onClick={() => onBuyFromEncyclopedia(it.id, 'max')}
+                                  className="parchment-pill-btn is-active px-1.5 py-[2px] text-[10.5px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                                >
+                                  最大
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}

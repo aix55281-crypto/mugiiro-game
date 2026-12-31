@@ -688,19 +688,89 @@ export function clearAllShelves(state: GameState): GameState {
   };
 }
 
-const AUTO_RESTOCK_LIMIT_STEPS = [0, 20, 50, 100, 200] as const;
+export const AUTO_RESTOCK_UNLOCK_SOLD = 100;
+export const ENCYCLOPEDIA_BUY_UNLOCK_SOLD = 999;
 
-export function toggleItemAutoRestock(state: GameState, itemId: number): GameState {
-  const def = SPEC_ITEM_MAP[itemId];
-  const currentLimit =
-    (state.autoRestockItems?.[itemId] ?? true) === false
-      ? 0
-      : (state.autoRestockItemLimits?.[itemId] ?? state.autoRestockLimit);
-  const idx = AUTO_RESTOCK_LIMIT_STEPS.findIndex((v) => v >= currentLimit);
-  const nextLimit =
-    idx === -1 || idx === AUTO_RESTOCK_LIMIT_STEPS.length - 1
-      ? AUTO_RESTOCK_LIMIT_STEPS[0]
-      : AUTO_RESTOCK_LIMIT_STEPS[idx + 1];
+export const AUTO_RESTOCK_LIMIT_STEPS = [0, 10, 20, 30, 40, 50, 80, 100, 150, 200, 300, 500] as const;
+
+export function getMarketEntryForItem(
+  state: GameState,
+  itemId: number
+): { market: MarketFairType; itemId: number; name: string; buyPrice: number } | null {
+  return (
+    SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+    getGoalMarketItems(state.goalStage ?? 0).find((m) => m.itemId === itemId) ??
+    getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).find((m) => m.itemId === itemId) ??
+    (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : null)
+  );
+}
+
+export function isAutoRestockUnlockedBySales(state: GameState, itemId: number): boolean {
+  return (state.soldCounts[itemId] ?? 0) >= AUTO_RESTOCK_UNLOCK_SOLD;
+}
+
+export function canItemAutoRestock(state: GameState, itemId: number): boolean {
+  return Boolean(getMarketEntryForItem(state, itemId)) || isAutoRestockUnlockedBySales(state, itemId);
+}
+
+export function getEffectiveItemAutoRestockLimit(state: GameState, itemId: number): number {
+  if (!canItemAutoRestock(state, itemId)) return 0;
+  const isMarketItem = Boolean(getMarketEntryForItem(state, itemId));
+  if (!isMarketItem) {
+    if (state.autoRestockItems?.[itemId] !== true) return 0;
+    return (
+      state.autoRestockItemLimits?.[itemId] ??
+      Math.min(20, state.autoRestockLimit > 0 ? state.autoRestockLimit : 20)
+    );
+  }
+  return (state.autoRestockItems?.[itemId] ?? true) === false
+    ? 0
+    : (state.autoRestockItemLimits?.[itemId] ?? state.autoRestockLimit);
+}
+
+export function getDirectWholesaleUnitPrice(state: GameState, itemId: number): number {
+  const catalogEntry =
+    SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+    getGoalMarketItems(99).find((m) => m.itemId === itemId) ??
+    getBossUnlockedMarketItems(Object.keys(AREA_BOSS_MAP)).find((m) => m.itemId === itemId) ??
+    (itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
+  if (catalogEntry) {
+    return getEffectiveMarketBuyPrice(catalogEntry.itemId, catalogEntry.buyPrice);
+  }
+  const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+  if (!def) return 0;
+  if (def.price <= 1) return 1;
+  return Math.max(1, Math.min(def.price - 1, Math.round(def.price * 0.8)));
+}
+
+export function toggleItemAutoRestock(
+  state: GameState,
+  itemId: number,
+  mode: 'cycle' | 'inc' | 'dec' = 'cycle'
+): GameState {
+  const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+  if (!canItemAutoRestock(state, itemId)) {
+    const sold = state.soldCounts[itemId] ?? 0;
+    return {
+      ...state,
+      townMessage: `「${def?.name ?? '商品'}」は累計${AUTO_RESTOCK_UNLOCK_SOLD}個販売すると自動仕入れを設定できます（現在 ${sold}/${AUTO_RESTOCK_UNLOCK_SOLD}個）。`,
+    };
+  }
+  const currentLimit = getEffectiveItemAutoRestockLimit(state, itemId);
+  let nextLimit = 0;
+  if (mode === 'inc') {
+    const higher = AUTO_RESTOCK_LIMIT_STEPS.find((v) => v > currentLimit);
+    nextLimit = higher ?? AUTO_RESTOCK_LIMIT_STEPS[AUTO_RESTOCK_LIMIT_STEPS.length - 1];
+  } else if (mode === 'dec') {
+    let lower = 0;
+    for (const v of AUTO_RESTOCK_LIMIT_STEPS) {
+      if (v < currentLimit) lower = v;
+    }
+    nextLimit = lower;
+  } else {
+    const higher = AUTO_RESTOCK_LIMIT_STEPS.find((v) => v > currentLimit);
+    nextLimit = higher ?? AUTO_RESTOCK_LIMIT_STEPS[0];
+  }
 
   return {
     ...state,
@@ -2047,36 +2117,46 @@ export function closeDayAndStartNextMorning(
     const itemId = state.shelfSlots[i];
     if (!itemId || seenRestockIds.has(itemId)) continue;
     seenRestockIds.add(itemId);
-    if ((state.autoRestockItems?.[itemId] ?? true) === false) continue;
-    const itemLimit = state.autoRestockItemLimits?.[itemId] ?? state.autoRestockLimit;
+    if (!canItemAutoRestock(state, itemId)) continue;
+    const itemLimit = getEffectiveItemAutoRestockLimit(state, itemId);
     if (itemLimit <= 0) continue;
     const currentStock = inventory[itemId] ?? 0;
     if (currentStock >= itemLimit) continue;
     const needed = itemLimit - currentStock;
-    const rawMarketDef =
-      SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
-      getGoalMarketItems(state.goalStage ?? 0).find((m) => m.itemId === itemId) ??
-      getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).find((m) => m.itemId === itemId) ??
-      (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
-    if (!rawMarketDef) continue;
-    if (!isMarketFairOpen(rawMarketDef.market, day)) continue;
-    const marketDef = {
-      ...rawMarketDef,
-      buyPrice: getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice),
-    };
-    const mStock = marketStocks[itemId] ?? 0;
-    if (mStock <= 0) continue;
+    const rawMarketDef = getMarketEntryForItem(state, itemId);
+    const unlockedBySales = isAutoRestockUnlockedBySales(state, itemId);
     const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
     const freeSpace = Math.max(0, state.maxInventory - used);
-    const desired = Math.min(needed, freeSpace, mStock);
+    if (freeSpace <= 0) continue;
+
+    let buyPrice = 0;
+    let supplyCap = 0;
+    let deductMarket = false;
+
+    if (rawMarketDef && isMarketFairOpen(rawMarketDef.market, day) && (marketStocks[itemId] ?? 0) > 0) {
+      buyPrice = getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice);
+      supplyCap = marketStocks[itemId] ?? 0;
+      deductMarket = true;
+    } else if (unlockedBySales) {
+      buyPrice = getDirectWholesaleUnitPrice(state, itemId);
+      supplyCap = needed;
+    } else {
+      continue;
+    }
+
+    if (buyPrice <= 0 || supplyCap <= 0) continue;
+    const desired = Math.min(needed, freeSpace, supplyCap);
     if (desired > 0) {
-      const affordable = Math.floor(gold / marketDef.buyPrice);
+      const affordable = Math.floor(gold / buyPrice);
       const qty = Math.min(desired, affordable);
       if (qty > 0) {
-        const spent = qty * marketDef.buyPrice;
+        const spent = qty * buyPrice;
         gold -= spent;
         inventory[itemId] = currentStock + qty;
-        marketStocks[itemId] = mStock - qty;
+        if (deductMarket) {
+          marketStocks[itemId] = (marketStocks[itemId] ?? 0) - qty;
+        }
+        discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
         autoRestockTotalQty += qty;
         autoRestockTotalCost += spent;
       }
@@ -2827,6 +2907,75 @@ export function buyAllFromMarket(
   };
 }
 
+export function buyFromEncyclopedia(
+  state: GameState,
+  itemId: number,
+  qty: number | 'max'
+): GameState {
+  const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+  if (!def) return state;
+  const sold = state.soldCounts[itemId] ?? 0;
+  if (sold < ENCYCLOPEDIA_BUY_UNLOCK_SOLD) {
+    return {
+      ...state,
+      townMessage: `「${def.name}」は累計${ENCYCLOPEDIA_BUY_UNLOCK_SOLD}個販売すると図鑑から再仕入れできます（現在 ${sold}/${ENCYCLOPEDIA_BUY_UNLOCK_SOLD}個）。`,
+    };
+  }
+  const unitCost = getDirectWholesaleUnitPrice(state, itemId);
+  if (unitCost <= 0) return state;
+  if (!canHoldItemType(state, itemId)) {
+    const maxTypes = state.maxItemTypes ?? 6;
+    return {
+      ...state,
+      townMessage: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）！「大工」で種類枠を増築するか、不要な商品を捨ててください。`,
+    };
+  }
+  const free = getFreeInventory(state);
+  if (free <= 0) {
+    return {
+      ...state,
+      townMessage: '倉庫がいっぱいです！「大工」で容量を拡張しましょう。',
+    };
+  }
+  const affordable = Math.floor(state.gold / unitCost);
+  let actualQty = 0;
+  if (qty === 'max') {
+    if (affordable <= 0) {
+      return {
+        ...state,
+        townMessage: `所持金が足りません（1個あたり ${unitCost.toLocaleString()} G）。`,
+      };
+    }
+    actualQty = Math.min(free, affordable);
+  } else {
+    if (qty <= 0) return state;
+    actualQty = Math.min(qty, free);
+    const requiredCost = unitCost * actualQty;
+    if (state.gold < requiredCost) {
+      return {
+        ...state,
+        townMessage: `所持金が足りません（必要：${requiredCost.toLocaleString()} G）。`,
+      };
+    }
+  }
+  if (actualQty <= 0) return state;
+  const cost = unitCost * actualQty;
+  const nextInventory = {
+    ...state.inventory,
+    [itemId]: (state.inventory[itemId] ?? 0) + actualQty,
+  };
+  return {
+    ...state,
+    gold: state.gold - cost,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + cost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + cost,
+    discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, itemId),
+    inventory: nextInventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
+    townMessage: `図鑑から「${def.name}」を${actualQty}個再仕入れしました（-${cost.toLocaleString()} G）。`,
+  };
+}
+
 export function getMaxFeasibleProcessCount(
   state: GameState,
   stock: number,
@@ -3433,14 +3582,23 @@ export function setAutoProcessSlot(
   };
 }
 
-export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [1, 3, 5, 10, 20, 'max'];
+export const AUTO_PROCESS_COUNT_MIN = 1;
+export const AUTO_PROCESS_COUNT_MAX = 999;
+export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [1, 3, 5, 10, 20, 30, 50, 100, 200, 'max'];
+
+export function normalizeAutoProcessCount(raw: unknown): AutoProcessCount | null {
+  if (raw === 'max') return 'max';
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.floor(raw);
+    if (n >= AUTO_PROCESS_COUNT_MIN) {
+      return Math.min(AUTO_PROCESS_COUNT_MAX, n);
+    }
+  }
+  return null;
+}
 
 export function getAutoProcessCount(state: GameState, itemId: number): AutoProcessCount {
-  const raw = state.autoProcessItemCounts?.[itemId];
-  if (raw === 1 || raw === 3 || raw === 5 || raw === 10 || raw === 20 || raw === 'max') {
-    return raw;
-  }
-  return 10;
+  return normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]) ?? 10;
 }
 
 export function setAutoProcessItemCount(
@@ -3449,12 +3607,13 @@ export function setAutoProcessItemCount(
   count: AutoProcessCount
 ): GameState {
   const def = SPEC_ITEM_MAP[itemId];
-  const label = count === 'max' ? '全部' : `${count}回`;
+  const safeCount = normalizeAutoProcessCount(count) ?? 10;
+  const label = safeCount === 'max' ? '全部' : `${safeCount}回`;
   return {
     ...state,
     autoProcessItemCounts: {
       ...(state.autoProcessItemCounts ?? {}),
-      [itemId]: count,
+      [itemId]: safeCount,
     },
     processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label}/晩 に設定！`,
     processMessageLine2: '閉店後に素材・HPの範囲内で指定回数まで加工します。',
@@ -3467,10 +3626,11 @@ export function setAllAutoProcessCounts(
 ): GameState {
   const maxSlots = state.autoProcessSlots ?? 1;
   const activeIds = (state.autoProcessItemIds ?? []).slice(0, maxSlots);
-  const label = count === 'max' ? '全部' : `${count}回`;
+  const safeCount = normalizeAutoProcessCount(count) ?? 10;
+  const label = safeCount === 'max' ? '全部' : `${safeCount}回`;
   const nextCounts = { ...(state.autoProcessItemCounts ?? {}) };
   for (const id of activeIds) {
-    nextCounts[id] = count;
+    nextCounts[id] = safeCount;
   }
   return {
     ...state,
@@ -4224,8 +4384,9 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
         const clean: Record<number, AutoProcessCount> = {};
         if (parsed.autoProcessItemCounts && typeof parsed.autoProcessItemCounts === 'object') {
           for (const [k, v] of Object.entries(parsed.autoProcessItemCounts)) {
-            if (v === 1 || v === 3 || v === 5 || v === 10 || v === 20 || v === 'max') {
-              clean[Number(k)] = v;
+            const norm = normalizeAutoProcessCount(v);
+            if (norm !== null) {
+              clean[Number(k)] = norm;
             }
           }
         }

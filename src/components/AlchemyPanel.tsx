@@ -9,6 +9,8 @@ import {
 } from '../game/expiration';
 import { ASSET_PATHS, AutoProcessCount, GameState, ProcessBatchSize } from '../game/gameData';
 import {
+  AUTO_PROCESS_COUNT_MAX,
+  AUTO_PROCESS_COUNT_MIN,
   getAutoProcessCount,
   getExpandAutoProcessSlotsCost,
   getMaxFeasibleProcessCount,
@@ -47,8 +49,14 @@ const AUTO_COUNT_OPTIONS: Array<{ value: AutoProcessCount; label: string; bulkLa
   { value: 5, label: '5', bulkLabel: '5回' },
   { value: 10, label: '10', bulkLabel: '10回' },
   { value: 20, label: '20', bulkLabel: '20回' },
+  { value: 30, label: '30', bulkLabel: '30回' },
+  { value: 50, label: '50', bulkLabel: '50回' },
+  { value: 100, label: '100', bulkLabel: '100回' },
+  { value: 200, label: '200', bulkLabel: '200回' },
   { value: 'max', label: '全', bulkLabel: '全部' },
 ];
+const formatAutoCountLabel = (count: AutoProcessCount): string =>
+  count === 'max' ? '全部' : `${count}回`;
 
 export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   state,
@@ -64,6 +72,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const [activeTab, setActiveTab] = useState<'manual' | 'auto'>('manual');
   const [selectedAutoSlot, setSelectedAutoSlot] = useState<number>(0);
   const [autoFilter, setAutoFilter] = useState<'ready' | 'all'>('ready');
+  const [customCountText, setCustomCountText] = useState<string>('');
   const [page, setPage] = useState(0);
 
   const ownedProcessable = getOwnedProcessableItems(state);
@@ -129,6 +138,17 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const isSelectedAuto = selectedItem ? autoIds.includes(selectedItem.id) : false;
   const safeSelectedAutoSlot = Math.min(Math.max(0, selectedAutoSlot), Math.max(0, autoSlots - 1));
   const nextExpandCost = getExpandAutoProcessSlotsCost(autoSlots);
+  const currentAutoSlotItemId = safeSelectedAutoSlot < autoSlots ? autoIds[safeSelectedAutoSlot] : undefined;
+  const currentAutoSlotCount =
+    currentAutoSlotItemId !== undefined ? getAutoProcessCount(state, currentAutoSlotItemId) : null;
+
+  useEffect(() => {
+    if (currentAutoSlotCount === null || currentAutoSlotCount === 'max') {
+      setCustomCountText('');
+    } else {
+      setCustomCountText(String(currentAutoSlotCount));
+    }
+  }, [currentAutoSlotItemId, currentAutoSlotCount]);
 
   const lockBadgeFor = (reason: 'none' | 'boss' | 'tech' | 'sold' | 'impossible') => {
     if (reason === 'boss') return 'ボス';
@@ -784,8 +804,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotStock = state.inventory[def.id] ?? 0;
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
                       const slotCount = getAutoProcessCount(state, def.id);
-                      const slotCountLabel =
-                        AUTO_COUNT_OPTIONS.find((o) => o.value === slotCount)?.bulkLabel ?? '全部';
+                      const slotCountLabel = formatAutoCountLabel(slotCount);
                       const isLowStock = !slotSpec.impossible && slotStock < slotSpec.requiredInput;
 
                       return (
@@ -869,7 +888,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                 </span>
                                 {slotLock.locked ? (
                                   <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black">
-                                                                      </span>
+                                    ロック
+                                  </span>
                                 ) : (
                                   <span className="text-[#166534] font-black">
                                     {slotSpec.successRate}%
@@ -900,14 +920,21 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
 
             {/* RIGHT PANE: Count Settings for Selected Slot + Candidate Picker */}
             <div className="parchment-box rounded-[10px] border-[2.5px] border-[#6b3b19] p-2.5 flex flex-col gap-2 min-h-0 min-w-0 overflow-hidden shadow-md">
-              {/* 1. Dedicated Count Control Box (Selected Slot & Bulk Apply) */}
+              {/* 1. Dedicated Count Control Box (Selected Slot, Expanded Presets & Custom Input) */}
               <div className="rounded-[8px] bg-[#eef5ff] border-2 border-[#1e3a5f]/45 p-2 flex flex-col gap-1.5 shrink-0">
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <span className="text-[12.5px] font-black text-[#1e3a5f] truncate">
-                    {selectedAutoDef && selectedAutoTargetDef
-                      ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」の回数`
-                      : `枠${safeSelectedAutoSlot + 1}（未登録）の回数`}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[12px] font-black text-[#1e3a5f] truncate">
+                      {selectedAutoDef && selectedAutoTargetDef
+                        ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」`
+                        : `枠${safeSelectedAutoSlot + 1}（未登録）`}
+                    </span>
+                    {selectedAutoCount !== null && (
+                      <span className="px-1.5 py-[1px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-tight tabular-nums whitespace-nowrap shrink-0">
+                        {formatAutoCountLabel(selectedAutoCount)}
+                      </span>
+                    )}
+                  </div>
                   {selectedAutoCount !== null && autoIds.length >= 2 && (
                     <button
                       type="button"
@@ -920,8 +947,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                   )}
                 </div>
 
-                {/* Per-slot Count Buttons (Large & Easy to Tap!) */}
-                <div className="grid grid-cols-6 gap-1">
+                {/* Per-slot Quick Preset Buttons (5x2 grid) */}
+                <div className="grid grid-cols-5 gap-1">
                   {AUTO_COUNT_OPTIONS.map((opt) => {
                     const active = selectedAutoDef !== null && selectedAutoCount === opt.value;
                     return (
@@ -932,7 +959,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                         onClick={() => {
                           if (selectedAutoDef) onSetAutoProcessCount(selectedAutoDef.id, opt.value);
                         }}
-                        className={`py-1 rounded-[5px] border text-[12px] font-black leading-none cursor-pointer transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                        className={`py-1 rounded-[5px] border text-[11.5px] font-black leading-none cursor-pointer transition-all tabular-nums disabled:opacity-40 disabled:cursor-not-allowed ${
                           active
                             ? 'bg-[#1e3a5f] border-[#0f223d] text-[#fef08a] shadow-sm'
                             : 'bg-white border-[#1e3a5f]/50 text-[#1e3a5f] hover:bg-[#dbeafe]'
@@ -942,6 +969,88 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Custom Count Stepper & Direct Input (1..999) */}
+                <div className="flex items-center justify-between gap-1 mt-0.5 min-w-0">
+                  <span className="text-[10.5px] font-black text-[#1e3a5f] whitespace-nowrap shrink-0">
+                    自由設定
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {([-10, -1] as const).map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        disabled={!selectedAutoDef || selectedAutoCount === 1}
+                        onClick={() => {
+                          if (!selectedAutoDef) return;
+                          const base = selectedAutoCount === 'max' || selectedAutoCount === null ? 1 : selectedAutoCount;
+                          const next = Math.max(AUTO_PROCESS_COUNT_MIN, base + delta);
+                          onSetAutoProcessCount(selectedAutoDef.id, next);
+                        }}
+                        className="h-[24px] px-1.5 rounded-[5px] border border-[#1e3a5f]/60 bg-white hover:bg-[#dbeafe] text-[#1e3a5f] text-[11px] font-black leading-none cursor-pointer tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {delta < 0 ? `−${Math.abs(delta)}` : `+${delta}`}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      aria-label="自動加工の回数を自由入力"
+                      min={AUTO_PROCESS_COUNT_MIN}
+                      max={AUTO_PROCESS_COUNT_MAX}
+                      disabled={!selectedAutoDef}
+                      value={customCountText}
+                      placeholder="全部"
+                      onChange={(e) => setCustomCountText(e.target.value)}
+                      onBlur={() => {
+                        if (!selectedAutoDef) return;
+                        const trimmed = customCountText.trim();
+                        if (!trimmed) {
+                          setCustomCountText(
+                            selectedAutoCount === 'max' || selectedAutoCount === null ? '' : String(selectedAutoCount)
+                          );
+                          return;
+                        }
+                        const parsed = Number(trimmed);
+                        if (!Number.isFinite(parsed)) {
+                          setCustomCountText(
+                            selectedAutoCount === 'max' || selectedAutoCount === null ? '' : String(selectedAutoCount)
+                          );
+                          return;
+                        }
+                        const clamped = Math.max(
+                          AUTO_PROCESS_COUNT_MIN,
+                          Math.min(AUTO_PROCESS_COUNT_MAX, Math.floor(parsed))
+                        );
+                        setCustomCountText(String(clamped));
+                        onSetAutoProcessCount(selectedAutoDef.id, clamped);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="w-[54px] h-[24px] px-1 rounded-[5px] border border-[#1e3a5f]/60 bg-white text-center text-[12px] font-black text-[#1e3a5f] tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
+                    />
+                    {([1, 10] as const).map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        disabled={!selectedAutoDef || selectedAutoCount === AUTO_PROCESS_COUNT_MAX}
+                        onClick={() => {
+                          if (!selectedAutoDef) return;
+                          const base = selectedAutoCount === 'max' || selectedAutoCount === null ? 0 : selectedAutoCount;
+                          const next = Math.min(AUTO_PROCESS_COUNT_MAX, base + delta);
+                          onSetAutoProcessCount(selectedAutoDef.id, next);
+                        }}
+                        className="h-[24px] px-1.5 rounded-[5px] border border-[#1e3a5f]/60 bg-white hover:bg-[#dbeafe] text-[#1e3a5f] text-[11px] font-black leading-none cursor-pointer tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        +{delta}
+                      </button>
+                    ))}
+                    <span className="text-[11px] font-black text-[#1e3a5f] shrink-0">回</span>
+                  </div>
                 </div>
               </div>
 
