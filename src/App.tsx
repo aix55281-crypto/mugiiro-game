@@ -1086,7 +1086,7 @@ export default function App() {
       playSfx('alchemy_ok', soundRef.current);
       setGame((prev) => ({
         ...prev,
-        townMessage: `💾 セーブスロット${slot}に保存しました！（${summary.dateLabel} / Lv${summary.level} / ${summary.gold.toLocaleString()}G）`,
+        townMessage: `セーブスロット${slot}に保存しました！（${summary.dateLabel} / Lv${summary.level} / ${summary.gold.toLocaleString()}G）`,
       }));
     } else {
       playSfx('error', soundRef.current);
@@ -1126,7 +1126,7 @@ export default function App() {
     playSfx('close', soundRef.current);
     setGame((prev) => ({
       ...prev,
-      townMessage: `🗑 セーブスロット${slot}のデータを削除しました。`,
+      townMessage: `セーブスロット${slot}のデータを削除しました。`,
     }));
   }, []);
 

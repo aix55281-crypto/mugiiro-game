@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RpgIcon } from './RpgIcon';
 import { ASSET_PATHS, ExpeditionReturnReport, GameState } from '../game/gameData';
 import { getAreaQuantityBonus, getExpeditionCost, getExpeditionDays } from '../game/gameEngine';
 import { playSfx } from '../game/sfx';
@@ -540,10 +541,10 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
       <div className="flex justify-center">
         <div className="px-4 py-1 rounded-full bg-gradient-to-b from-[#2b3768] to-[#171f40] border-2 border-[#e2be68] text-[#fde68a] text-[14px] font-extrabold tracking-wide shadow-lg">
           {reportMode === 'train'
-            ? `🏋️ 訓練完了報告 — ${explorerName}（Lv${explorerLv}）`
+            ? `訓練完了報告 — ${explorerName}（Lv${explorerLv}）`
             : reportMode === 'boss'
-              ? `👑 ボス討伐報告 — ${explorerName}（Lv${explorerLv}）`
-              : `🧭 探索帰還報告 — ${explorerName}（Lv${explorerLv}）`}
+              ? `ボス討伐報告 — ${explorerName}（Lv${explorerLv}）`
+              : `探索帰還報告 — ${explorerName}（Lv${explorerLv}）`}
         </div>
       </div>
 
@@ -561,14 +562,14 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
             ) : (
               <span className="text-[26px] leading-none shrink-0">
                 {reportMode === 'train'
-                  ? '🏋️'
+                  ? ''
                   : reportMode === 'boss'
                     ? report.battleWon
-                      ? '👑'
-                      : '🩹'
+                      ? ''
+                      : ''
                     : report.injured !== 'none'
-                      ? '🩹'
-                      : '🧭'}
+                      ? ''
+                      : ''}
               </span>
             )}
             <div className="min-w-0 flex flex-col gap-0.5">
@@ -577,7 +578,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                   ? `「${report.areaName}」を完了！（${report.expGained ? `EXP+${report.expGained}` : ''}${report.trainingAtkGain ? ` / ATK+${report.trainingAtkGain}` : ''}）`
                   : reportMode === 'boss'
                     ? report.battleWon
-                      ? `🎉 「${report.monsterName ?? 'ボス'}」討伐成功！`
+                      ? `「${report.monsterName ?? 'ボス'}」討伐成功！`
                       : `「${report.monsterName ?? 'ボス'}」に敗北・撤退`
                     : report.succeeded && report.foundItemName
                       ? `${report.foundItemName} × ${report.qty} を持ち帰った！`
@@ -587,34 +588,34 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
               </div>
               <div className="text-[12.5px] font-bold text-[#fde68a]/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span>場所: {report.areaName}</span>
-                {report.newlyDiscovered && <span className="text-amber-300">✨新発見！</span>}
+                {report.newlyDiscovered && <span className="text-amber-300">新発見！</span>}
                 {report.lvUp > 0 && <span className="text-emerald-300">⬆Lv+{report.lvUp}</span>}
                 {report.expGained && reportMode !== 'train' ? <span className="text-sky-200">EXP+{report.expGained}</span> : null}
                 {report.monsterName && reportMode === 'explore' && (
                   <span className={report.battleWon ? 'text-emerald-300' : 'text-rose-300'}>
-                    ⚔ {report.monsterName}に{report.battleWon ? '勝利' : '敗退'}
+                    {report.monsterName}に{report.battleWon ? '勝利' : '敗退'}
                   </span>
                 )}
                 {report.injured !== 'none' && (
                   <span className="px-1.5 py-0.2 rounded bg-rose-900/90 border border-rose-400 text-rose-100 tabular-nums">
-                    🩹 {report.injured === 'heavy' ? '重傷' : '軽傷'}
+                    {report.injured === 'heavy' ? '重傷' : '軽傷'}
                     {report.medicalCost ? ` / 治療-${report.medicalCost.toLocaleString()}G` : ''}
                     {report.injuryDays ? ` / 休養${report.injuryDays}日` : ''}
                   </span>
                 )}
                 {report.bonusItemName && (
                   <span className="text-yellow-300">
-                    🎁 戦利品: {report.bonusItemName}×{report.bonusQty ?? 1}
+                    戦利品: {report.bonusItemName}×{report.bonusQty ?? 1}
                   </span>
                 )}
                 {report.unlockedRank && (
                   <span className="px-1.5 py-0.2 rounded bg-amber-500/30 border border-amber-300 text-amber-100">
-                    🔓 R{report.unlockedRank}加工解禁！
+                    R{report.unlockedRank}加工解禁！
                   </span>
                 )}
                 {report.unlockedMarketNames && report.unlockedMarketNames.length > 0 && (
                   <span className="text-amber-200">
-                    🛒 新武器: {report.unlockedMarketNames.join('・')}
+                    新武器: {report.unlockedMarketNames.join('・')}
                   </span>
                 )}
               </div>
@@ -635,7 +636,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
           )}
           {placedOnShelf && (
             <span className="px-2.5 py-1 rounded-[6px] bg-emerald-800/80 border border-emerald-400/60 text-emerald-100 text-[12px] font-bold whitespace-nowrap shrink-0">
-              ✓ 棚に陳列済み
+              棚に陳列済み
             </span>
           )}
         </div>
@@ -656,7 +657,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                       onClick={() => handleOrder({ type: 'repeat' })}
                       className="py-2.5 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
                     >
-                      <span>🔁 もう一度「{report.areaName}」の探索を頼む</span>
+                      <span><RpgIcon name="refresh" className="w-3.5 h-3.5 mr-1" />もう一度「{report.areaName}」の探索を頼む</span>
                       <span className="text-[12px] text-[#fef3c7] tabular-nums">
                         {injuryDays > 0
                           ? `休養中(あと${injuryDays}日)`
@@ -672,7 +673,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                     onClick={() => setShowCustomPicker(true)}
                     className="py-2.5 px-4 rounded-[8px] border-2 border-[#93c5fd] bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] text-[#eff6ff] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
                   >
-                    <span>🎯 探索地・アイテムを指定して出発させる</span>
+                    <span><RpgIcon name="target" className="w-3.5 h-3.5 mr-1" />探索地・アイテムを指定して出発させる</span>
                     <span className="text-[12px] text-[#dbeafe]">エリア＆狙い選択</span>
                   </button>
                   <button
@@ -680,7 +681,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                     onClick={() => handleOrder({ type: 'rest' })}
                     className="py-2 px-4 rounded-[8px] border-2 border-[#cbd5e1]/70 bg-gradient-to-b from-[#334155] to-[#1e293b] text-[#f8fafc] text-[14.5px] font-extrabold shadow cursor-pointer hover:brightness-110 flex items-center justify-between"
                   >
-                    <span>☕ 今回は休ませる（待機にして報告を閉じる）</span>
+                    <span><RpgIcon name="cup" className="w-3.5 h-3.5 mr-1" />今回は休ませる（待機にして報告を閉じる）</span>
                     <span className="text-[12px] text-[#cbd5e1]">あとで指示可能</span>
                   </button>
                 </div>
@@ -689,7 +690,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-[14.5px] font-extrabold text-[#fde68a]">
-                    🎯 探索先と回収したいアイテムを指定
+                    <RpgIcon name="target" className="w-3.5 h-3.5 mr-1" />探索先と回収したいアイテムを指定
                   </span>
                   <button
                     type="button"
@@ -727,7 +728,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                               : 'bg-slate-800/90 border-slate-500/70 text-slate-100 cursor-pointer hover:bg-slate-700'
                         }`}
                       >
-                        <div className="truncate">{isUnlocked ? area.name : '🔒 ？？？'}</div>
+                        <div className="truncate">{isUnlocked ? area.name : '？？？'}</div>
                         <div className="text-[10.5px] opacity-85 tabular-nums">
                           {isUnlocked
                             ? `${rate}% / ${days}日 / ${areaCost.toLocaleString()}G${bonus > 0 ? ` (+${bonus})` : ''}`
@@ -749,7 +750,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                         : 'bg-slate-800/90 border-slate-600 text-slate-200 hover:bg-slate-700'
                     }`}
                   >
-                    {pickedDropKey === null ? '▶ ' : ''}自由探索（新発見）
+                    {pickedDropKey === null ? '› ' : ''}自由探索（新発見）
                   </button>
                   {pickedArea.drops.map((drop) => {
                     const found = discoveredKeys.includes(drop.dropKey);
@@ -768,7 +769,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                               : 'bg-slate-800/90 border-slate-600 text-slate-200 cursor-pointer hover:bg-slate-700'
                         }`}
                       >
-                        {active ? '▶ ' : ''}
+                        {active ? '› ' : ''}
                         {found ? drop.itemName : '？？？'}
                       </button>
                     );

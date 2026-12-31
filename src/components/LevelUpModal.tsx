@@ -89,7 +89,7 @@ export const LevelUpModal: React.FC<LevelUpModalProps> = ({ report, onClose }) =
                 line.highlight ? 'text-[#fde047] text-[19.5px] mb-1' : 'text-white'
               }`}
             >
-              <span>▶ {line.label}</span>
+              <span>› {line.label}</span>
               {line.sub && (
                 <span className="text-[15px] text-amber-200/90 tabular-nums shrink-0">
                   {line.sub}

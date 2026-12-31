@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASSET_PATHS, GameState } from '../game/gameData';
 import { CatEventType, CatSpotId, ShopCat } from './ShopCat';
+import { RpgIcon, RpgIconName } from './RpgIcon';
 import {
   formatDateJa,
   formatTimeJa,
@@ -363,13 +364,13 @@ interface ShopPanelProps {
   onOpenGoalInfo: () => void;
 }
 
-const DOCK_COMMANDS: Array<{ id: PanelModalId; icon: string; label: string }> = [
-  { id: 'market', icon: '🛒', label: '市場' },
-  { id: 'outing', icon: '🚪', label: '外出' },
-  { id: 'explore', icon: '🧭', label: '探索' },
-  { id: 'process', icon: '⚗️', label: '加工' },
-  { id: 'special', icon: '🐾', label: '特殊' },
-  { id: 'settings', icon: '⚙️', label: '設定・情報' },
+const DOCK_COMMANDS: Array<{ id: PanelModalId; iconName: RpgIconName; label: string }> = [
+  { id: 'market', iconName: 'market', label: '市場' },
+  { id: 'outing', iconName: 'door', label: '外出' },
+  { id: 'explore', iconName: 'compass', label: '探索' },
+  { id: 'process', iconName: 'alchemy', label: '加工' },
+  { id: 'special', iconName: 'paw', label: '特殊' },
+  { id: 'settings', iconName: 'gear', label: '設定・情報' },
 ];
 
 type TicoMood = keyof typeof ASSET_PATHS.ticoExpressions;
@@ -377,7 +378,7 @@ type RuveruMood = keyof typeof ASSET_PATHS.ruveruExpressions;
 
 interface ShopAtmosphere {
   key: 'morning' | 'day' | 'evening' | 'night' | 'late_night';
-  icon: string;
+  iconName: RpgIconName;
   label: string;
   bgFilter: string;
   spriteFilter: string;
@@ -394,7 +395,7 @@ function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
   if (timeMinutes < 600) {
     return {
       key: 'morning',
-      icon: '🌅',
+      iconName: 'dawn',
       label: '朝',
       bgFilter: 'brightness(1.03) saturate(1.03) contrast(1.01)',
       spriteFilter: 'brightness(1.02)',
@@ -414,7 +415,7 @@ function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
   if (timeMinutes < 930) {
     return {
       key: 'day',
-      icon: '☀️',
+      iconName: 'sun',
       label: '昼',
       bgFilter: 'brightness(1.05) saturate(1.06)',
       spriteFilter: 'brightness(1.03)',
@@ -434,7 +435,7 @@ function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
   if (timeMinutes < 1080) {
     return {
       key: 'evening',
-      icon: '🌇',
+      iconName: 'sunset',
       label: '夕方',
       bgFilter: 'brightness(0.88) sepia(0.28) saturate(1.30) hue-rotate(-10deg)',
       spriteFilter: 'brightness(0.95) sepia(0.16) saturate(1.12)',
@@ -454,7 +455,7 @@ function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
   if (timeMinutes < 1260) {
     return {
       key: 'night',
-      icon: '🌙',
+      iconName: 'moon',
       label: '夜',
       bgFilter: 'brightness(0.56) contrast(1.08) saturate(0.84) hue-rotate(-18deg)',
       spriteFilter: 'brightness(0.76) saturate(0.90)',
@@ -473,7 +474,7 @@ function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
   }
   return {
     key: 'late_night',
-    icon: '✨',
+    iconName: 'night_star',
     label: '深夜',
     bgFilter: 'brightness(0.46) contrast(1.12) saturate(0.76) hue-rotate(-22deg)',
     spriteFilter: 'brightness(0.70) saturate(0.84)',
@@ -502,9 +503,10 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   const lines: ShopDialogue[] = [];
   const timePhase = getTimePhase(state.timeMinutes);
 
-  // 1. Out-of-stock / low-stock shelf items & processing hints
+  // 1. Out-of-stock / low-stock / expiring-soon / processing hints
   const soldOutNames: string[] = [];
   const lowStockNames: string[] = [];
+  const expiringSoonNames: string[] = [];
   const processReadyItems: Array<{ name: string; outName: string }> = [];
   const processProgressItems: Array<{ name: string; outName: string; remain: number }> = [];
   let emptyShelfCount = 0;
@@ -520,8 +522,14 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
     const sold = state.soldCounts[id] ?? 0;
     if (stock === 0) {
       soldOutNames.push(def.name);
-    } else if (stock <= 3) {
-      lowStockNames.push(def.name);
+    } else {
+      if (stock <= 3) {
+        lowStockNames.push(def.name);
+      }
+      const daysLeft = getShortestDaysLeft(state.inventoryBatches, id, stock);
+      if (daysLeft !== null && daysLeft <= 2) {
+        expiringSoonNames.push(def.name);
+      }
     }
     if (def.processingOutputId !== null) {
       const outName = SPEC_ITEM_MAP[def.processingOutputId]?.name ?? '加工品';
@@ -535,61 +543,77 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
 
   if (soldOutNames.length === 1) {
     lines.push({
-      tico: `「${soldOutNames[0]}」売り切れた！じゃあ次は空気を売ろうか！`,
-      ticoMood: 'happy',
-      ruveru: `空気は0Gですよティコ様！早く市場か探索で補充しますよ！`,
-      ruveruMood: 'angry',
+      tico: `あっ、「${soldOutNames[0]}」すっからかんだ！看板に「売り切れ御免」って書こうかな`,
+      ticoMood: 'surprised',
+      ruveru: '書く前に仕入れますよ！上の「入替」ボタンで控えの商品へ差し替えてもOKです。',
+      ruveruMood: 'sigh',
     });
   } else if (soldOutNames.length > 1) {
     lines.push({
-      tico: `「${soldOutNames[0]}」ほか${soldOutNames.length}品も空っぽだ〜。芸術的だね`,
-      ticoMood: 'normal',
-      ruveru: `芸術にしてる場合ですか！上の「売切自動入替」を押してください！`,
+      tico: `うわぁ、「${soldOutNames[0]}」たち${soldOutNames.length}品も空っぽ！ミニチュア飾ろうかな`,
+      ticoMood: 'blush',
+      ruveru: '棚の空きは売上ダウンです！上の「入替」を売切モードにして一気に補充しましょう。',
       ruveruMood: 'angry',
     });
   }
   if (lowStockNames.length > 0) {
     lines.push({
-      tico: `「${lowStockNames[0]}」あと少しだ…貴重品として飾っておこうかな`,
-      ticoMood: 'blush',
-      ruveru: `商売してください！今のうちに市場で仕入れておきましょう！`,
+      tico: `「${lowStockNames[0]}」もうちょっとでなくなるね。記念に最後の1個とっておく？`,
+      ticoMood: 'normal',
+      ruveru: '売り切りましょう！下の「自動」上限を調整するか、今のうちに市場で補充を。',
       ruveruMood: 'sweat',
+    });
+  }
+  if (expiringSoonNames.length > 0) {
+    lines.push({
+      tico: `「${expiringSoonNames[0]}」の期限、そろそろ近いみたい！おやつにしちゃおっか？`,
+      ticoMood: 'happy',
+      ruveru: '残1日なら見切り品15% OFFで早く売れます。傷む前に「加工」で作り変える手も！',
+      ruveruMood: 'normal',
     });
   }
   if (processReadyItems.length > 0) {
     const p = processReadyItems[0];
     lines.push({
-      tico: `「${p.name}」加工できるね！魔法でドカーンとやっちゃおうか！`,
+      tico: `「${p.name}」の調合が解禁されてるよ！キラキラの「${p.outName}」作ってみない？`,
       ticoMood: 'happy',
-      ruveru: `店が吹き飛びますよ！「${p.outName}」にすれば高値で売れるので丁寧に！`,
-      ruveruMood: 'surprised',
+      ruveru: 'ぜひ！「加工」で作れば単価も跳ね上がりますし、閉店後の自動加工にも向きます。',
+      ruveruMood: 'happy',
     });
+    if ((state.autoProcessItemIds?.length ?? 0) === 0) {
+      lines.push({
+        tico: '夜って眠くて鍋の前でコックリしちゃうんだよね〜、自動で動かないかな',
+        ticoMood: 'sad',
+        ruveru: '「加工」に自動加工枠がありますよ！解禁品を登録すれば毎晩閉店後に仕上がります。',
+        ruveruMood: 'happy',
+      });
+    }
   }
   if (processProgressItems.length > 0) {
     processProgressItems.sort((a, b) => a.remain - b.remain);
     const p = processProgressItems[0];
     lines.push({
-      tico: `「${p.name}」あと${p.remain}個売ったら何か起きるんだっけ…おやつ？`,
+      tico: `ねぇルヴェル、「${p.name}」をたくさん売るといいことあるんだっけ？`,
       ticoMood: 'normal',
-      ruveru: `違います！「${p.outName}」の加工レシピが解禁されるんですよ！`,
-      ruveruMood: 'sigh',
+      ruveru: `あと${p.remain}個売れば合計200個達成で、「${p.outName}」の加工レシピが開きますよ！`,
+      ruveruMood: 'happy',
     });
   }
 
   // 2. Empty unlocked shelves & shelf expansion
   if (emptyShelfCount > 0) {
     lines.push({
-      tico: `棚が${emptyShelfCount}つ空いてるね。ここにお昼寝スペース作ろうか！`,
+      tico: `あいた棚が${emptyShelfCount}つあるから、季節の置物コーナーにしよっかな〜`,
       ticoMood: 'happy',
-      ruveru: `却下です！せっかくの棚がもったいないので商品を並べてください！`,
-      ruveruMood: 'angry',
+      ruveru: 'まずは商品です！棚をタップすれば倉庫からすぐ並べられますよ。',
+      ruveruMood: 'sigh',
     });
   }
   if (state.shelfCount < 10 && state.gold >= 1000) {
     lines.push({
-      tico: 'お金あるし、大工さんに秘密基地でも作ってもらおうかな〜',
-      ticoMood: 'blush',
-      ruveru: '秘密基地より売り棚の拡張です！品数が増えれば売上も伸びますよ！',
+      tico: 'お財布がちょっと重たくなってきた！今夜はピザパーティー決定かな？',
+      ticoMood: 'happy',
+      ruveru: '「外出」から大工さんにお願いして、売り棚を広げるのが先ですよ！',
       ruveruMood: 'sigh',
     });
   }
@@ -597,39 +621,39 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   // 3. Debt repayment & bank / investment hints
   if (state.debtPaidOff) {
     lines.push({
-      tico: '借金完済！今日から毎日高級プリン食べ放題だー！',
+      tico: '借金ゼロって響き、なんか羽が生えそうなくらい軽いよね〜！',
       ticoMood: 'happy',
-      ruveru: 'すぐ破産しますよ！でも本当にお疲れ様でした、次は大富豪ですね！',
+      ruveru: '本当にお見事です。ここからは街への投資や加工設備の増築で高みを目指しましょう！',
       ruveruMood: 'happy',
     });
   } else if (state.gold + state.bankDeposit >= state.debt) {
     lines.push({
-      tico: 'あれルヴェル、計算ミスってない？借金ぜんぶ返せる額あるよ！？',
+      tico: 'ちょっ、ちょっと見てルヴェル！帳簿のお金、借金ぜんぶに届いてるよ！？',
       ticoMood: 'surprised',
-      ruveru: '合ってますよ！ほら、サボらずに今すぐ銀行へ返済しに行きますよ！',
+      ruveru: '間違いありません！今すぐ銀行へ行って、すっきり完済してしまいましょう！',
       ruveruMood: 'happy',
     });
   } else if (state.gold >= 1500 && state.debt > 0) {
     lines.push({
-      tico: `お金貯まってきた！これ全部でお菓子買ってきてもいい？`,
-      ticoMood: 'happy',
-      ruveru: `ダメです！残りの借金${state.debt.toLocaleString()}Gを少しでも返しましょう！`,
-      ruveruMood: 'angry',
+      tico: '金貨がジャラジャラ増えてきた〜。お揃いのティーカップ買ってもいい？',
+      ticoMood: 'blush',
+      ruveru: `我慢です！残りの借金${state.debt.toLocaleString()}Gを銀行で少しでも減らしておきましょう。`,
+      ruveruMood: 'sweat',
     });
   } else if (!state.debtPaidOff) {
     lines.push({
-      tico: `借金あと${state.debt.toLocaleString()}Gかぁ…夜逃げっていう手は…`,
+      tico: `まだ${state.debt.toLocaleString()}Gあるのかぁ…宝の地図とか落ちてないかなぁ`,
       ticoMood: 'sad',
-      ruveru: `ありません！毎日コツコツ売れば返せますから現実逃避しないでください！`,
-      ruveruMood: 'angry',
+      ruveru: 'まずはコツコツ商売です！月末の目標達成ボーナスや加工品販売が強いですよ。',
+      ruveruMood: 'normal',
     });
   }
   if (state.investment < 5000 && state.gold >= 1200) {
     lines.push({
-      tico: '街に投資すると、わたしの銅像とか建つかなぁ？',
-      ticoMood: 'blush',
-      ruveru: '建ちません！でも市場の品揃えや防犯が良くなるので余裕があればぜひ！',
-      ruveruMood: 'sigh',
+      tico: '街にちょっとずつ投資したら、お祭りの特等席とかもらえるのかな？',
+      ticoMood: 'happy',
+      ruveru: '特等席はともかく、市場の品揃えや街の治安が良くなって商売がぐっと楽になります！',
+      ruveruMood: 'happy',
     });
   }
 
@@ -637,34 +661,34 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   const totalAnimals = Object.values(state.animals ?? {}).reduce((sum, n) => sum + (n || 0), 0);
   if (totalAnimals === 0) {
     lines.push({
-      tico: '動物屋さんで可愛いペット飼いたいな〜。癒やされたい〜',
+      tico: '朝からあったかい卵焼きとミルクがあったら最高なのにね〜',
       ticoMood: 'blush',
-      ruveru: '癒やし兼戦力ですね！鶏や牛を飼えば毎朝タマゴやミルクが手に入ります！',
+      ruveru: 'それなら動物屋さんで鶏や牛を飼いましょう。毎朝新鮮な食材が収穫できますよ！',
       ruveruMood: 'happy',
     });
   } else {
     if ((state.animals?.guard_dog ?? 0) === 0) {
       lines.push({
-        tico: '泥棒が来たらわたしの得意の変顔で撃退するよ！',
-        ticoMood: 'angry',
-        ruveru: '逆効果な気がします…外出の動物屋で番犬を飼った方が確実ですよ！',
-        ruveruMood: 'sweat',
+        tico: '夜中に物音がしたら、私の魔道具で追い払えるかな…ちょっと怖いかも',
+        ticoMood: 'sad',
+        ruveru: '防犯なら「外出」の動物屋さんで番犬をお迎えするのが一番安心ですよ。',
+        ruveruMood: 'normal',
       });
     }
     if ((state.animals?.lucky_cat ?? 0) === 0) {
       lines.push({
-        tico: 'お客さんが増えるおまじない、今から踊ろうか？',
+        tico: 'もっとお客さんがわいわい来るお店にしたいなぁ、呼び込み歌でも作ろうか？',
         ticoMood: 'happy',
-        ruveru: '怪しまれるのでやめてください！幸運猫を飼う方がずっと効果的ですよ！',
+        ruveru: '歌より動物屋さんの幸運猫がおすすめですよ。自然と来店客が増えてくれます。',
         ruveruMood: 'sigh',
       });
     }
   }
   if ((state.ruveruTask ?? 'none') === 'none') {
     lines.push({
-      tico: 'ルヴェル、今夜はヒマそうだしトランプでもしようよ〜',
-      ticoMood: 'normal',
-      ruveru: '働かせてください！「特殊」から私にお掃除や開発を指示できますよ！',
+      tico: 'ルヴェル、今日の空き時間は何してるの？一緒にお昼寝レースでもする？',
+      ticoMood: 'happy',
+      ruveru: 'いえ、お仕事をお任せください！「特殊」から掃除や研究を割り振れますよ。',
       ruveruMood: 'sweat',
     });
   }
@@ -672,73 +696,73 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   // 5. Exploration hints
   if (state.firuMission) {
     lines.push({
-      tico: `フィル、「${state.firuMission.areaName}」でお弁当ちゃんと食べたかな`,
+      tico: `フィル、「${state.firuMission.areaName}」で強そうな魔物に出会ってないかな…`,
       ticoMood: 'normal',
-      ruveru: `あと${state.firuMission.daysRemaining}日で帰還予定です！レア素材の持ち帰りに期待しましょう！`,
+      ruveru: `あと${state.firuMission.daysRemaining}日で戻る予定です。装備を整えてあればきっと頼もしいお土産を持ち帰ります！`,
       ruveruMood: 'normal',
     });
   } else if ((state.firuInjuryDays ?? 0) === 0) {
     lines.push({
-      tico: 'フィルが暇そうに筋トレしてるね。わたしも混ざろうかな',
+      tico: 'フィルが剣をピカピカに磨いてるよ、なんだかウズウズしてそう！',
       ticoMood: 'happy',
-      ruveru: '筋肉痛になる前に「探索」を依頼してください！珍しい素材が必要です！',
-      ruveruMood: 'sigh',
+      ruveru: '元気なうちに「探索」をお願いしましょう。市場で並ばない素材が狙い目です！',
+      ruveruMood: 'happy',
     });
   }
   if (state.sioMission) {
     lines.push({
-      tico: `シオ、「${state.sioMission.areaName}」で迷子になってないよね…？`,
-      ticoMood: 'sad',
-      ruveru: `あと${state.sioMission.daysRemaining}日で帰りますよ！信じてお店番を頑張りましょう！`,
-      ruveruMood: 'normal',
+      tico: `シオ、「${state.sioMission.areaName}」の帰り道でお茶屋さん見つけたりしないよね？`,
+      ticoMood: 'blush',
+      ruveru: `帰還まであと${state.sioMission.daysRemaining}日です。無事に着いたら温かい紅茶で迎えてあげましょう。`,
+      ruveruMood: 'happy',
     });
   } else if ((state.sioInjuryDays ?? 0) === 0) {
     lines.push({
-      tico: 'シオがお茶飲んでのんびりしてる。いいなぁ〜',
-      ticoMood: 'blush',
-      ruveru: '混ぜてもらわないでください！市場にない商品の探索を頼みましょう！',
-      ruveruMood: 'sigh',
+      tico: 'シオが地図を広げてニコニコしてるよ。お散歩日和みたいだね〜',
+      ticoMood: 'happy',
+      ruveru: '準備万端ですね！ボスに挑む前は武器や訓練で鍛えておくと安全ですよ。',
+      ruveruMood: 'normal',
     });
   }
 
   // 6. Capacity / HP / Dirt / Fever warnings
   if (state.feverDays > 0) {
     lines.push({
-      tico: `うわっお客さんすごい！わたしの人気がついに爆発した！？`,
+      tico: 'きゃっ、ドアベルが鳴りっぱなしだよ〜！今日はお祭りみたいだね！',
       ticoMood: 'surprised',
-      ruveru: `フィーバー中です(あと${state.feverDays}日)！今のうちに在庫を切らさず稼ぎましょう！`,
+      ruveru: `フィーバー中です(あと${state.feverDays}日)！在庫切れがもったいないので高単価の棚を厚めに！`,
       ruveruMood: 'surprised',
     });
   }
   if (usedInventory >= state.maxInventory) {
     lines.push({
-      tico: '倉庫の扉が閉まらない！よし、見なかったことにしよう！',
-      ticoMood: 'blush',
-      ruveru: '閉めてください！大工さんで倉庫を拡張するか、加工して在庫を減らしましょう！',
+      tico: '倉庫の箱が積み上がりすぎて、もう天井にキスしちゃいそう…！',
+      ticoMood: 'surprised',
+      ruveru: '大工で倉庫を広げるか、加工や販売で減らしましょう！自動仕入れの上限見直しも◎',
       ruveruMood: 'angry',
     });
   } else if (state.maxInventory > 0 && usedInventory / state.maxInventory >= 0.85) {
     lines.push({
-      tico: '倉庫がギューギューだね。押し入れの詰め込み思い出すなぁ',
-      ticoMood: 'normal',
-      ruveru: '雪崩が起きる前に加工するか売って整理しましょう！仕入れすぎ注意です！',
+      tico: '倉庫のすき間がそろそろ減ってきたね。かくれんぼするなら今かも？',
+      ticoMood: 'blush',
+      ruveru: '埋もれますよ！今のうちに加工してまとめるか、売れる物をどんどん出しましょう。',
       ruveruMood: 'sweat',
     });
   }
   if (state.hp <= 15) {
     lines.push({
-      tico: 'うぅ…ちょっと目が回ってきた…星が見えるよルヴェル…',
+      tico: 'あれれ、なんだかペンが二重に見えるよ〜…ちょっと休憩しよっかな',
       ticoMood: 'sad',
-      ruveru: '無理しすぎです！交渉を控えて、早めに休んでHPを回復してください！',
+      ruveru: '体力が危険水域です！値切り交渉は控えて、アイテムを使うか早めに休みましょう。',
       ruveruMood: 'sweat',
     });
   }
   if (state.dirt >= 20) {
     lines.push({
-      tico: 'なんだか店の床がフカフカして歩きやすいね〜',
+      tico: '光が差し込んだら、ホコリがきらきらダンスしててちょっと綺麗だね〜',
       ticoMood: 'happy',
-      ruveru: 'それ全部ホコリです！評判が落ちる前に「特殊」からお掃除してください！',
-      ruveruMood: 'sigh',
+      ruveru: '現実逃避しないでください！評判が落ちる前に「特殊」からお掃除しましょう。',
+      ruveruMood: 'angry',
     });
   }
 
@@ -746,120 +770,138 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   if (state.timeMinutes < 1140) {
     if (state.day === 3 || state.day === 13 || state.day === 23) {
       lines.push({
-        tico: '今日は名産市！きらきらしたお土産いっぱい見に行きたいな〜！',
+        tico: '今日は名産市の日！旅気分が味わえる珍しいものがあるんだよね〜',
         ticoMood: 'happy',
-        ruveru: '名産市限定の商品が並ぶ日ですね！19:00までに市場へ仕入れに行きましょう！',
+        ruveru: '普段並ばない限定品が狙えますよ。19:00で閉まるので早めの仕入れを！',
         ruveruMood: 'surprised',
       });
     } else if (state.day === 5 || state.day === 15 || state.day === 25) {
       lines.push({
-        tico: '今日は武器市だー！かっこいい剣を並べて冒険者屋さんになろう！',
+        tico: '今日は武器市だね！キラキラの剣、お店の飾りにも映えそうだなぁ〜',
         ticoMood: 'happy',
-        ruveru: '武器は武器市の日しか買えませんよ！装備強化用にもしっかり確保しましょう！',
+        ruveru: '武器が買えるのは5・15・25日だけです！探索の強化用に19:00までに確認を。',
         ruveruMood: 'surprised',
       });
     } else if (state.day === 8 || state.day === 18 || state.day === 28) {
       lines.push({
-        tico: '今日は薬草市の日！草餅でも作って食べようか！',
+        tico: '薬草市だ〜！今日はお店じゅうがいい香りのハーブだらけになるね',
         ticoMood: 'happy',
-        ruveru: 'おやつじゃなくて薬草の仕入れチャンスです！19:00までに市場へ行きましょう！',
+        ruveru: '調合の材料を安く揃えるチャンスです！19:00までに市場をのぞきましょう。',
         ruveruMood: 'surprised',
       });
     } else if (state.day === 9 || state.day === 19 || state.day === 29) {
       lines.push({
-        tico: '果物市だー！フルーツポンチ食べたいなぁ〜',
-        ticoMood: 'happy',
-        ruveru: '食べる前に仕入れですよ！19:00までに市場で安く買い込みましょう！',
-        ruveruMood: 'surprised',
+        tico: '果物市の日〜！タルトとかジャムとか、聞くだけでお腹鳴っちゃうよ',
+        ticoMood: 'blush',
+        ruveru: '加工してもよく売れますよ！19:00までに市場でまとめて仕入れておきましょう。',
+        ruveruMood: 'happy',
       });
     }
   }
 
-  // 7b. Game controls, strategy hints & cozy small talk
+  // 7b. Fresh casual banter woven with accurate, practical gameplay tips
   lines.push(
     {
-      tico: 'カウンターの左側をタップするだけで、時間の進行とストップができるんだね！',
+      tico: '棚の並べ替えって、毎日パズルみたいでちょっと楽しくない？',
       ticoMood: 'happy',
-      ruveru: 'はい、わざわざ下のボタンを押さなくても片手でサクッと切り替えられますよ。',
-      ruveruMood: 'normal',
-    },
-    {
-      tico: '棚の商品をタップすると下の情報パネルに詳細が出て、もう1回タップすると倉庫が開くんだ〜',
-      ticoMood: 'normal',
-      ruveru: 'よく覚えていましたね！詳細欄からは「使う」や「加工」もすぐ呼べますよ。',
+      ruveru: '上の「入替」を押すごとに売切・在庫多・高価格・売れ筋と切り替わって便利ですよ。',
       ruveruMood: 'happy',
     },
     {
-      tico: 'えへへ、ルヴェルのアイコンをタップするとこっそり仕事を変えられるんでしょ？',
+      tico: '片手に紅茶カップ持ったままでも、お店の操作ってできるの〜？',
       ticoMood: 'blush',
-      ruveru: 'こっそりじゃありません！私のアイコンからいつでも「特殊管理」を開けますよ。',
-      ruveruMood: 'sweat',
-    },
-    {
-      tico: '焼き飯とか料理って、売るだけじゃなくて自分で食べてもいいんだよね？',
-      ticoMood: 'happy',
-      ruveru: 'もちろんです！体力回復や経験値アップなど、アイテムごとに色んな効果がありますよ。',
+      ruveru: '店画面タップで進行/停止、私で特殊管理、ティコ様で加工画面がすぐ開きますよ。',
       ruveruMood: 'normal',
     },
     {
-      tico: '夜に棚へ並べておいた商品の「自動仕入れ」、上限を決められるんだね！',
-      ticoMood: 'happy',
-      ruveru: 'はい！在庫が上限に達したら自動で止まるので、買いすぎの心配もありません。',
+      tico: 'あれ、同じ棚をポンポンって2回タップしたら別の画面になった！',
+      ticoMood: 'surprised',
+      ruveru: '1回目で下の詳細、2回目で倉庫が開くんですよ。「1/2 ステータス」で裏面も見られます。',
       ruveruMood: 'happy',
     },
     {
-      tico: '同じアイテムが100個たまったら、倉庫の「★LP継承」を押してみようかな〜',
-      ticoMood: 'normal',
-      ruveru: 'ラヴピースに能力を継承できますからね。余裕があるときにぜひお試しください！',
-      ruveruMood: 'normal',
+      tico: '賞味期限があと1日のパン、捨てるしかないのかなってしょんぼりしてたんだ…',
+      ticoMood: 'sad',
+      ruveru: '残1日で自動的に見切り品15% OFFになり売れやすくなります。加工で生まれ変わる手も！',
+      ruveruMood: 'happy',
     },
     {
-      tico: '冒険者さんたちに探索を頼むと、市場にない珍しいお宝を拾ってくるよね！',
+      tico: 'お休みのあいだに勝手に商品ができてたら、夢みたいだよね〜',
       ticoMood: 'happy',
-      ruveru: '得意なエリアに合わせて派遣すると、より良い素材を持ち帰ってくれますよ。',
+      ruveru: '「加工」に自動加工登録すれば毎晩作れますよ。枠は大工さんで増築できます。',
       ruveruMood: 'normal',
     },
     {
-      tico: '今日の風、なんだか焼きたてパンみたいな甘い匂いがする〜',
+      tico: 'もっとすご〜い錬金アイテム、私もいつかパパッと作れるかな？',
       ticoMood: 'blush',
-      ruveru: 'お隣のベーカリーですね。…ティコ様、仕事中に買い食いは禁止ですよ？',
+      ruveru: '200個販売で加工レシピが解禁されますし、技術を上げれば上位の段階も狙えますよ！',
+      ruveruMood: 'happy',
+    },
+    {
+      tico: '今月の作戦会議っていつだっけ？お菓子いっぱい用意しなくちゃ！',
+      ticoMood: 'happy',
+      ruveru: '月末30日終了時の月末会議ですよ。進捗や報酬は左下の「目標」バッジで確認できます。',
+      ruveruMood: 'normal',
+    },
+    {
+      tico: '武器市の5・15・25日って、毎回ちょっとワクワクしちゃうよね〜',
+      ticoMood: 'happy',
+      ruveru: '探索のボスに勝つと市場に新しい武器が増えますよ。訓練と装備でしっかり準備を！',
+      ruveruMood: 'happy',
+    },
+    {
+      tico: 'つい気持ちよくなって仕入れすぎたら、倉庫のドアが閉まらなくなっちゃった…',
+      ticoMood: 'sad',
+      ruveru: '下の「自動」で毎朝の仕入れ上限をOFF〜200個まで設定できるのでご安心を。',
       ruveruMood: 'sigh',
     },
     {
-      tico: 'ルヴェルっていつも紅茶を淹れるの上手だよね。魔法でも使ってるの？',
-      ticoMood: 'happy',
-      ruveru: '茶葉の蒸らし時間と温度管理です。錬金術と基本は同じですからね。',
+      tico: 'お料理が美味しそうすぎて、つい売り物につまみ食いしたくなっちゃう…',
+      ticoMood: 'blush',
+      ruveru: '「使う」で食べればHP回復や経験値アップなどの効果が得られますよ。使い分けが肝心です。',
       ruveruMood: 'normal',
     },
     {
-      tico: 'お客さんと値切り交渉するとき、ちょっとドキドキするんだよね〜',
-      ticoMood: 'blush',
-      ruveru: '体力を少し使いますが、成功すれば利益がぐんと増えます。見極めが大事ですね。',
+      tico: '値切り交渉のとき、ちょっと強気に言いすぎるとドキドキするよね〜',
+      ticoMood: 'normal',
+      ruveru: '体力を少し使うぶん利益は大きいです。HPに余裕があるときだけ勝負しましょう。',
       ruveruMood: 'normal',
     },
     {
-      tico: 'アステリアの街って、今日も平和でいい天気だなぁ…',
+      tico: '同じ商品をずら〜っと100個集めたら、コレクションみたいで自慢できそう！',
       ticoMood: 'happy',
-      ruveru: 'ええ、こんな日は観光客や旅人さんも増えますから、棚をいっぱいにしておきましょう！',
+      ruveru: '実は100個で倉庫の「★LP継承」が使えますよ。ラヴピース強化の近道ですね。',
       ruveruMood: 'happy',
     },
     {
-      tico: '毎月29日だけの宝くじ、今月は当たるかなぁ…当たったらお城を買おう！',
+      tico: '29日の月末ジャンボ宝くじ、当たったらお庭に噴水作っちゃおうかな〜',
       ticoMood: 'happy',
-      ruveru: 'お城は維持費が大変ですよ！まずは借金返済とお店の拡張を優先しましょう。',
-      ruveruMood: 'sweat',
+      ruveru: '夢がありますね！でも本命は堅実な返済と街への投資です。品揃えも良くなりますよ。',
+      ruveruMood: 'sigh',
     },
     {
-      tico: 'うちの看板猫モモ、いつの間にかレジの上でお昼寝してるんだよね〜',
+      tico: '次の探索エリアってちょっと暗そうだけど、2人とも平気かな…',
+      ticoMood: 'sad',
+      ruveru: '出発前に危険度と推奨レベルを見て、怪我を防ぐために訓練と装備を整えてあげましょう。',
+      ruveruMood: 'normal',
+    },
+    {
+      tico: '今日は紅茶の香りがふわ〜っといい感じ！お店の中がぽかぽかするね',
       ticoMood: 'happy',
-      ruveru: 'モモはお客さんにも大人気ですからね。招き猫としてしっかり働いてくれています。',
+      ruveru: '掃除で清潔さを保ち目標を達成すると名声が上がり、富裕なお客さんも来やすくなります。',
       ruveruMood: 'happy',
     },
     {
-      tico: 'モモに「おいしいお魚あげるよ〜」って言ったら、尻尾ぴんって立てて寄ってきた！',
+      tico: '売れやすい定番と高〜いお宝、どっちを並べるのが正解なのかな？',
+      ticoMood: 'normal',
+      ruveru: '棚の「需要」を見ながら、回転の良い定番と高単価の加工品を組み合わせるのがコツです！',
+      ruveruMood: 'happy',
+    },
+    {
+      tico: 'お掃除したあとはモモもごきげんで、レジのそばですやすや丸くなるんだ〜',
       ticoMood: 'blush',
-      ruveru: 'ティコ様、モモにお店の食材を勝手に食べさせてはいけませんよ？',
-      ruveruMood: 'sweat',
+      ruveru: '居心地の良い店は人も集まりますからね。汚れをためず棚を満たしておくのが一番です。',
+      ruveruMood: 'happy',
     }
   );
 
@@ -867,40 +909,40 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
   if (timePhase === 'morning') {
     if (state.lastMorningAnimalNote) {
       lines.unshift({
-        tico: `ふぁ〜朝だぁ…あと5分だけ寝かせてルヴェル…`,
+        tico: 'ん〜…あと3分だけお布団とお話しさせてルヴェル…',
         ticoMood: 'sad',
-        ruveru: `起きてください！動物から「${state.lastMorningAnimalNote}」が収穫できてますよ！`,
-        ruveruMood: 'angry',
+        ruveru: `おはようございます！動物たちから「${state.lastMorningAnimalNote}」が届いてますよ！`,
+        ruveruMood: 'happy',
       });
     } else {
       lines.push({
-        tico: 'ふぁ〜…朝ごはんまだ？パンケーキがいいなぁ',
-        ticoMood: 'sad',
-        ruveru: '開店前ですよ！棚の確認と市場の仕入れを済ませてから食べましょう！',
-        ruveruMood: 'sigh',
+        tico: 'ふぁ〜いい朝！今日のお昼ごはん、今から考えちゃおうかな〜',
+        ticoMood: 'happy',
+        ruveru: 'その前に開店準備です！棚の残数と今日の特市日をチェックしておきましょう。',
+        ruveruMood: 'normal',
       });
     }
   } else if (timePhase === 'open') {
     if (state.isRunning) {
       lines.push({
-        tico: 'いらっしゃいませー！今日は笑顔120%でいくよー！',
+        tico: 'よしっ、今日のお客さんとも楽しくお話ししながら売っちゃおう〜！',
         ticoMood: 'happy',
-        ruveru: 'その調子です！交渉のしすぎで体力切れにならないよう気をつけてくださいね！',
+        ruveru: 'いい意気込みですね。在庫切れとHPの減り具合だけときどき確認してください！',
         ruveruMood: 'happy',
       });
     } else {
       lines.push({
-        tico: 'ふぅ、ひと休み♪ このまま閉店しちゃおうかな〜',
+        tico: 'ひと呼吸おいてお茶タイム〜♪ ゆっくり準備できるのがいいよね',
         ticoMood: 'blush',
-        ruveru: 'まだ営業時間中ですよ！準備ができたら「営業再開」を押してください！',
-        ruveruMood: 'sigh',
+        ruveru: '仕入れや棚の入れ替えが済んだら、画面タップか「進行」で営業を再開しましょう。',
+        ruveruMood: 'normal',
       });
     }
   } else {
     lines.push({
-      tico: '夜だぁ…もうパジャマに着替えていい？',
-      ticoMood: 'sad',
-      ruveru: '24時までは加工や棚の整理ができますよ！寝る前に明日の準備を整えましょう！',
+      tico: '外もすっかり夜空だね〜、星を見ながらゆっくりしたいなぁ',
+      ticoMood: 'blush',
+      ruveru: '24時までは加工や棚整理ができます。明日の売れ筋を並べてから休みましょう！',
       ruveruMood: 'normal',
     });
   }
@@ -946,6 +988,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   } | null>(null);
   const catReactionTimerRef = useRef<number | null>(null);
   const customerCatNoteTimerRef = useRef<number | null>(null);
+  const nextAutoCatSpeechAllowedRef = useRef<number>(Date.now() + 18000);
 
   useEffect(() => {
     return () => {
@@ -960,88 +1003,14 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
   const handleCatEvent = useCallback(
     (event: CatEventType, meta?: { spotId: CatSpotId }) => {
-      const pools: Record<
-        CatEventType,
-        Array<{
-          speaker: 'tico' | 'ruveru';
-          text: string;
-          ticoMood: TicoMood;
-          ruveruMood: RuveruMood;
-        }>
-      > = {
-        register: [
-          {
-            speaker: 'tico',
-            text: 'こら〜モモ！レジの上はあたたかいからって占領しちゃだめだよ〜！',
-            ticoMood: 'surprised',
-            ruveruMood: 'sigh',
-          },
-          {
-            speaker: 'ruveru',
-            text: 'モモ、またレジの上ですか…お会計のたびにどいていただくのが大変です。',
-            ticoMood: 'happy',
-            ruveruMood: 'sigh',
-          },
-        ],
-        counter: [
-          {
-            speaker: 'ruveru',
-            text: 'おっとモモ、薬瓶のそばを歩くときは気をつけてくださいね？',
-            ticoMood: 'happy',
-            ruveruMood: 'sweat',
-          },
-          {
-            speaker: 'tico',
-            text: 'モモ、カウンターのパトロールかな？異常なしだって〜♪',
-            ticoMood: 'happy',
-            ruveruMood: 'normal',
-          },
-        ],
-        floor: [
-          {
-            speaker: 'tico',
-            text: 'あ、モモが陽だまりのところ歩いてる〜！私もゴロゴロしたいな〜',
-            ticoMood: 'blush',
-            ruveruMood: 'normal',
-          },
-          {
-            speaker: 'ruveru',
-            text: 'モモ、日向ぼっこ日和ですね。お客さんの足元には気をつけてください。',
-            ticoMood: 'happy',
-            ruveruMood: 'happy',
-          },
-        ],
-        petted: [
-          {
-            speaker: 'tico',
-            text: 'えへへ、モモがゴロゴロ喉鳴らしてる〜！よしよし、いい子いい子♪',
-            ticoMood: 'happy',
-            ruveruMood: 'happy',
-          },
-          {
-            speaker: 'ruveru',
-            text: '…たまにはこうしてモモを撫でてあげるのも、お店の和みになりますね。',
-            ticoMood: 'blush',
-            ruveruMood: 'happy',
-          },
-        ],
-        customer_startle: [
-          {
-            speaker: 'tico',
-            text: 'あ、お客さんだ！モモ店長もお出迎えありがとう〜！',
-            ticoMood: 'happy',
-            ruveruMood: 'normal',
-          },
-        ],
-      };
-
-      const pool = pools[event];
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      if (event === 'petted') {
-        playSfx('animal', state.soundEnabled);
+      if (event === 'floor') {
+        return;
       }
 
       if (event === 'customer_startle') {
+        if (Math.random() >= 0.45) {
+          return;
+        }
         const noteText =
           meta?.spotId === 'register'
             ? 'わ、レジの上に看板猫のモモがいる！'
@@ -1057,21 +1026,92 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         }
         customerCatNoteTimerRef.current = window.setTimeout(() => {
           setCustomerCatNote(null);
-        }, 2800);
+        }, 2600);
+        return;
+      }
+
+      const now = Date.now();
+      if (event === 'register' || event === 'counter') {
+        if (now < nextAutoCatSpeechAllowedRef.current) {
+          return;
+        }
+        const chance = event === 'register' ? 0.35 : 0.15;
+        if (Math.random() >= chance) {
+          return;
+        }
+        nextAutoCatSpeechAllowedRef.current = now + 30000;
+      }
+
+      const pools: Record<
+        'register' | 'counter' | 'petted',
+        Array<{
+          speaker: 'tico' | 'ruveru';
+          text: string;
+          ticoMood: TicoMood;
+          ruveruMood: RuveruMood;
+        }>
+      > = {
+        register: [
+          {
+            speaker: 'tico',
+            text: 'あっモモ、レジの上あったかいからってお昼寝スポットにしないで〜！',
+            ticoMood: 'surprised',
+            ruveruMood: 'sigh',
+          },
+          {
+            speaker: 'ruveru',
+            text: 'モモ、またレジの上ですか…お会計のたびにどいてもらうのが大変です。',
+            ticoMood: 'happy',
+            ruveruMood: 'sigh',
+          },
+        ],
+        counter: [
+          {
+            speaker: 'ruveru',
+            text: 'おっとモモ、薬瓶のそばを歩くときは尻尾に気をつけてくださいね？',
+            ticoMood: 'happy',
+            ruveruMood: 'sweat',
+          },
+          {
+            speaker: 'tico',
+            text: 'モモ店長、カウンターの巡回かな？今日も異常なしだって〜♪',
+            ticoMood: 'happy',
+            ruveruMood: 'normal',
+          },
+        ],
+        petted: [
+          {
+            speaker: 'tico',
+            text: 'えへへ、モモがゴロゴロ喉鳴らしてる〜！よしよし、いい子だね♪',
+            ticoMood: 'happy',
+            ruveruMood: 'happy',
+          },
+          {
+            speaker: 'ruveru',
+            text: '…こうしてモモを撫でてあげるひとときも、お店の大切な和みですね。',
+            ticoMood: 'blush',
+            ruveruMood: 'happy',
+          },
+        ],
+      };
+
+      const pool = pools[event];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (event === 'petted') {
+        playSfx('animal', state.soundEnabled);
       }
 
       setCatReaction({
-        id: Date.now() + Math.random(),
+        id: now + Math.random(),
         ...pick,
       });
-      setAmbientSpeaker(pick.speaker);
 
       if (catReactionTimerRef.current !== null) {
         window.clearTimeout(catReactionTimerRef.current);
       }
       catReactionTimerRef.current = window.setTimeout(() => {
         setCatReaction(null);
-      }, 5200);
+      }, event === 'petted' ? 3400 : 3600);
     },
     [state.soundEnabled]
   );
@@ -1082,11 +1122,11 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     setInspectorPage((p) => (p === 1 ? 2 : 1));
   };
   const [arrangeModeIdx, setArrangeModeIdx] = useState(0);
-  const ARRANGE_MODES: Array<{ mode: ShelfArrangeMode; label: string; tip: string }> = [
-    { mode: 'soldout', label: '🔄 入替:売切', tip: '売切・空き棚だけ補充（押すたびに 在庫多 → 高価格 → 売れ筋 へ切替）' },
-    { mode: 'stock_desc', label: '📦 入替:在庫多', tip: '在庫が多い順に全棚を自動並べ替え（次: 高価格）' },
-    { mode: 'price_desc', label: '💰 入替:高価格', tip: '価格が高い順に全棚を自動並べ替え（次: 売れ筋）' },
-    { mode: 'demand_desc', label: '🔥 入替:売れ筋', tip: '売れやすい順に全棚を自動並べ替え（次: 売切補充）' },
+  const ARRANGE_MODES: Array<{ mode: ShelfArrangeMode; iconName: RpgIconName; label: string; tip: string }> = [
+    { mode: 'soldout', iconName: 'refresh', label: '入替:売切', tip: '売切・空き棚だけ補充（押すたびに 在庫多 → 高価格 → 売れ筋 へ切替）' },
+    { mode: 'stock_desc', iconName: 'crate', label: '入替:在庫多', tip: '在庫が多い順に全棚を自動並べ替え（次: 高価格）' },
+    { mode: 'price_desc', iconName: 'coin', label: '入替:高価格', tip: '価格が高い順に全棚を自動並べ替え（次: 売れ筋）' },
+    { mode: 'demand_desc', iconName: 'flame', label: '入替:売れ筋', tip: '売れやすい順に全棚を自動並べ替え（次: 売切補充）' },
   ];
   const currentArrange = ARRANGE_MODES[arrangeModeIdx % ARRANGE_MODES.length];
 
@@ -1132,6 +1172,8 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       state.sioMission,
       state.firuInjuryDays,
       state.sioInjuryDays,
+      state.inventoryBatches,
+      state.autoProcessItemIds,
       usedInventory,
     ]
   );
@@ -1143,15 +1185,15 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     () =>
       getTimePhase(state.timeMinutes) === 'morning' && state.lastMorningAnimalNote
         ? {
-            tico: 'ふぁ〜朝だぁ…あと5分だけ寝かせてルヴェル…',
+            tico: 'ん〜…あと3分だけお布団とお話しさせてルヴェル…',
             ticoMood: 'sad',
-            ruveru: `起きてください！動物から「${state.lastMorningAnimalNote}」が収穫できてますよ！`,
-            ruveruMood: 'angry',
+            ruveru: `おはようございます！動物たちから「${state.lastMorningAnimalNote}」が届いてますよ！`,
+            ruveruMood: 'happy',
           }
-        : (dialogues[0] ?? {
-            tico: '今日もお店、のんびり頑張ろうか〜',
+        : (dialogues[Math.floor(Math.random() * dialogues.length)] ?? {
+            tico: 'さぁ今日も開店準備バッチリ！楽しく商売しよっか〜',
             ticoMood: 'happy',
-            ruveru: '気合い入れていきますよ！準備はバッチリです！',
+            ruveru: 'ええ、棚の補充も市場チェックも私にお任せください！',
             ruveruMood: 'happy',
           })
   );
@@ -1164,10 +1206,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       lastAnnouncedDayRef.current = dayKey;
       if (state.lastMorningAnimalNote) {
         setCurrentDialogue({
-          tico: 'ふぁ〜朝だぁ…あと5分だけ寝かせてルヴェル…',
+          tico: 'ん〜…あと3分だけお布団とお話しさせてルヴェル…',
           ticoMood: 'sad',
-          ruveru: `起きてください！動物から「${state.lastMorningAnimalNote}」が収穫できてますよ！`,
-          ruveruMood: 'angry',
+          ruveru: `おはようございます！動物たちから「${state.lastMorningAnimalNote}」が届いてますよ！`,
+          ruveruMood: 'happy',
         });
       }
     }
@@ -1214,35 +1256,33 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       className="w-full h-full flex flex-col bg-[#2b1509] border-[3px] border-[#3d1d0c] overflow-hidden select-none"
     >
       {/* 1. TOP HUD BAR (Crafted JRPG Walnut & Brass Header + High-Contrast Gold Plaque) */}
-      <header className="h-[46px] shrink-0 px-2.5 bg-gradient-to-b from-[#542a14] via-[#3e1d0b] to-[#2c1306] border-b-[2.5px] border-[#1c0a03] shadow-[inset_0_1px_0_rgba(255,214,148,0.28),0_2px_6px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2 text-[#fdf3df] tabular-nums">
-        {/* Left Group: Calendar & Clock Inset Plaque */}
-        <div className="flex items-center gap-1.5 shrink-0" data-testid="town-date">
-          <div className="h-[32px] w-[178px] px-2.5 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center justify-between gap-1.5 leading-none">
-            <span className="flex-1 text-[13px] font-bold text-[#f3e1c0] whitespace-nowrap tabular-nums">
+      <header className="h-[46px] shrink-0 px-2 bg-gradient-to-b from-[#542a14] via-[#3e1d0b] to-[#2c1306] border-b-[2.5px] border-[#1c0a03] shadow-[inset_0_1px_0_rgba(255,214,148,0.28),0_2px_6px_rgba(0,0,0,0.45)] flex items-center justify-between gap-1.5 text-[#fdf3df] tabular-nums">
+        {/* Left Group: Calendar & Clock Inset Plaque (auto-fits date + time with zero overflow!) */}
+        <div className="flex items-center shrink-0" data-testid="town-date">
+          <div className="h-[32px] w-auto shrink-0 px-2 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center gap-1.5 leading-none">
+            <span className="text-[12.5px] font-bold text-[#f3e1c0] whitespace-nowrap tabular-nums">
               {formatDateJa(state.year, state.month, state.day)}
             </span>
             <span className="w-[1px] h-3.5 bg-amber-200/25 shrink-0" aria-hidden="true" />
             <span
-              className="flex items-center justify-center gap-1 font-mono text-[14px] font-extrabold text-[#ffd86b] tracking-normal tabular-nums whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 font-mono text-[13px] font-extrabold text-[#ffd86b] tracking-normal tabular-nums whitespace-nowrap shrink-0"
               title={`時間帯: ${atmosphere.label}`}
             >
-              <span className="text-[12.5px] leading-none" aria-hidden="true">
-                {atmosphere.icon}
-              </span>
+              <RpgIcon name={atmosphere.iconName} className="w-3.5 h-3.5 shrink-0" />
               <span>{formatTimeJa(state.timeMinutes)}</span>
             </span>
           </div>
         </div>
 
         {/* Center Group: Compact JRPG Vitals Strip */}
-        <div className="h-[32px] flex-1 px-2 rounded-[6px] bg-[#1c0c04]/80 border border-[#8f5b2e]/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)] flex items-center justify-between gap-1.5 leading-none min-w-0">
+        <div className="h-[32px] flex-1 px-1.5 rounded-[6px] bg-[#1c0c04]/80 border border-[#8f5b2e]/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.6)] flex items-center justify-between gap-1 leading-none min-w-0">
           {/* Level + EXP Gauge */}
           <div
             className="flex items-center gap-1 shrink-0"
             title={`次のレベルまであと ${Math.max(0, 100 - state.exp)} EXP`}
           >
-            <span className="min-w-[30px] text-[13px] font-black text-[#ffd86b] tabular-nums">Lv{state.level}</span>
-            <div className="w-6 h-[6px] rounded-full bg-black/65 overflow-hidden border border-amber-200/30">
+            <span className="min-w-[28px] text-[12.5px] font-black text-[#ffd86b] tabular-nums">Lv{state.level}</span>
+            <div className="w-5 h-[6px] rounded-full bg-black/65 overflow-hidden border border-amber-200/30">
               <div
                 className="h-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-300"
                 style={{ width: `${Math.min(100, Math.max(0, state.exp))}%` }}
@@ -1255,7 +1295,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           {/* HP + Mini Health Bar */}
           <div className="flex items-center gap-1 shrink-0">
             <span className="text-[11px] font-bold text-amber-200/70">HP</span>
-            <div className="w-6 h-[6px] rounded-full bg-black/65 overflow-hidden border border-emerald-200/25">
+            <div className="w-5 h-[6px] rounded-full bg-black/65 overflow-hidden border border-emerald-200/25">
               <div
                 className={`h-full transition-all duration-300 ${
                   state.hp <= 15
@@ -1265,7 +1305,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 style={{ width: `${Math.min(100, Math.max(0, (state.hp / Math.max(1, state.maxHp)) * 100))}%` }}
               />
             </div>
-            <span className={`min-w-[44px] text-right text-[12.5px] font-extrabold tabular-nums ${state.hp <= 15 ? 'text-rose-300' : 'text-emerald-200'}`}>
+            <span className={`min-w-[40px] text-right text-[12px] font-extrabold tabular-nums ${state.hp <= 15 ? 'text-rose-300' : 'text-emerald-200'}`}>
               {state.hp}/{state.maxHp}
             </span>
           </div>
@@ -1273,14 +1313,14 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           <span className="w-[1px] h-4 bg-amber-200/18 shrink-0" aria-hidden="true" />
 
           {/* Fame & Tech */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <span className="flex items-baseline gap-0.5">
               <span className="text-[11px] font-bold text-amber-200/70">名声</span>
-              <span className="min-w-[20px] text-right text-[13px] font-extrabold text-[#fff6e0] tabular-nums">{state.fame}</span>
+              <span className="min-w-[18px] text-right text-[12.5px] font-extrabold text-[#fff6e0] tabular-nums">{state.fame}</span>
             </span>
             <span className="flex items-baseline gap-0.5">
               <span className="text-[11px] font-bold text-sky-200/75">技術</span>
-              <span className="min-w-[20px] text-right text-[13px] font-extrabold text-[#d8f1ff] tabular-nums">{state.tech}</span>
+              <span className="min-w-[18px] text-right text-[12.5px] font-extrabold text-[#d8f1ff] tabular-nums">{state.tech}</span>
             </span>
           </div>
 
@@ -1293,7 +1333,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           >
             <span className="text-[11px] font-bold text-amber-200/70">在庫</span>
             <span
-              className={`min-w-[42px] text-right text-[12.5px] font-extrabold tabular-nums ${
+              className={`min-w-[38px] text-right text-[12px] font-extrabold tabular-nums ${
                 usedInventory >= state.maxInventory ? 'text-rose-300' : 'text-[#fff6e0]'
               }`}
             >
@@ -1311,25 +1351,27 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 onAutoReplaceSoldOut(currentArrange.mode);
                 setArrangeModeIdx((i) => (i + 1) % ARRANGE_MODES.length);
               }}
-              className="parchment-pill-btn px-1.5 py-1 text-[11.5px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap"
+              className="parchment-pill-btn px-1.5 py-1 text-[11px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap flex items-center gap-1"
               title={currentArrange.tip}
             >
-              {currentArrange.label}
+              <RpgIcon name={currentArrange.iconName} className="w-3.5 h-3.5" />
+              <span>{currentArrange.label}</span>
             </button>
             <button
               type="button"
               onClick={onClearAllShelves}
-              className="parchment-pill-btn px-1.5 py-1 text-[11.5px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap"
+              className="parchment-pill-btn px-1.5 py-1 text-[11px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap flex items-center gap-1"
               title="棚に並んでいる商品をすべて倉庫に下げる"
             >
-              📤 全下げ
+              <RpgIcon name="unload" className="w-3.5 h-3.5" />
+              <span>全下げ</span>
             </button>
           </div>
         </div>
 
         {/* Right Group: Signature High-Contrast JRPG Gold Counter Plaque */}
         <div
-          className="shrink-0 h-[34px] min-w-[116px] pl-1.5 pr-2.5 rounded-[7px] bg-gradient-to-b from-[#1e0d04] to-[#120702] border-2 border-[#e2aa3b] shadow-[inset_0_1px_4px_rgba(0,0,0,0.85),0_0_8px_rgba(226,170,59,0.28)] flex items-center justify-between gap-1.5 leading-none"
+          className="shrink-0 h-[34px] min-w-[108px] pl-1.5 pr-2 rounded-[7px] bg-gradient-to-b from-[#1e0d04] to-[#120702] border-2 border-[#e2aa3b] shadow-[inset_0_1px_4px_rgba(0,0,0,0.85),0_0_8px_rgba(226,170,59,0.28)] flex items-center justify-between gap-1 leading-none"
           data-testid="shop-gold"
         >
           <img
@@ -1339,10 +1381,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             draggable={false}
           />
           <div className="flex items-baseline gap-1 ml-auto">
-            <span className="text-[18.5px] font-black tracking-wide text-[#fff1b8] drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] tabular-nums">
+            <span className="text-[18px] font-black tracking-wide text-[#fff1b8] drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] tabular-nums">
               {state.gold.toLocaleString()}
             </span>
-            <span className="text-[12.5px] font-extrabold text-[#e2aa3b]">
+            <span className="text-[12px] font-extrabold text-[#e2aa3b]">
               G
             </span>
           </div>
@@ -1502,9 +1544,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 {activeStatusTags.map((tag) => (
                   <span
                     key={tag}
-                    className="px-1.5 py-0.5 rounded bg-[#241006]/85 border border-amber-300/60 text-amber-200 text-[11px] font-bold shadow truncate"
+                    className="px-1.5 py-0.5 rounded bg-[#241006]/85 border border-amber-300/60 text-amber-200 text-[11px] font-bold shadow truncate flex items-center gap-1"
                   >
-                    🧭 {tag}
+                    <RpgIcon name="compass" className="w-3 h-3" />
+                    <span className="truncate">{tag}</span>
                   </span>
                 ))}
               </div>
@@ -1530,12 +1573,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   : 'bg-[#241006]/88 border-[#d6a449]/75 text-[#fde68a]'
               }`}
             >
+              <RpgIcon name={goalEval.allCompleted ? 'crown' : 'target'} className="w-3 h-3 shrink-0" />
               <span className="truncate">
                 {goalEval.allCompleted
-                  ? '👑 全目標達成'
+                  ? '全目標達成'
                   : goalEval.isCleared
-                    ? '🎯 達成済(月末発表)'
-                    : `🎯 目標${goalEval.stageNumber}: ${goalEval.overallPct}%`}
+                    ? '達成済(月末発表)'
+                    : `目標${goalEval.stageNumber}: ${goalEval.overallPct}%`}
               </span>
             </button>
 
@@ -1735,7 +1779,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         className="wood-shelf-slot is-locked w-full h-full px-2 flex items-center justify-center text-[14.5px] font-bold text-amber-100/85 cursor-pointer hover:brightness-110"
                       >
                         <span className="px-2.5 py-0.5 rounded bg-[#231005]/75 border border-[#754723]/60 truncate">
-                          🔒 棚{slotIdx + 1}（大工）
+                          <span className="inline-flex items-center justify-center gap-1">
+                            <RpgIcon name="lock" className="w-3 h-3" />
+                            <span>棚{slotIdx + 1}（大工）</span>
+                          </span>
                         </span>
                       </button>
                     );
@@ -1855,7 +1902,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                             className="absolute -top-0.5 -left-1 text-[13px] leading-none text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] z-20"
                             aria-hidden="true"
                           >
-                            ▶
+                            <RpgIcon name="play" className="w-3 h-3" />
                           </span>
                         )}
                         {showExpiryBadge && shelfExp && (
@@ -1976,25 +2023,26 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         </span>
 
                         {inspectorPage === 1 ? (
-                          <span
-                            className={`px-2 py-[2.5px] rounded-[5px] border-[1.5px] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 ${
-                              selectedExpiryInfo?.kind === 'none'
-                                ? 'bg-[#ece7dc] border-[#a89a84] text-[#5c4f3d]'
-                                : selectedExpiryInfo?.maxDays === 1
+                          selectedExpiryInfo && selectedExpiryInfo.kind !== 'none' ? (
+                            <span
+                              className={`px-2 py-[2.5px] rounded-[5px] border-[1.5px] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                                selectedExpiryInfo.maxDays === 1
                                   ? 'bg-[#fee2e2] border-[#dc2626] text-[#991b1b]'
-                                  : selectedExpiryInfo?.kind === 'use_by'
+                                  : selectedExpiryInfo.kind === 'use_by'
                                     ? 'bg-[#dbeafe] border-[#2563eb] text-[#1e3a8a]'
                                     : 'bg-[#e0f2fe] border-[#0284c7] text-[#075985]'
-                            }`}
-                          >
-                            {selectedExpiryInfo?.kind === 'none'
-                              ? '⏳ 期限なし'
-                              : selectedExpiryInfo?.maxDays === 1
-                                ? '⏳ 当日限り'
-                                : selectedExpiryInfo?.kind === 'use_by'
-                                  ? `⏳ 消費期限 ${selectedExpiryInfo.maxDays}日`
-                                  : `⏳ 賞味期限 ${selectedExpiryInfo?.maxDays}日`}
-                          </span>
+                              }`}
+                            >
+                              <RpgIcon name="hourglass" className="w-3 h-3" />
+                              <span>
+                                {selectedExpiryInfo.maxDays === 1
+                                  ? '当日限り'
+                                  : selectedExpiryInfo.kind === 'use_by'
+                                    ? `消費期限 ${selectedExpiryInfo.maxDays}日`
+                                    : `賞味期限 ${selectedExpiryInfo.maxDays}日`}
+                              </span>
+                            </span>
+                          ) : null
                         ) : (
                           <span className="px-2 py-[2.5px] rounded-[5px] bg-[#fef3c7] border-[1.5px] border-[#d97706] text-[#78350f] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 tabular-nums">
                             在庫額 {(selectedStock * selectedDef.price).toLocaleString()}G
@@ -2002,25 +2050,34 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         )}
 
                         {selectedDef.processingOutputId !== null ? (
-                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#eef2ff] border-[1.5px] border-[#4f46e5] text-[#312e81] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0">
-                            ⚗ 加工可
+                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#eef2ff] border-[1.5px] border-[#4f46e5] text-[#312e81] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 inline-flex items-center gap-1">
+                            <RpgIcon name="alchemy" className="w-3 h-3" />
+                            <span>加工可</span>
                           </span>
                         ) : (
-                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#f1f5f9] border-[1.5px] border-[#94a3b8] text-[#64748b] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0">
-                            ✕ 加工不可
+                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#f1f5f9] border-[1.5px] border-[#94a3b8] text-[#64748b] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 inline-flex items-center gap-1">
+                            <RpgIcon name="cross" className="w-2.5 h-2.5" />
+                            <span>加工不可</span>
                           </span>
                         )}
                       </div>
                     </div>
 
                     <span
-                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 ${
+                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 inline-flex items-center gap-1 ${
                         inspectorPage === 2
                           ? 'bg-gradient-to-b from-[#274a78] to-[#173052] border-[#d8a952] text-[#fef08a]'
                           : 'bg-gradient-to-b from-[#fff9e8] to-[#edd29b] border-[#9c6a27] text-[#3f1d09]'
                       }`}
                     >
-                      {inspectorPage === 1 ? '📖 1/2 ステータス ▶' : '◀ 2/2 説明'}
+                      {inspectorPage === 1 ? (
+                        <>
+                          <RpgIcon name="book" className="w-3 h-3" />
+                          <span>1/2 ステータス ›</span>
+                        </>
+                      ) : (
+                        <span>‹ 2/2 説明</span>
+                      )}
                     </span>
                   </div>
 
@@ -2120,16 +2177,19 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                             {selectedWeapon ? '武器効果' : selectedExpItem ? '訓練効果' : '使用効果'}
                           </span>
                           {selectedWeapon ? (
-                            <span className="text-[13.5px] font-black text-[#881337] leading-tight truncate max-w-full">
-                              ⚔ ATK+{selectedWeapon.atk} 勝+{selectedWeapon.winBonus}%
+                            <span className="text-[13.5px] font-black text-[#881337] leading-tight truncate max-w-full inline-flex items-center gap-1">
+                              <RpgIcon name="sword" className="w-3.5 h-3.5" />
+                              <span>ATK+{selectedWeapon.atk} 勝+{selectedWeapon.winBonus}%</span>
                             </span>
                           ) : selectedExpItem ? (
-                            <span className="text-[13.5px] font-black text-[#312e81] leading-tight truncate max-w-full">
-                              📘 EXP+{selectedExpItem.advExpGain} ATK+{selectedExpItem.advAtkGain}
+                            <span className="text-[13.5px] font-black text-[#312e81] leading-tight truncate max-w-full inline-flex items-center gap-1">
+                              <RpgIcon name="book" className="w-3.5 h-3.5" />
+                              <span>EXP+{selectedExpItem.advExpGain} ATK+{selectedExpItem.advAtkGain}</span>
                             </span>
                           ) : selectedUseEffect ? (
-                            <span className="text-[13.5px] font-black text-[#065f46] leading-tight truncate max-w-full">
-                              ✨ {selectedUseEffect.description}
+                            <span className="text-[13.5px] font-black text-[#065f46] leading-tight truncate max-w-full inline-flex items-center gap-1">
+                              <RpgIcon name="sparkle" className="w-3.5 h-3.5" />
+                              <span>{selectedUseEffect.description}</span>
                             </span>
                           ) : (
                             <span className="text-[14.5px] font-black text-[#7c5333] leading-tight">
@@ -2141,22 +2201,22 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
                       <div className="grid grid-cols-4 gap-1.5 shrink-0 tabular-nums">
                         <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#fef2f2] border-[1.5px] border-[#ef4444] text-[#991b1b] text-[13.5px] font-black leading-none">
-                          <span>💊</span>
+                          <RpgIcon name="medicine" className="w-3.5 h-3.5" />
                           <span>薬</span>
                           <span className="text-[15px]">{selectedDef.attrs.medicine}</span>
                         </span>
                         <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#fff7ed] border-[1.5px] border-[#ea580c] text-[#9a3412] text-[13.5px] font-black leading-none">
-                          <span>🍎</span>
+                          <RpgIcon name="food" className="w-3.5 h-3.5" />
                           <span>食</span>
                           <span className="text-[15px]">{selectedDef.attrs.food}</span>
                         </span>
                         <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#eff6ff] border-[1.5px] border-[#3b82f6] text-[#1e40af] text-[13.5px] font-black leading-none">
-                          <span>🏠</span>
+                          <RpgIcon name="home" className="w-3.5 h-3.5" />
                           <span>生</span>
                           <span className="text-[15px]">{selectedDef.attrs.life}</span>
                         </span>
                         <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#f5f3ff] border-[1.5px] border-[#8b5cf6] text-[#5b21b6] text-[13.5px] font-black leading-none">
-                          <span>💎</span>
+                          <RpgIcon name="gem" className="w-3.5 h-3.5" />
                           <span>名</span>
                           <span className="text-[15px]">{selectedDef.attrs.specialty}</span>
                         </span>
@@ -2176,26 +2236,29 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         type="button"
                         onClick={() => onUseItem(selectedDef.id)}
                         title={selectedUseEffect.description}
-                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none text-[#14532d] cursor-pointer whitespace-nowrap shrink-0"
+                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none text-[#14532d] cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
                       >
-                        ✨ 使う
+                        <RpgIcon name="sparkle" className="w-3.5 h-3.5" />
+                        <span>使う</span>
                       </button>
                     )}
                     {selectedDef.processingOutputId !== null && (
                       <button
                         type="button"
                         onClick={() => onOpenProcessForItem(selectedDef.id)}
-                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0"
+                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
                       >
-                        ⚗ 加工
+                        <RpgIcon name="alchemy" className="w-3.5 h-3.5" />
+                        <span>加工</span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
-                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0"
+                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
                     >
-                      📦 入替
+                      <RpgIcon name="crate" className="w-3.5 h-3.5" />
+                      <span>入替</span>
                     </button>
                     <button
                       type="button"
@@ -2208,10 +2271,11 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDiscardShelf(true)}
-                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0"
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
                         title="在庫を捨てる"
                       >
-                        🗑 捨てる
+                        <RpgIcon name="trash" className="w-3.5 h-3.5" />
+                        <span>捨てる</span>
                       </button>
                     )}
                     {confirmDiscardShelf && selectedStock > 0 && (
@@ -2297,9 +2361,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
-                    className="parchment-pill-btn is-active px-4 py-2 text-[14px] font-black cursor-pointer shrink-0"
+                    className="parchment-pill-btn is-active px-4 py-2 text-[14px] font-black cursor-pointer shrink-0 inline-flex items-center gap-1.5"
                   >
-                    📦 倉庫から商品を並べる
+                    <RpgIcon name="crate" className="w-4 h-4" />
+                    <span>倉庫から商品を並べる</span>
                   </button>
                 )}
               </div>
@@ -2312,8 +2377,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             data-testid="town-message"
           >
             <div className="flex items-center justify-between gap-2 shrink-0 px-0.5">
-              <span className="text-[12px] font-black text-[#5c3018] whitespace-nowrap">
-                📋 お店の記録
+              <span className="text-[12px] font-black text-[#5c3018] whitespace-nowrap inline-flex items-center gap-1">
+                <RpgIcon name="clipboard" className="w-3.5 h-3.5" />
+                <span>お店の記録</span>
               </span>
               <span className="px-2 py-[2px] rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold tabular-nums whitespace-nowrap">
                 本日 来店 {state.todayVisitors}人 / 購入 {state.todayBuyers}人
@@ -2330,7 +2396,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         : 'font-bold text-[#6e4526]/90 px-1'
                     }`}
                   >
-                    {idx === 0 ? '▶ ' : '・ '}
+                    {idx === 0 ? '› ' : '・ '}
                     {entry}
                   </div>
                 ))}
@@ -2349,13 +2415,14 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           type="button"
           onClick={onToggleProceed}
           aria-pressed={state.isRunning}
-          className={`h-[42px] px-5 rounded-[8px] border-2 font-extrabold text-[16.5px] whitespace-nowrap cursor-pointer transition-all shadow-md shrink-0 ${
+          className={`h-[42px] px-5 rounded-[8px] border-2 font-extrabold text-[16.5px] whitespace-nowrap cursor-pointer transition-all shadow-md shrink-0 inline-flex items-center justify-center gap-1.5 ${
             state.isRunning
               ? 'bg-gradient-to-b from-amber-300 to-amber-500 border-[#3d1c0a] text-[#2c1509]'
               : 'bg-gradient-to-b from-emerald-500 to-emerald-700 border-[#133b22] text-white hover:brightness-110'
           }`}
         >
-          {state.isRunning ? '⏸ 停止' : '▶ 進行'}
+          <RpgIcon name={state.isRunning ? 'pause' : 'play'} className="w-3.5 h-3.5" />
+          <span>{state.isRunning ? '停止' : '進行'}</span>
         </button>
 
         <div className="flex-1 grid grid-cols-6 gap-1.5 h-[42px]">
@@ -2368,7 +2435,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 activePanel === cmd.id ? 'is-active' : ''
               }`}
             >
-              <span className="text-[16px]" aria-hidden="true">{cmd.icon}</span>
+              <RpgIcon name={cmd.iconName} className="w-4 h-4" />
               <span className="truncate">{cmd.label}</span>
             </button>
           ))}

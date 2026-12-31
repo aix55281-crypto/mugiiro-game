@@ -37,13 +37,12 @@ export interface LotBreakdown {
 const EXPIRY_CACHE = new Map<number, ItemExpiryInfo>();
 
 /**
- * Authentic Ishwald-style shelf-life rules:
- * - 新聞 (2000): 当日限り (消費期限 1日) — 本家同様、翌朝に古新聞を全廃棄
- * - 食品（生鮮・パン・乳製品・卵・果物・野菜・肉・魚・茸）: 消費期限 3〜7日
- * - 食品（穀物・粉・加工食品・焼き菓子・ジャム・酒・水）: 賞味期限 12〜21日（塩・砂糖等は期限なし）
- * - 薬品（生ハーブ・薬草・実・花）: 消費期限 8日
- * - 薬品（精製薬・飲み薬・目薬・傷薬・良薬）: 賞味期限 18日（エリクサー等の伝説級は期限なし）
- * - 生活用品 / 名産品 / 武器 / ラヴピース / 限定EXPアイテム: 期限なし
+ * Shelf-life rules (only short-lived perishables < 10 days carry an expiry date):
+ * - 新聞 (2000): 当日限り (消費期限 1日)
+ * - 食品（パン・生鮮肉魚介・ミルク・料理・プリン）: 消費期限 3〜4日
+ * - 食品（卵・生ジュース/ドリンク・ヨーグルト・おやつ）: 5日
+ * - 食品（ソース・チーズ・ワイバーンの卵）: 7日
+ * - 水・小麦粉・米・塩・ジャム・蜜・酒・焼き菓子・生の果物/野菜/茸・薬品・生活用品・名産品・武器・その他: 期限なし
  */
 export function getItemExpiryInfo(itemId: number): ItemExpiryInfo {
   const cached = EXPIRY_CACHE.get(itemId);
@@ -55,94 +54,50 @@ export function getItemExpiryInfo(itemId: number): ItemExpiryInfo {
     info = { kind: 'use_by', label: '消費期限', maxDays: 1, shortTag: '当日限り' };
   } else {
     const def = SPEC_ITEM_MAP[itemId];
-    if (!def) {
+    if (!def || def.category !== '食品') {
       info = { kind: 'none', label: '期限なし', maxDays: null, shortTag: '' };
-    } else if (def.category === '食品') {
+    } else {
       const n = def.name;
-      if (n.includes('塩') || n.includes('砂糖') || n.includes('結晶')) {
-        info = { kind: 'none', label: '期限なし', maxDays: null, shortTag: '' };
+      if (n.includes('ジュース') || n.includes('ドリンク')) {
+        info = { kind: 'best_before', label: '賞味期限', maxDays: 5, shortTag: '賞味5日' };
+      } else if (n.includes('ソース')) {
+        info = { kind: 'best_before', label: '賞味期限', maxDays: 7, shortTag: '賞味7日' };
+      } else if (n.includes('パン') || n.includes('ロール') || n.includes('サンド')) {
+        info = { kind: 'use_by', label: '消費期限', maxDays: 3, shortTag: '消費3日' };
       } else if (
-        n.includes('酒') ||
-        n.includes('ワイン') ||
-        n.includes('エール') ||
-        n.includes('純水') ||
-        n.includes('ジャム') ||
-        n.includes('蜂蜜') ||
-        n.includes('ハチミツ') ||
-        n.includes('はちみつ') ||
-        n.includes('飴') ||
-        n.includes('茶') ||
-        n.includes('乾')
-      ) {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 21, shortTag: '賞味21日' };
-      } else if (n === 'イシュワルド水' || n.endsWith('水')) {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 21, shortTag: '賞味21日' };
-      } else if (
-        n.includes('小麦粉') ||
-        n.includes('米') ||
-        n.includes('豆') ||
-        n.includes('ピーナッツ') ||
-        n.includes('粉')
-      ) {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 16, shortTag: '賞味16日' };
-      } else if (
-        n.includes('焼き菓子') ||
         n.includes('焼き飯') ||
         n.includes('おむすび') ||
-        n.includes('ロール') ||
-        n.includes('チーズ') ||
-        n.includes('ドリンク') ||
-        n.includes('スープ') ||
-        n.includes('卵焼き') ||
+        n.includes('定食') ||
+        n.includes('タコ焼き') ||
         n.includes('汁') ||
-        n.includes('パン') === false && def.processingDifficulty >= 9999 && def.price >= 80 && !n.includes('卵') && !n.includes('果実') && !n.includes('茸')
+        n.includes('卵焼き') ||
+        n.includes('スープ')
       ) {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 12, shortTag: '賞味12日' };
-      } else if (n === 'イシュワルドパン' || n.includes('パン') || n.includes('サンド')) {
         info = { kind: 'use_by', label: '消費期限', maxDays: 3, shortTag: '消費3日' };
-      } else if (n.includes('卵') && !n.includes('ワイバーン')) {
-        info = { kind: 'use_by', label: '消費期限', maxDays: 4, shortTag: '消費4日' };
-      } else if (n.includes('ミルク') || n.includes('牛乳') || n.includes('生クリーム')) {
+      } else if (n.includes('プリン') || n.includes('生クリーム')) {
+        info = { kind: 'use_by', label: '消費期限', maxDays: 3, shortTag: '消費3日' };
+      } else if (n.includes('おやつ')) {
+        info = { kind: 'best_before', label: '賞味期限', maxDays: 5, shortTag: '賞味5日' };
+      } else if (
+        n.includes('肉') ||
+        n.includes('魚') ||
+        n.includes('海老') ||
+        n.includes('タコ')
+      ) {
+        info = { kind: 'use_by', label: '消費期限', maxDays: 3, shortTag: '消費3日' };
+      } else if (n.includes('ミルク') || n.includes('牛乳')) {
         info = { kind: 'use_by', label: '消費期限', maxDays: 4, shortTag: '消費4日' };
       } else if (n.includes('ヨーグルト')) {
-        info = { kind: 'use_by', label: '消費期限', maxDays: 5, shortTag: '消費5日' };
+        info = { kind: 'best_before', label: '賞味期限', maxDays: 5, shortTag: '賞味5日' };
+      } else if (n.includes('チーズ')) {
+        info = { kind: 'best_before', label: '賞味期限', maxDays: 7, shortTag: '賞味7日' };
       } else if (n.includes('ワイバーンの卵')) {
         info = { kind: 'use_by', label: '消費期限', maxDays: 7, shortTag: '消費7日' };
-      } else if (
-        n.includes('リンゴ') ||
-        n.includes('蜜柑') ||
-        n.includes('オレンジ') ||
-        n.includes('レモン') ||
-        n.includes('トマト') ||
-        n.includes('レタス') ||
-        n.includes('苺') ||
-        n.includes('ベリー') ||
-        n.includes('果') ||
-        n.includes('茸') ||
-        n.includes('肉') ||
-        n.includes('魚')
-      ) {
+      } else if (n.includes('卵')) {
         info = { kind: 'use_by', label: '消費期限', maxDays: 5, shortTag: '消費5日' };
       } else {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 10, shortTag: '賞味10日' };
-      }
-    } else if (def.category === '薬品') {
-      const n = def.name;
-      if (def.price >= 900 || n.includes('エリクサー') || n.includes('秘薬')) {
         info = { kind: 'none', label: '期限なし', maxDays: null, shortTag: '' };
-      } else if (
-        n.includes('ハーブ') ||
-        n.includes('薬草') ||
-        n.includes('草') ||
-        n.includes('の実') ||
-        n.includes('花')
-      ) {
-        info = { kind: 'use_by', label: '消費期限', maxDays: 8, shortTag: '消費8日' };
-      } else {
-        info = { kind: 'best_before', label: '賞味期限', maxDays: 18, shortTag: '賞味18日' };
       }
-    } else {
-      info = { kind: 'none', label: '期限なし', maxDays: null, shortTag: '' };
     }
   }
 
@@ -173,10 +128,16 @@ export function ensureBatchesMatchQty(
   if (safeQty <= 0 || info.kind === 'none' || info.maxDays === null) {
     return [];
   }
-  let list = normalizeBatches(batches);
+  const maxDays = info.maxDays;
+  let list = normalizeBatches(
+    normalizeBatches(batches).map((b) => ({
+      qty: b.qty,
+      daysLeft: Math.min(maxDays, b.daysLeft),
+    }))
+  );
   const sum = list.reduce((s, b) => s + b.qty, 0);
   if (sum < safeQty) {
-    list.push({ qty: safeQty - sum, daysLeft: info.maxDays });
+    list.push({ qty: safeQty - sum, daysLeft: maxDays });
     list = normalizeBatches(list);
   } else if (sum > safeQty) {
     let toRemove = sum - safeQty;

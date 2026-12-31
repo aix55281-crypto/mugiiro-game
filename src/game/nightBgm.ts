@@ -186,36 +186,56 @@ function bindVisibility(): void {
   visibilityBound = true;
 }
 
+function disconnectNodes(...nodes: Array<AudioNode | null | undefined>): void {
+  for (const node of nodes) {
+    if (!node) continue;
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore already disconnected nodes
+    }
+  }
+}
+
 function playNote(n: NightEvent, t: number): void {
   if (!ac || !dryBus || !out) return;
+  const startT = Math.max(t, ac.currentTime + 0.015);
   const g = ac.createGain();
+  g.gain.value = 0;
   g.connect(dryBus);
-  g.gain.setValueAtTime(0, t);
+  g.gain.setValueAtTime(0, startT);
 
   if (n.type === 'h') {
-    if (!noise) return;
+    if (!noise) {
+      disconnectNodes(g);
+      return;
+    }
     const src = ac.createBufferSource();
     const f = ac.createBiquadFilter();
     src.buffer = noise;
     f.type = 'highpass';
     f.frequency.value = 6000;
     src.connect(f).connect(g);
-    g.gain.linearRampToValueAtTime(0.04, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-    src.start(t);
-    src.stop(t + 0.1);
+    g.gain.linearRampToValueAtTime(0.036, startT + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, startT + 0.08);
+    g.gain.linearRampToValueAtTime(0, startT + 0.095);
+    src.onended = () => disconnectNodes(src, f, g);
+    src.start(startT);
+    src.stop(startT + 0.11);
     return;
   }
 
   const o = ac.createOscillator();
   o.connect(g);
   if (n.type === 'k') {
-    o.frequency.setValueAtTime(130, t);
-    o.frequency.exponentialRampToValueAtTime(55, t + 0.15);
-    g.gain.linearRampToValueAtTime(0.3, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-    o.start(t);
-    o.stop(t + 0.22);
+    o.frequency.setValueAtTime(130, startT);
+    o.frequency.exponentialRampToValueAtTime(55, startT + 0.15);
+    g.gain.linearRampToValueAtTime(0.28, startT + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, startT + 0.2);
+    g.gain.linearRampToValueAtTime(0, startT + 0.22);
+    o.onended = () => disconnectNodes(o, g);
+    o.start(startT);
+    o.stop(startT + 0.235);
     return;
   }
 
@@ -223,39 +243,51 @@ function playNote(n: NightEvent, t: number): void {
   const f = 440 * 2 ** ((n.m - 69) / 12);
   o.type = wave;
   o.frequency.value = f;
-  g.gain.linearRampToValueAtTime(vol, t + attack);
+  const attackEnd = startT + Math.max(0.008, attack);
+  g.gain.linearRampToValueAtTime(vol, attackEnd);
+  let releaseEnd: number;
   if (decay) {
-    g.gain.exponentialRampToValueAtTime(0.001, t + n.d);
+    const decayEnd = Math.max(attackEnd + 0.02, startT + n.d);
+    releaseEnd = decayEnd + 0.03;
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
   } else {
-    g.gain.setValueAtTime(vol, t + Math.max(n.d, attack));
-    g.gain.linearRampToValueAtTime(0, t + n.d + 0.3);
+    const sustainEnd = Math.max(attackEnd + 0.01, startT + n.d);
+    releaseEnd = sustainEnd + 0.3;
+    g.gain.linearRampToValueAtTime(vol, sustainEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
   }
 
+  let lfo: OscillatorNode | null = null;
+  let depth: GainNode | null = null;
   if (n.type === 'flute' || n.type === 'reed') {
     // 生演奏らしくするため、少し遅れて揺れを入れる
-    const lfo = ac.createOscillator();
-    const depth = ac.createGain();
+    lfo = ac.createOscillator();
+    depth = ac.createGain();
     lfo.frequency.value = 5;
-    depth.gain.setValueAtTime(0, t);
-    depth.gain.linearRampToValueAtTime(f * 0.006, t + 0.6);
+    depth.gain.value = 0;
+    depth.gain.setValueAtTime(0, startT);
+    depth.gain.linearRampToValueAtTime(f * 0.006, Math.min(startT + 0.6, releaseEnd));
+    depth.gain.linearRampToValueAtTime(0, releaseEnd + 0.01);
     lfo.connect(depth).connect(o.frequency);
-    lfo.start(t);
-    lfo.stop(t + n.d + 0.4);
+    lfo.start(startT);
+    lfo.stop(releaseEnd + 0.025);
   }
 
-  o.start(t);
-  o.stop(t + n.d + 0.4);
+  o.onended = () => disconnectNodes(o, lfo, depth, g);
+  o.start(startT);
+  o.stop(releaseEnd + 0.025);
 }
 
 function tick(): void {
   if (!ac || !song || ac.state !== 'running') return;
-  if (base + song.ev[idx].t < ac.currentTime - 0.5) {
-    base = ac.currentTime + 0.08;
+  if (base + song.ev[idx].t < ac.currentTime - 0.15) {
+    base = ac.currentTime + 0.08 - song.ev[idx].t;
   }
   for (;;) {
     const t = base + song.ev[idx].t;
-    if (t > ac.currentTime + 0.3) break;
-    if (t > ac.currentTime - 0.1) playNote(song.ev[idx], t);
+    if (t > ac.currentTime + 0.45) break;
+    if (t >= ac.currentTime - 0.02) playNote(song.ev[idx], t);
     if (++idx === song.ev.length) {
       idx = 0;
       base += song.len;
@@ -371,7 +403,7 @@ export function startNightBgm(volume: number): void {
 
   idx = 0;
   base = ac.currentTime + 0.1;
-  timer = window.setInterval(tick, 50);
+  timer = window.setInterval(tick, 35);
 
   ac.resume()
     .then(() => {

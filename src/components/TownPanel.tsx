@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RpgIcon } from './RpgIcon';
 import {
   ADV_EXP_ITEM_MAP,
   ADVENTURER_EXP_ITEMS,
@@ -453,7 +454,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             onClick={() => onChangeView('town')}
             className="h-[32px] px-3 rounded-[7px] border-2 border-[#e2aa3b] bg-[#7c2d12] text-[#fff8e8] text-[13px] font-black cursor-pointer hover:brightness-115 whitespace-nowrap"
           >
-            ✕ 閉じる
+            閉じる
           </button>
         </div>
       </header>
@@ -587,7 +588,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       <div>
                         {activeExploration.newlyDiscovered && (
                           <span className="inline-block mr-1 px-1 py-0.5 rounded bg-amber-400 text-[#2c1509] text-[10.5px] font-extrabold">
-                            ★新発見
+                            新発見
                           </span>
                         )}
                         {activeExploration.line}
@@ -630,7 +631,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               ? {
                   label: 'Sランク',
                   tag: rpt.rankTag ?? '大繁盛！',
-                  star: '🌟',
+                  star: '★',
                   banner: 'from-[#78350f] via-[#b45309] to-[#78350f] border-[#fde047]',
                   text: 'text-[#fef08a]',
                   pill: 'bg-[#fef08a] text-[#451a03]',
@@ -648,7 +649,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   ? {
                       label: 'Bランク',
                       tag: rpt.rankTag ?? 'まずまず！',
-                      star: '✨',
+                      star: '★',
                       banner: 'from-[#1e3a5f] via-[#2563eb] to-[#1e3a5f] border-[#93c5fd]',
                       text: 'text-[#e0f2fe]',
                       pill: 'bg-[#bae6fd] text-[#1e3a8a]',
@@ -656,7 +657,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   : {
                       label: 'Cランク',
                       tag: rpt.rankTag ?? '明日に期待！',
-                      star: '📝',
+                      star: '・',
                       banner: 'from-[#4a2e19] via-[#6b4423] to-[#4a2e19] border-[#d6b384]',
                       text: 'text-[#f6e8d2]',
                       pill: 'bg-[#ede0cc] text-[#3b1c0a]',
@@ -730,7 +731,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 : isHerbDay
                   ? '薬草市'
                   : null;
-          const firstFairNote = activeMorningFair ? `📣 本日「${activeMorningFair}」開催中！` : null;
+          const firstFairNote = activeMorningFair ? `本日「${activeMorningFair}」開催中！` : null;
 
           return (
           <div
@@ -758,10 +759,10 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               >
                 <div className="flex flex-col leading-tight shrink-0">
                   <span className="text-[12.5px] font-bold text-[#f6d98e]">
-                    ✦ {rpt.dateLabel}
+                    {rpt.dateLabel}
                   </span>
                   <span className="text-[11px] font-bold text-amber-100/85">
-                    📖 本日の営業報告
+                    <RpgIcon name="book" className="w-5 h-5 mr-1" />本日の営業報告
                   </span>
                 </div>
 
@@ -781,7 +782,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 <div className="flex items-center gap-1.5 shrink-0">
                   {newRecords.length > 0 && (
                     <span className="text-[11.5px] font-black text-[#92400e] bg-[#fef3c7] border border-[#f59e0b] px-2 py-0.5 rounded-full shadow-sm whitespace-nowrap">
-                      🏆 新記録
+                      <RpgIcon name="trophy" className="w-3.5 h-3.5 mr-0.5" />新記録
                     </span>
                   )}
                   <span className="text-[13px] font-extrabold text-[#3b1c0a] bg-[#f6d98e] px-2.5 py-0.5 rounded-full shadow-sm whitespace-nowrap tabular-nums">
@@ -814,7 +815,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         </span>
                         {hasSalesRecord && (
                           <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
-                            🏆新記録
+                            新記録
                           </span>
                         )}
                       </div>
@@ -868,7 +869,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="flex-1 min-h-0 flex flex-col justify-evenly px-1">
                     <div className="flex items-center justify-between gap-2 py-1 border-b border-dashed border-[#d8be98] text-[15px] font-bold text-[#4a2c16]">
                       <span className="flex items-center gap-1.5">
-                        <span>🏠 お店の維持費</span>
+                        <span>お店の維持費</span>
                         {(rpt.maintenanceDiscountPct ?? 0) > 0 && (
                           <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-400 text-[#166534] text-[10px] font-black leading-none">
                             -{rpt.maintenanceDiscountPct}%割引
@@ -880,23 +881,23 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1 border-b border-dashed border-[#d8be98] text-[15px] font-bold text-[#4a2c16]">
-                      <span>🛒 今日の仕入れ・依頼</span>
+                      <span>今日の仕入れ・依頼</span>
                       <span className="tabular-nums font-black text-[#7c3d0c]">
                         -{purchaseCost.toLocaleString()}G
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1 border-b border-dashed border-[#d8be98] text-[15px] font-bold text-[#4a2c16]">
-                      <span>📦 売れた数</span>
+                      <span>売れた数</span>
                       <span className="tabular-nums font-black text-[#3b1c0a]">
                         {rpt.soldQty}個
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1 text-[15px] font-bold text-[#4a2c16]">
                       <span className="flex items-center gap-1.5">
-                        <span>👥 来たお客さん</span>
+                        <span>来たお客さん</span>
                         {hasVisitorsRecord && (
                           <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
-                            🏆新記録
+                            新記録
                           </span>
                         )}
                       </span>
@@ -922,7 +923,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         {state.debtPaidOff ? '借金' : '残り借金'}
                       </span>
                       <span className={`text-[14.5px] font-black whitespace-nowrap ${state.debtPaidOff ? 'text-[#166534]' : 'text-[#7c2d12]'}`}>
-                        {state.debtPaidOff ? '✨ 完済！' : `${state.debt.toLocaleString()}G`}
+                        {state.debtPaidOff ? '完済！' : `${state.debt.toLocaleString()}G`}
                       </span>
                     </div>
                   </div>
@@ -932,7 +933,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="rounded-[7px] bg-[#f7ebd4]/85 border border-[#d4b07e] px-2.5 py-1.5 shrink-0 flex flex-col gap-0.5 text-[12px] font-bold text-[#5a3316] leading-snug">
                       {(rpt.expiredQty ?? 0) > 0 && (
                         <div className="rounded px-1.5 py-0.5 bg-[#fee2e2] border border-[#ef4444]/60 text-[#991b1b] font-black truncate tabular-nums">
-                          🗑️ 期限切れ廃棄: {(rpt.expiredItems ?? []).slice(0, 3).map((e) => (e.remainingQty > 0 ? `${e.name}×${e.qty}(新${e.remainingQty}残)` : `${e.name}×${e.qty}`)).join('・')}{(rpt.expiredItems?.length ?? 0) > 3 ? 'ほか' : ''}（計{rpt.expiredQty}個 / {(rpt.expiredValueGold ?? 0).toLocaleString()}G相当）
+                          期限切れ廃棄: {(rpt.expiredItems ?? []).slice(0, 3).map((e) => (e.remainingQty > 0 ? `${e.name}×${e.qty}(新${e.remainingQty}残)` : `${e.name}×${e.qty}`)).join('・')}{(rpt.expiredItems?.length ?? 0) > 3 ? 'ほか' : ''}（計{rpt.expiredQty}個 / {(rpt.expiredValueGold ?? 0).toLocaleString()}G相当）
                         </div>
                       )}
                       {rpt.notes
@@ -958,7 +959,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="rounded-[10px] bg-[#fffaf0] border-2 border-[#b88d5c] px-3 py-2 flex flex-col gap-1.5 shadow-sm shrink-0">
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[13.5px] font-black text-[#5c3618]">
-                        🏆 本日の売れ筋ベスト3
+                        <RpgIcon name="trophy" className="w-4 h-4 mr-1" />本日の売れ筋ベスト3
                       </span>
                       {topItems.length > 0 && (
                         <span className="text-[11px] font-bold text-[#7c5333] tabular-nums">
@@ -1038,8 +1039,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[13px] font-black text-[#5c3618] truncate">
                           {goalEval.allCompleted
-                            ? '👑 全経営目標を達成！'
-                            : `🎯 目標${goalEval.stageNumber}: ${goalEval.currentGoal?.title}`}
+                            ? '全経営目標を達成！'
+                            : `目標${goalEval.stageNumber}: ${goalEval.currentGoal?.title}`}
                         </span>
                         {!goalEval.allCompleted && goalEval.conditions.length > 1 && (
                           <span className="px-1.5 py-[1px] rounded bg-[#5c3018]/10 text-[#6e4526] text-[10px] font-extrabold whitespace-nowrap shrink-0">
@@ -1086,7 +1087,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                               }`}
                             >
                               <span className="flex items-center gap-1 min-w-0 truncate">
-                                <span aria-hidden="true">{cond.met ? '✅' : '▫️'}</span>
+                                <span aria-hidden="true">{cond.met ? '✓' : '・'}</span>
                                 <span className="font-extrabold">{cond.label}</span>
                               </span>
                               <span className="tabular-nums whitespace-nowrap shrink-0 flex items-center gap-1.5">
@@ -1114,7 +1115,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         })}
                         {goalEval.currentGoal?.featureUnlocks[0] && (
                           <div className="text-[11px] font-bold text-[#6e4526] truncate pl-0.5">
-                            🔓 達成特典: {goalEval.currentGoal.featureUnlocks[0]}
+                            達成特典: {goalEval.currentGoal.featureUnlocks[0]}
                           </div>
                         )}
                       </div>
@@ -1125,7 +1126,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="flex-1 min-h-[116px] rounded-[10px] bg-[#fffaf0] border-2 border-[#c9a374] px-3 py-2 flex flex-col gap-1 overflow-hidden">
                     <div className="flex items-center justify-between gap-2 shrink-0">
                       <span className="text-[12.5px] font-black text-[#5c3618]">
-                        📈 売上推移（直近{historyPoints.length}日）
+                        <RpgIcon name="chart" className="w-4 h-4 mr-1" />売上推移（直近{historyPoints.length}日）
                       </span>
                       <span className="text-[11.5px] font-extrabold text-[#7c5333] tabular-nums">
                         最高 {maxSales.toLocaleString()}G
@@ -1243,7 +1244,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     {ruveruReport.headline}
                   </div>
                   <div className="text-[13.5px] font-bold text-[#fde68a] leading-snug">
-                    💡 {ruveruReport.advice}
+                    <RpgIcon name="bulb" className="w-4 h-4 mr-1" />{ruveruReport.advice}
                   </div>
                 </div>
                 <div className="shrink-0 self-end text-[11.5px] font-bold text-amber-200/85 flex items-center gap-1 whitespace-nowrap">
@@ -1257,13 +1258,13 @@ export const TownPanel: React.FC<TownPanelProps> = ({
         })() : viewMode === 'warehouse' ? (
           <div className="w-full h-full flex flex-col overflow-hidden">
             {renderPanelHeader(
-              `📦 倉庫 → 棚${targetShelfSlot + 1}に陳列`,
+              `倉庫 → 棚${targetShelfSlot + 1}に陳列`,
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#9a6736]/70 text-[#fde68a] text-[12px] font-bold tabular-nums whitespace-nowrap">
                   種類 {usedItemTypes}/{maxItemTypes} ・ 在庫 {usedInventory}/{state.maxInventory}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#e2aa3b]/70 text-[#fff1b8] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
-                  💰 倉庫資産 {warehouseTotalValue.toLocaleString()}G
+                  倉庫資産 {warehouseTotalValue.toLocaleString()}G
                 </span>
               </div>
             )}
@@ -1276,19 +1277,19 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     { id: 'all', label: '全て', count: allWarehouseItems.length },
                     {
                       id: 'expiring',
-                      label: '⏳ 期限間近',
+                      label: '期限間近',
                       count: allWarehouseItems.filter((e) => {
                         const d = getShortestDaysLeft(state.inventoryBatches, e.def.id, e.count);
                         return d !== null && d <= 2;
                       }).length,
                     },
-                    { id: '薬品', label: '💊 薬品', count: allWarehouseItems.filter((e) => e.def.category === '薬品').length },
-                    { id: '食品', label: '🍎 食品', count: allWarehouseItems.filter((e) => e.def.category === '食品').length },
-                    { id: '生活用品', label: '🏠 生活用品', count: allWarehouseItems.filter((e) => e.def.category === '生活用品').length },
-                    { id: '名産品', label: '💎 名産品', count: allWarehouseItems.filter((e) => e.def.category === '名産品').length },
-                    { id: '武器', label: '⚔ 武器', count: allWarehouseItems.filter((e) => isWeaponItem(e.def.id) || e.def.category === '武器').length },
-                    { id: 'processable', label: '⚗ 加工可', count: allWarehouseItems.filter((e) => e.def.processingOutputId !== null).length },
-                    { id: 'usable', label: '✨ 使用可', count: allWarehouseItems.filter((e) => Boolean(getItemUseEffect(e.def) || ADV_EXP_ITEM_MAP[e.def.id])).length },
+                    { id: '薬品', label: '薬品', count: allWarehouseItems.filter((e) => e.def.category === '薬品').length },
+                    { id: '食品', label: '食品', count: allWarehouseItems.filter((e) => e.def.category === '食品').length },
+                    { id: '生活用品', label: '生活用品', count: allWarehouseItems.filter((e) => e.def.category === '生活用品').length },
+                    { id: '名産品', label: '名産品', count: allWarehouseItems.filter((e) => e.def.category === '名産品').length },
+                    { id: '武器', label: '武器', count: allWarehouseItems.filter((e) => isWeaponItem(e.def.id) || e.def.category === '武器').length },
+                    { id: 'processable', label: '加工可', count: allWarehouseItems.filter((e) => e.def.processingOutputId !== null).length },
+                    { id: 'usable', label: '使用可', count: allWarehouseItems.filter((e) => Boolean(getItemUseEffect(e.def) || ADV_EXP_ITEM_MAP[e.def.id])).length },
                   ] as const
                 ).map((f) => (
                   <button
@@ -1349,7 +1350,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 return (
                   <div className="parchment-box rounded-[6px] px-3 py-1.5 flex items-center justify-between gap-2 bg-[#fff1f0] border-[#c2410c] shrink-0">
                     <span className="text-[13px] font-extrabold text-[#7f1d1d] truncate">
-                      🗑 「{targetEntry.def.name}」（在庫 {targetEntry.count}個）を捨てる：
+                      <RpgIcon name="trash" className="w-3.5 h-3.5 mr-0.5" />「{targetEntry.def.name}」（在庫 {targetEntry.count}個）を捨てる：
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
@@ -1499,7 +1500,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                     }`}
                                     title={whBatchText || whExpFmt.text}
                                   >
-                                    ⏳ {whExpFmt.shortText}
+                                    {whExpFmt.shortText}
                                   </span>
                                 )}
                               </div>
@@ -1515,21 +1516,21 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             <div className="truncate text-right min-w-0">
                               {weaponDef ? (
                                 <span className="text-[#8c1d18] font-black">
-                                  ⚔ {weaponDef.weaponCategory} ATK+{weaponDef.atk}・勝+{weaponDef.winBonus}%
+                                  {weaponDef.weaponCategory} ATK+{weaponDef.atk}・勝+{weaponDef.winBonus}%
                                 </span>
                               ) : expDef ? (
                                 <span className="text-[#1e3a8a] font-black">
-                                  📘 冒険者EXP+{expDef.advExpGain}・ATK+{expDef.advAtkGain}
+                                  冒険者EXP+{expDef.advExpGain}・ATK+{expDef.advAtkGain}
                                 </span>
                               ) : outDef ? (
                                 <span className="text-[#3730a3] font-extrabold">
                                   {(state.synthesizedItemIds ?? []).includes(outDef.id)
-                                    ? `⚗ → ${outDef.name}（${outDef.price.toLocaleString()}G）`
-                                    : '⚗ → ？？？（未加工）'}
+                                    ? `→ ${outDef.name}（${outDef.price.toLocaleString()}G）`
+                                    : '→ ？？？（未加工）'}
                                 </span>
                               ) : useEffect ? (
                                 <span className="text-[#166534] font-extrabold">
-                                  ✨ {useEffect.description}
+                                  {useEffect.description}
                                 </span>
                               ) : (
                                 <span className="text-[#7c5333]">加工不可</span>
@@ -1579,7 +1580,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                   title={useEffect.description}
                                   className="parchment-pill-btn is-active px-2 py-0.5 text-[11.5px] font-extrabold cursor-pointer leading-none text-[#14532d]"
                                 >
-                                  ✨ 使う
+                                  <RpgIcon name="sparkle" className="w-3.5 h-3.5 mr-0.5" />使う
                                 </button>
                               )}
                               {count >= 100 && def.id !== LOVE_PIECE_ITEM_ID && (
@@ -1605,7 +1606,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                 title="この商品を捨てる"
                                 className="parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold text-[#8c1d18] cursor-pointer leading-none"
                               >
-                                🗑 捨てる
+                                <RpgIcon name="trash" className="w-3.5 h-3.5 mr-0.5" />捨てる
                               </button>
                             </div>
                           </div>
@@ -1640,27 +1641,27 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
           const fairBadgeMeta: Record<MarketFairType, { label: string; cls: string; cardCls: string }> = {
             normal: {
-              label: '🏠 日用品',
+              label: '日用品',
               cls: 'bg-[#ede0cc] text-[#5c3618] border border-[#b08350]/60',
               cardCls: 'border-[#8c5a2b]/80',
             },
             weapon: {
-              label: '⚔ 武器市',
+              label: '武器市',
               cls: 'bg-[#fee2e2] text-[#991b1b] border border-[#ef4444]/60',
               cardCls: 'border-[#b91c1c]/80 bg-gradient-to-b from-[#fff7f7] to-[#fdecec]',
             },
             specialty: {
-              label: '✨ 名産市',
+              label: '名産市',
               cls: 'bg-[#f3e8ff] text-[#6b21a8] border border-[#a855f7]/60',
               cardCls: 'border-[#7e22ce]/75 bg-gradient-to-b from-[#fcf7ff] to-[#f3e8ff]',
             },
             herb: {
-              label: '🌿 薬草市',
+              label: '薬草市',
               cls: 'bg-[#dcfce7] text-[#166534] border border-[#22c55e]/60',
               cardCls: 'border-[#059669]/75 bg-gradient-to-b from-[#f3fff8] to-[#e1f9ec]',
             },
             fruit: {
-              label: '🍊 果物市',
+              label: '果物市',
               cls: 'bg-[#ffedd5] text-[#9a3412] border border-[#f97316]/60',
               cardCls: 'border-[#ea580c]/75 bg-gradient-to-b from-[#fffaf5] to-[#ffefe0]',
             },
@@ -1696,14 +1697,14 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
           const headerTitle =
             marketTheme === 'weapon'
-              ? '⚔️ 武器市'
+              ? '武器市'
               : marketTheme === 'specialty'
-                ? '✨ 名産市'
+                ? '名産市'
                 : marketTheme === 'fruit'
-                  ? '🍊 果物市'
+                  ? '果物市'
                   : marketTheme === 'herb'
-                    ? '🌿 薬草市'
-                    : '🛒 市場（日用品）';
+                    ? '薬草市'
+                    : '市場（日用品）';
 
           return (
           <div className="w-full h-full flex flex-col overflow-hidden">
@@ -1719,11 +1720,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             {/* Compact Market Fair Schedule Strip */}
             <div className="shrink-0 px-2.5 py-1 bg-[#2b1509]/8 border-b border-[#b8925c]/60 flex items-center justify-between gap-1 text-[11px] font-extrabold overflow-x-auto">
               {[
-                { active: true, text: '🏠 毎日:日用品', cls: 'bg-[#ede0cc] text-[#4a2410] border-[#b08350]' },
-                { active: isSpecialtyDay, text: '✨ 3/13/23日:名産市', cls: isSpecialtyDay ? 'bg-[#7e22ce] text-[#fef3c7] border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
-                { active: isWeaponDay, text: '⚔ 5/15/25日:武器市', cls: isWeaponDay ? 'bg-[#b91c1c] text-[#fef2f2] border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
-                { active: isHerbDay, text: '🌿 8/18/28日:薬草市', cls: isHerbDay ? 'bg-[#059669] text-white border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
-                { active: isFruitDay, text: '🍊 9/19/29日:果物市', cls: isFruitDay ? 'bg-[#ea580c] text-white border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
+                { active: true, text: '毎日:日用品', cls: 'bg-[#ede0cc] text-[#4a2410] border-[#b08350]' },
+                { active: isSpecialtyDay, text: '3/13/23日:名産市', cls: isSpecialtyDay ? 'bg-[#7e22ce] text-[#fef3c7] border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
+                { active: isWeaponDay, text: '5/15/25日:武器市', cls: isWeaponDay ? 'bg-[#b91c1c] text-[#fef2f2] border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
+                { active: isHerbDay, text: '8/18/28日:薬草市', cls: isHerbDay ? 'bg-[#059669] text-white border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
+                { active: isFruitDay, text: '9/19/29日:果物市', cls: isFruitDay ? 'bg-[#ea580c] text-white border-[#fde047] shadow-sm' : 'bg-[#fffaf0]/60 text-[#7c5333]/70 border-[#c9a374]/60' },
               ].map((s, idx) => (
                 <span
                   key={idx}
@@ -1740,7 +1741,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 {(
                   [
                     { id: 'all', label: `全て(${marketItems.length})` },
-                    { id: 'normal', label: '🏠 日用品' },
+                    { id: 'normal', label: '日用品' },
                     { id: 'fair', label: `★ 本日の市(${fairMarketItems.length})` },
                   ] as const
                 ).map((f) => (
@@ -1802,8 +1803,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   {!marketBankOpen
                     ? '閉店中'
                     : bulkPreview.qty <= 0
-                      ? '🛒 全商品購入不可'
-                      : `🛒 全商品を購入（${bulkPreview.kinds}種・${bulkPreview.qty}個 / ${bulkPreview.cost.toLocaleString()}G）`}
+                      ? '全商品購入不可'
+                      : `全商品を購入（${bulkPreview.kinds}種・${bulkPreview.qty}個 / ${bulkPreview.cost.toLocaleString()}G）`}
                 </button>
               </div>
             </div>
@@ -1872,7 +1873,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             )}
                             {bossArea && (
                               <span className="px-1 py-[1px] rounded bg-[#7f1d1d] text-[#fef08a] text-[9px] font-black leading-none shrink-0">
-                                👑ボス
+                                ボス
                               </span>
                             )}
                             {(() => {
@@ -1888,7 +1889,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                         : 'bg-[#dbeafe] border border-[#2563eb] text-[#1e40af]'
                                   }`}
                                 >
-                                  ⏳{mExp.shortTag}
+                                  {mExp.shortTag}
                                 </span>
                               );
                             })()}
@@ -1918,8 +1919,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             {procTarget && (
                               <span className="px-1.5 py-[1px] rounded bg-[#fef3c7] border border-[#f59e0b]/60 text-[#92400e] text-[10px] font-extrabold truncate">
                                 {(state.synthesizedItemIds ?? []).includes(procTarget.id)
-                                  ? `⚗→${procTarget.name}(${procTarget.price}G)`
-                                  : '⚗→？？？'}
+                                  ? `→${procTarget.name}(${procTarget.price}G)`
+                                  : '→？？？'}
                               </span>
                             )}
                             {weaponInfo && (
@@ -1964,10 +1965,10 @@ export const TownPanel: React.FC<TownPanelProps> = ({
           <div className="w-full h-full flex flex-col overflow-hidden">
             {renderPanelHeader(
               outingTab === 'bank'
-                ? '🏦 銀行・投資'
+                ? '銀行・投資'
                 : outingTab === 'daiku'
-                  ? '🔨 大工工房'
-                  : '🐾 動物屋',
+                  ? '大工工房'
+                  : '動物屋',
               <span className={`px-2.5 py-0.5 rounded-full border text-[12px] font-black whitespace-nowrap ${
                 (outingTab === 'bank' ? marketBankOpen : carpenterAnimalOpen)
                   ? 'bg-emerald-900/80 border-emerald-300/70 text-emerald-100'
@@ -1984,9 +1985,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               <div className="grid grid-cols-3 gap-2 shrink-0" role="tablist" aria-label="外出先切替">
                 {(
                   [
-                    { id: 'bank', icon: '🏦', label: '銀行・投資', badge: state.debtPaidOff ? '完済済' : `借${Math.round(state.debt / 1000)}千G` },
-                    { id: 'daiku', icon: '🔨', label: '大工工房', badge: `棚 ${state.shelfCount}/${MAX_SHELF_SLOTS}` },
-                    { id: 'animals', icon: '🐾', label: '動物屋', badge: `${totalAnimals}頭飼育` },
+                    { id: 'bank', icon: 'bank' as const, label: '銀行・投資', badge: state.debtPaidOff ? '完済済' : `借${Math.round(state.debt / 1000)}千G` },
+                    { id: 'daiku', icon: 'hammer' as const, label: '大工工房', badge: `棚 ${state.shelfCount}/${MAX_SHELF_SLOTS}` },
+                    { id: 'animals', icon: 'paw' as const, label: '動物屋', badge: `${totalAnimals}頭飼育` },
                   ] as const
                 ).map((tab) => {
                   const active = outingTab === tab.id;
@@ -2006,7 +2007,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           : 'bg-[#f4e4c7] border-[#9e6e3e]/75 text-[#5a3316] hover:bg-[#fff3d6]'
                       }`}
                     >
-                      <span className="text-[18px] leading-none" aria-hidden="true">{tab.icon}</span>
+                      <span className="text-[18px] leading-none" aria-hidden="true"><RpgIcon name={tab.icon} className="w-4 h-4" /></span>
                       <span>{tab.label}</span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums leading-none ${
@@ -2040,7 +2041,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="grid grid-cols-3 gap-2.5 shrink-0">
                     <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#3b82f6]/55 bg-gradient-to-b from-[#eff6ff] to-[#dbeafe]">
                       <div className="flex items-center justify-between text-[12.5px] font-black text-[#1e40af]">
-                        <span>💰 銀行預金</span>
+                        <span>銀行預金</span>
                         <span className="text-[11px] font-bold">総資産 {totalAssets.toLocaleString()}G</span>
                       </div>
                       <div className="tabular-nums text-[26px] font-black text-[#1e3a8a] leading-tight">
@@ -2053,13 +2054,13 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
                     <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#dc2626]/55 bg-gradient-to-b from-[#fef2f2] to-[#fee2e2]">
                       <div className="flex items-center justify-between text-[12.5px] font-black text-[#991b1b]">
-                        <span>📜 借金残高</span>
+                        <span>借金残高</span>
                         <span className="text-[11px] font-black tabular-nums">
                           {state.debtPaidOff ? '完済100%' : `返済 ${debtPaidPct}%`}
                         </span>
                       </div>
                       <div className={`tabular-nums text-[26px] font-black leading-tight ${state.debtPaidOff ? 'text-[#166534]' : 'text-[#b91c1c]'}`}>
-                        {state.debtPaidOff ? '✨ 完済！' : <>{state.debt.toLocaleString()} <span className="text-[14px]">G</span></>}
+                        {state.debtPaidOff ? '完済！' : <>{state.debt.toLocaleString()} <span className="text-[14px]">G</span></>}
                       </div>
                       <div className="h-2 rounded-full bg-white/80 overflow-hidden border border-[#dc2626]/35">
                         <div
@@ -2071,7 +2072,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
                     <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#d97706]/55 bg-gradient-to-b from-[#fffbeb] to-[#fef3c7]">
                       <div className="flex items-center justify-between text-[12.5px] font-black text-[#92400e]">
-                        <span>🏛️ 街への累積投資</span>
+                        <span>街への累積投資</span>
                         <span className="text-[11px] font-bold tabular-nums">次 {nextInvTier.target.toLocaleString()}G</span>
                       </div>
                       <div className="tabular-nums text-[26px] font-black text-[#9a3412] leading-tight">
@@ -2094,7 +2095,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex flex-col gap-2.5 min-h-0">
                       <div className="parchment-box rounded-[10px] p-3 flex-1 flex flex-col justify-between gap-2 border-2 border-[#3b82f6]/35">
                         <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#1e3a8a]">💰 預入・引出</span>
+                          <span className="text-[16.5px] font-black text-[#1e3a8a]"><RpgIcon name="coin" className="w-4 h-4 mr-1" />預入・引出</span>
                           <span className="text-[11.5px] font-bold text-[#6e4526]">安全に資金を保管</span>
                         </div>
                         <div className="flex flex-col gap-2">
@@ -2119,7 +2120,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
                       <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-2 border-2 border-[#dc2626]/40 shrink-0">
                         <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#8c1d18]">📜 借金返済</span>
+                          <span className="text-[16.5px] font-black text-[#8c1d18]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />借金返済</span>
                           <span className="text-[11.5px] font-bold text-[#7c2d12]">
                             {state.debtPaidOff ? '完済おめでとう！' : `完済まで ${state.debt.toLocaleString()}G`}
                           </span>
@@ -2143,7 +2144,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex flex-col gap-2.5 min-h-0">
                       <div className="parchment-box rounded-[10px] p-3 flex-1 flex flex-col justify-between gap-2 border-2 border-[#d97706]/40">
                         <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#9a3412]">🏛️ 街への投資</span>
+                          <span className="text-[16.5px] font-black text-[#9a3412]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />街への投資</span>
                           <span className="text-[11.5px] font-bold text-[#6e4526]">街の発展で店が繁盛！</span>
                         </div>
                         <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#d6b685] p-2 text-[12px] font-bold text-[#5a3316] flex flex-col gap-1 leading-snug">
@@ -2168,7 +2169,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       </div>
 
                       <div className="parchment-box rounded-[10px] p-3 flex flex-col gap-2 border-2 border-[#8c5a2b]/55 shrink-0">
-                        <span className="text-[16px] font-black text-[#3b1c0a]">📰 新聞契約・🎫 宝くじ</span>
+                        <span className="text-[16px] font-black text-[#3b1c0a]">新聞契約・宝くじ</span>
                         <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-2">
                           <div className="min-w-0">
                             <div className="text-[13.5px] font-black text-[#2c1509]">イシュワルド新聞</div>
@@ -2220,7 +2221,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#b45309]/50 h-full">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]">🪑 売り棚を増設 (+1棚)</span>
+                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="shelf" className="w-4 h-4 mr-1" />売り棚を増設 (+1棚)</span>
                         <span className="px-2.5 py-0.5 rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[12.5px] font-black tabular-nums">
                           {state.shelfCount} / {MAX_SHELF_SLOTS} 棚
                         </span>
@@ -2245,7 +2246,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#0284c7]/45 h-full">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]">📦 倉庫容量を拡張 (+50個)</span>
+                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="crate" className="w-4 h-4 mr-1" />倉庫容量を拡張 (+50個)</span>
                         <span className="px-2.5 py-0.5 rounded-full bg-[#e0f2fe] border border-[#0284c7] text-[#075985] text-[12.5px] font-black tabular-nums">
                           {usedInventory} / {state.maxInventory} 個
                         </span>
@@ -2270,7 +2271,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#4f46e5]/45 h-full">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]">🗂️ 保管種類枠を拡張 (+2種)</span>
+                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="clipboard" className="w-4 h-4 mr-1" />保管種類枠を拡張 (+2種)</span>
                         <span className="px-2.5 py-0.5 rounded-full bg-[#e0e7ff] border border-[#4f46e5] text-[#3730a3] text-[12.5px] font-black tabular-nums">
                           {usedItemTypes} / {maxItemTypes} 種
                         </span>
@@ -2295,7 +2296,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#7e22ce]/45 h-full">
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]">⚗️ 自動加工枠を増設 (+1枠)</span>
+                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="alchemy" className="w-4 h-4 mr-1" />自動加工枠を増設 (+1枠)</span>
                         <span className="px-2.5 py-0.5 rounded-full bg-[#f3e8ff] border border-[#7e22ce] text-[#581c87] text-[12.5px] font-black tabular-nums">
                           {autoProcessSlots} / {MAX_AUTO_PROCESS_SLOTS} 枠
                         </span>
@@ -2320,7 +2321,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="parchment-box rounded-[10px] px-4 py-3 col-span-2 flex items-center justify-between gap-4 border-2 border-[#059669]/45">
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-[16.5px] font-black text-[#2c1509]">🧹 お店の掃除（汚れをリセット）</span>
+                        <span className="text-[16.5px] font-black text-[#2c1509]"><RpgIcon name="broom" className="w-4 h-4 mr-1" />お店の掃除（汚れをリセット）</span>
                         <span className={`text-[12px] font-black tabular-nums px-2 py-0.5 rounded-full ${state.dirt >= 25 ? 'bg-[#fee2e2] text-[#991b1b]' : 'bg-[#dcfce7] text-[#166534]'}`}>
                           汚れ {state.dirt} / 100
                         </span>
@@ -2337,7 +2338,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       onClick={onCleanDirt}
                       className="parchment-pill-btn is-active px-6 py-2.5 text-[15px] font-black cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      🧹 掃除する (HP-5)
+                      <RpgIcon name="broom" className="w-3.5 h-3.5 mr-0.5" />掃除する (HP-5)
                     </button>
                   </div>
                 </div>
@@ -2398,7 +2399,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
         ) : viewMode === 'special' ? (
           <div className="w-full h-full flex flex-col overflow-hidden">
             {renderPanelHeader(
-              '🐾 特殊管理',
+              '特殊管理',
               <span className="px-2 py-0.5 rounded-full bg-black/35 border border-white/25 text-amber-100 text-[12px] font-bold whitespace-nowrap">
                 執事ルヴェル・動物ON/OFF
               </span>
@@ -2406,7 +2407,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-2.5 overflow-y-auto">
             <div className="parchment-box rounded-[10px] p-3 flex flex-col gap-2 shrink-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[15.5px] font-black text-[#2c1509]">🎩 執事ルヴェルの毎晩のお仕事</span>
+                <span className="text-[15.5px] font-black text-[#2c1509]"><RpgIcon name="hat" className="w-4 h-4 mr-1" />執事ルヴェルの毎晩のお仕事</span>
                 <button
                   type="button"
                   onClick={onCycleAutoRestock}
@@ -2492,16 +2493,16 @@ export const TownPanel: React.FC<TownPanelProps> = ({
           <div className="w-full h-full flex flex-col overflow-hidden">
             {renderPanelHeader(
               settingsTab === 'settings'
-                ? '⚙️ 設定'
+                ? '設定'
                 : settingsTab === 'info'
-                  ? '📊 お店の情報'
-                  : '📖 図鑑',
+                  ? 'お店の情報'
+                  : '図鑑',
               <div className="flex items-center gap-1 ml-1">
                 {(
                   [
-                    { id: 'settings', label: '⚙️ 設定' },
-                    { id: 'info', label: '📊 情報' },
-                    { id: 'encyclopedia', label: `📖 図鑑(${discoveredItems.length}/${SPEC_ITEMS.length})` },
+                    { id: 'settings', label: '設定' },
+                    { id: 'info', label: '情報' },
+                    { id: 'encyclopedia', label: `図鑑(${discoveredItems.length}/${SPEC_ITEMS.length})` },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -2545,7 +2546,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             soundOn ? 'is-active' : 'opacity-75'
                           }`}
                         >
-                          {soundOn ? '🔊 効果音: ON' : '🔇 効果音: OFF'}
+                          {soundOn ? '効果音: ON' : '効果音: OFF'}
                         </button>
                         <button
                           type="button"
@@ -2556,7 +2557,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           className="parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer"
                           title="レジ効果音をテスト再生"
                         >
-                          🔔 試聴
+                          <RpgIcon name="bell" className="w-3.5 h-3.5 mr-0.5" />試聴
                         </button>
                       </div>
                     </div>
@@ -2581,7 +2582,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             bgmOn ? 'is-active' : 'opacity-75'
                           }`}
                         >
-                          {bgmOn ? '🔊 BGM: ON' : '🔇 BGM: OFF'}
+                          {bgmOn ? 'BGM: ON' : 'BGM: OFF'}
                         </button>
                         <button
                           type="button"
@@ -2693,7 +2694,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 <div className="parchment-box rounded-[8px] px-4 py-2.5 flex items-center justify-between gap-3 bg-gradient-to-r from-[#fef3c7] to-[#fde68a] border-2 border-[#d97706]">
                   <div className="min-w-0">
                     <div className="text-[16px] font-black text-[#3b1c0a]">
-                      🧪 テストプレイ（物語中盤から開始）
+                      <RpgIcon name="alchemy" className="w-4 h-4 mr-1" />テストプレイ（物語中盤から開始）
                     </div>
                     <div className="text-[13px] font-bold text-[#6e4526]">
                       所持金・武器・経験値アイテム・加工品・ボス挑戦直前状態をすぐ体験できます
@@ -2715,7 +2716,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 <div className="parchment-box rounded-[8px] p-2.5 flex flex-col gap-2 border-2 border-[#8c5a2b]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[15.5px] font-black text-[#3b1c0a]">
-                      💾 セーブスロット（3枠）
+                      <RpgIcon name="save" className="w-4 h-4 mr-1" />セーブスロット（3枠）
                     </span>
                     <span className="text-[11.5px] font-bold text-[#6e4526]">
                       自動セーブとは別に、好きなタイミングで3箇所まで保存できます
@@ -2751,7 +2752,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                 <span className="text-[#8f3f06] font-black shrink-0">Lv{summary.level}</span>
                               </div>
                               <div className="text-[#7c3d0c] font-black">
-                                💰 {summary.gold.toLocaleString()}G
+                                {summary.gold.toLocaleString()}G
                               </div>
                               <div className="text-[11px] text-[#6e4526] flex items-center justify-between gap-1">
                                 <span>棚{summary.shelfCount}/10・目標{summary.goalStage}/{SHOP_GOALS.length}</span>
@@ -2843,7 +2844,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                 title="このスロットを削除"
                                 className="parchment-pill-btn py-1 px-1.5 text-[11px] font-bold text-[#991b1b] cursor-pointer"
                               >
-                                🗑
+                                <RpgIcon name="trash" className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           ) : (
@@ -2855,7 +2856,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                               }}
                               className="parchment-pill-btn is-active w-full py-1 text-[11.5px] font-black cursor-pointer"
                             >
-                              💾 ここにセーブ
+                              <RpgIcon name="save" className="w-3.5 h-3.5 mr-0.5" />ここにセーブ
                             </button>
                           )}
                         </div>
@@ -2878,7 +2879,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[14.5px] font-black text-[#7f1d1d]">
-                          🔄 ゲームリセット（最初からやり直す）
+                          <RpgIcon name="refresh" className="w-4 h-4 mr-1" />ゲームリセット（最初からやり直す）
                         </div>
                         <div className="text-[11.5px] font-bold text-[#7c3d0c]">
                           誤操作防止のため2重確認後にリセットします（手動セーブスロット1〜3は残ります）
@@ -2899,7 +2900,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex items-center justify-between gap-3 flex-wrap">
                       <div className="min-w-0">
                         <div className="text-[14.5px] font-black text-[#9a3412]">
-                          ⚠️ 【1/2 確認】本当に現在の進行データをリセットしますか？
+                          【1/2 確認】本当に現在の進行データをリセットしますか？
                         </div>
                         <div className="text-[11.5px] font-bold text-[#7c2d12]">
                           現在: {state.year}年目 {state.month}月 {state.day}日 / Lv{state.level} / 所持金 {state.gold.toLocaleString()}G（手動スロットは消えません）
@@ -2929,7 +2930,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex items-center justify-between gap-3 flex-wrap">
                       <div className="min-w-0">
                         <div className="text-[15px] font-black text-[#991b1b]">
-                          🚨 【2/2 最終確認】元に戻せません！本当に最初からやり直しますか？
+                          【2/2 最終確認】元に戻せません！本当に最初からやり直しますか？
                         </div>
                         <div className="text-[11.5px] font-extrabold text-[#7f1d1d]">
                           残したい場合は「やっぱりやめる」を押して上のセーブスロットへ保存してください。
@@ -2962,11 +2963,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               const goalEval = evaluateGoalProgress(state);
               const policyLabel =
                 state.monthlyPolicy === 'aggressive'
-                  ? '🔥 積極販売'
+                  ? '積極販売'
                   : state.monthlyPolicy === 'alchemy'
-                    ? '⚗️ 錬金研究'
+                    ? '錬金研究'
                     : state.monthlyPolicy === 'saving'
-                      ? '💰 堅実節約'
+                      ? '堅実節約'
                       : '未設定';
               return (
               <div className="flex flex-col gap-2.5">
@@ -2975,11 +2976,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-extrabold text-[#7c3d0c]">
-                        🎯 現在の経営目標（{state.goalStage ?? 0}/{SHOP_GOALS.length}達成）
+                        <RpgIcon name="target" className="w-4 h-4 mr-1" />現在の経営目標（{state.goalStage ?? 0}/{SHOP_GOALS.length}達成）
                       </div>
                       <div className="text-[18px] font-black text-[#3b1c0a] truncate">
                         {goalEval.allCompleted
-                          ? '👑 全8目標を完全達成！伝説のお店'
+                          ? '全8目標を完全達成！伝説のお店'
                           : `目標${goalEval.stageNumber}「${goalEval.currentGoal?.title}」`}
                       </div>
                     </div>
@@ -2990,7 +2991,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           : 'bg-[#fffaf0] border-[#c9a374] text-[#5a3316]'
                       }`}
                     >
-                      {goalEval.isCleared ? '✅ 達成済（月末会議で発表）' : `達成度 ${goalEval.overallPct}%`}
+                      {goalEval.isCleared ? '達成済（月末会議で発表）' : `達成度 ${goalEval.overallPct}%`}
                     </span>
                   </div>
                   <div className="text-[12px] font-bold text-[#7c3d0c] bg-[#fef3c7]/80 border border-[#f59e0b]/60 rounded px-2.5 py-1">
@@ -3001,7 +3002,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       {goalEval.conditions.map((c, idx) => (
                         <div key={idx} className="flex flex-col gap-0.5">
                           <div className="flex justify-between text-[13px] font-bold text-[#4a2610] tabular-nums">
-                            <span>{c.met ? '✅ ' : '◻ '} {c.label}</span>
+                            <span>{c.met ? '達成 ' : '未 '}  {c.label}</span>
                             <span>
                               {c.current.toLocaleString()}{c.unit} / {c.mode === 'lte' ? `${c.target.toLocaleString()}${c.unit}以下` : `${c.target.toLocaleString()}${c.unit}`}
                             </span>
@@ -3024,7 +3025,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 {/* Boss Defeats & 6-Rank Processing Unlock Status */}
                 <div className="parchment-box rounded-[8px] p-2.5 flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-[13.5px] font-black text-[#3b1c0a]">
-                    <span>👑 エリアボス討伐＆6段階加工ランク解放</span>
+                    <span><RpgIcon name="crown" className="w-4 h-4 mr-1" />エリアボス討伐＆6段階加工ランク解放</span>
                     <span className="text-[12px] text-[#6e4526] tabular-nums">
                       討伐 {defeatedBossIds.length}/6 ・ 自動加工枠 {autoProcessSlots}/{MAX_AUTO_PROCESS_SLOTS}
                     </span>
@@ -3044,7 +3045,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                               : 'bg-[#f5e9d4] border-[#c9a374] text-[#6e4526]'
                           }`}
                         >
-                          <span className="truncate">{cleared ? '👑 ' : '🔒 '}{boss.areaName}</span>
+                          <span className="truncate">{cleared ? '制覇 ' : '未 '} {boss.areaName}</span>
                           <span className="text-[10.5px] font-black shrink-0">{rankText}</span>
                         </div>
                       );
@@ -3087,9 +3088,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     ))}
                   </div>
                   <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
-                    <button type="button" onClick={() => setEncPage((p) => (p - 1 + encTotalPages) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">◀ 前</button>
+                    <button type="button" onClick={() => setEncPage((p) => (p - 1 + encTotalPages) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">‹ 前</button>
                     <span className="tabular-nums">{safeEncPage + 1} / {encTotalPages}</span>
-                    <button type="button" onClick={() => setEncPage((p) => (p + 1) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">次 ▶</button>
+                    <button type="button" onClick={() => setEncPage((p) => (p + 1) % encTotalPages)} className="parchment-pill-btn px-2.5 py-0.5 cursor-pointer">次 ›</button>
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 flex-1 overflow-y-auto pr-1">
@@ -3124,7 +3125,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
         ) : (
           <div className="w-full h-full flex flex-col overflow-hidden">
             {renderPanelHeader(
-              '🧭 冒険者ギルド',
+              '冒険者ギルド',
               <div className="flex items-center gap-1.5 ml-1">
                 {(['firu', 'sio'] as const).map((expId) => {
                   const isF = expId === 'firu';
@@ -3264,7 +3265,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         explorerSubTab === 'equip' ? 'is-active' : ''
                       }`}
                     >
-                      ⚔ 装備・強化
+                      <RpgIcon name="sword" className="w-3.5 h-3.5 mr-0.5" />装備・強化
                     </button>
                     <button
                       type="button"
@@ -3276,7 +3277,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         explorerSubTab === 'train' ? 'is-active' : ''
                       }`}
                     >
-                      🏋️ 訓練
+                      <RpgIcon name="dumbbell" className="w-3.5 h-3.5 mr-0.5" />訓練
                     </button>
                   </div>
 
@@ -3426,8 +3427,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             {isAreaUnlocked && (
                               <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} title={`相性: ${danger?.dangerLabel}`} />
                             )}
-                            {bossDone ? '👑 ' : bossReady ? '🔥 ' : ''}
-                            <span className="truncate">{isAreaUnlocked ? area.name : '🔒 ？？？'}</span>
+                            {bossDone ? '制覇 ' : bossReady ? '出現 ' : ''}
+                            <span className="truncate">{isAreaUnlocked ? area.name : '？？？'}</span>
                           </span>
                           {isAreaUnlocked && (
                             <span className="text-[10.5px] font-extrabold text-[#1e3a5f] tabular-nums shrink-0">
@@ -3450,7 +3451,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   <div className="rounded-[9px] bg-gradient-to-r from-[#450a0a] via-[#7f1d1d] to-[#450a0a] border-2 border-[#fde047] px-3 py-2 text-[#fef3c7] flex items-center justify-between gap-2 shadow-md shrink-0">
                     <div className="min-w-0 flex flex-col gap-0.5">
                       <div className="text-[14px] font-black text-[#fde047] truncate">
-                        👑 {selectedAreaBossDefeated ? '再戦' : 'ボス出現！'}：{selectedAreaBoss.bossName}
+                        <RpgIcon name="crown" className="w-4 h-4 mr-1" />{selectedAreaBossDefeated ? '再戦' : 'ボス出現！'}：{selectedAreaBoss.bossName}
                       </div>
                       <div className="text-[11px] font-bold flex flex-wrap gap-x-2">
                         <span>敵{selectedAreaBoss.power} vs 自{combatStats.totalPower}</span>
@@ -3470,7 +3471,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 ) : (
                   <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#6e4526] px-1 shrink-0">
                     <span className="truncate">
-                      ⚔ 主な魔物：{selectedAreaMonsters.map((m) => m.name).join('・')}
+                      <RpgIcon name="sword" className="w-3.5 h-3.5 mr-0.5" />主な魔物：{selectedAreaMonsters.map((m) => m.name).join('・')}
                     </span>
                     <span className="shrink-0 tabular-nums">
                       ボス出現まで（全体 {selectedAreaDiscovery.found}/{selectedAreaDiscovery.total}）
@@ -3481,7 +3482,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 <div className="parchment-box rounded-[9px] p-2.5 flex flex-col gap-2 flex-1 min-h-0">
                   <div className="flex items-center justify-between text-[13px] font-black text-[#3b1c0a] shrink-0">
                     <span>
-                      🎯 {selectedExplorer === 'firu' ? 'フィル' : 'シオ'}の固有採取品（発見 {selectedExplorerFoundCount}/5）
+                      <RpgIcon name="target" className="w-3.5 h-3.5 mr-0.5" />{selectedExplorer === 'firu' ? 'フィル' : 'シオ'}の固有採取品（発見 {selectedExplorerFoundCount}/5）
                     </span>
                     <span className="text-[11px] font-bold text-[#6e4526] tabular-nums">
                       周回ボーナス +{getAreaQuantityBonus(state.areaExploreCounts?.[selectedArea.id] ?? 0)}個
@@ -3499,7 +3500,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         selectedTargetDropKey === null ? 'is-selected ring-1 ring-amber-700' : ''
                       }`}
                     >
-                      <span className="text-[20px] leading-none shrink-0">🧭</span>
+                      <RpgIcon name="compass" className="w-5 h-5" />
                       <div className="min-w-0 leading-tight">
                         <div>自由探索</div>
                         <div className="text-[10px] font-bold text-[#6e4526]">新発見ねらい</div>
@@ -3551,10 +3552,10 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     {selectedMission
                       ? `「${selectedMission.areaName}」を派遣中…（あと${selectedMission.daysRemaining}日で帰還）`
                       : selectedInjuryDays > 0
-                        ? `🩹 休養中（あと${selectedInjuryDays}日で復帰）`
+                        ? `休養中（あと${selectedInjuryDays}日で復帰）`
                         : state.gold < expeditionCost
                           ? `所持金不足（依頼料 ${expeditionCost.toLocaleString()}G）`
-                          : `🧭 ${selectedArea.name}へ出発！（${expeditionCost.toLocaleString()}G / 所要 ${estimatedDays}日）`}
+                          : `${selectedArea.name}へ出発！（${expeditionCost.toLocaleString()}G / 所要 ${estimatedDays}日）`}
                   </button>
                 </div>
               </div>

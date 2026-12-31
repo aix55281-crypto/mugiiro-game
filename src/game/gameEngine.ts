@@ -469,7 +469,7 @@ export function getProcessingLockStatus(state: GameState, itemId: number): Proce
       requiredBossAreaName: boss.areaName,
       requiredBossName: boss.bossName,
       reason: 'boss',
-      message: `🔒 「${boss.areaName}」のボス撃破が必要（${RANK_LABELS[rank]}）`,
+      message: `「${boss.areaName}」のボス撃破が必要（${RANK_LABELS[rank]}）`,
     };
   }
 
@@ -488,7 +488,7 @@ export function getProcessingLockStatus(state: GameState, itemId: number): Proce
       requiredBossAreaName: boss?.areaName ?? null,
       requiredBossName: boss?.bossName ?? null,
       reason: 'tech',
-      message: `🔒 技術力 ${requiredTech >= 1 ? requiredTech : need} 以上が必要（現在 ${state.tech}）`,
+      message: `技術力 ${requiredTech >= 1 ? requiredTech : need} 以上が必要（現在 ${state.tech}）`,
     };
   }
 
@@ -505,7 +505,7 @@ export function getProcessingLockStatus(state: GameState, itemId: number): Proce
       requiredBossAreaName: boss?.areaName ?? null,
       requiredBossName: boss?.bossName ?? null,
       reason: 'sold',
-      message: `🔒 解禁まであと ${requiredSold - currentSold}個 販売`,
+      message: `解禁まであと ${requiredSold - currentSold}個 販売`,
     };
   }
 
@@ -1914,7 +1914,7 @@ export function closeDayAndStartNextMorning(
       .join('・');
     const extraSuffix = expRes.expiredItems.length > 4 ? `ほか` : '';
     lastMorningExpiredNote = `${topExpired}${extraSuffix}（計${expRes.totalExpiredQty}個 / 売値${expRes.totalExpiredValue.toLocaleString()}G相当）`;
-    notes.push(`🗑️ 期限切れ廃棄: ${lastMorningExpiredNote}`);
+    notes.push(`期限切れ廃棄: ${lastMorningExpiredNote}`);
   }
 
   // 7c. Add freshly auto-processed outputs (full maxDays freshness!)
@@ -2003,7 +2003,7 @@ export function closeDayAndStartNextMorning(
     notes.push(`今朝の動物生産: ${lastMorningAnimalNote}`);
   }
   if (autoProcParts.length > 0) {
-    notes.push(`🌙 閉店後自動加工: ${autoProcParts.join('・')}`);
+    notes.push(`閉店後自動加工: ${autoProcParts.join('・')}`);
   }
 
   let autoRestockTotalQty = 0;
@@ -2038,7 +2038,7 @@ export function closeDayAndStartNextMorning(
         discoveredItemIds = addDiscoveredItem(discoveredItemIds, NEWSPAPER_ITEM_ID);
         autoRestockTotalQty += qty;
         autoRestockTotalCost += spent;
-        notes.push(`📰 新聞自動仕入れ: +${qty}部(-${spent.toLocaleString()}G)`);
+        notes.push(`新聞自動仕入れ: +${qty}部(-${spent.toLocaleString()}G)`);
       }
     }
   }
@@ -2234,25 +2234,25 @@ export function closeDayAndStartNextMorning(
   if (hasPrevDay && prevRec.bestSalesGold !== null && state.todaySales > prevRec.bestSalesGold) {
     newRecords.push({
       kind: 'sales',
-      label: `🏆 最高売上新記録 ${state.todaySales.toLocaleString()}G`,
+      label: `最高売上新記録 ${state.todaySales.toLocaleString()}G`,
     });
   }
   if (hasPrevDay && operatingProfit > 0 && (prevRec.bestNetProfit === null || operatingProfit > prevRec.bestNetProfit)) {
     newRecords.push({
       kind: 'profit',
-      label: `👑 最高もうけ新記録 +${operatingProfit.toLocaleString()}G`,
+      label: `最高もうけ新記録 +${operatingProfit.toLocaleString()}G`,
     });
   }
   if (hasPrevDay && operatingProfit < 0 && (prevRec.worstNetDeficit === null || operatingProfit < prevRec.worstNetDeficit)) {
     newRecords.push({
       kind: 'deficit',
-      label: `📉 最大赤字記録更新 ${operatingProfit.toLocaleString()}G`,
+      label: `最大赤字記録更新 ${operatingProfit.toLocaleString()}G`,
     });
   }
   if (hasPrevDay && prevRec.bestVisitors !== null && state.todayVisitors > prevRec.bestVisitors) {
     newRecords.push({
       kind: 'visitors',
-      label: `👥 最多来店新記録 ${state.todayVisitors}人`,
+      label: `最多来店新記録 ${state.todayVisitors}人`,
     });
   }
 
@@ -2610,7 +2610,7 @@ function buildMonthlyReportAndApplyGoal(
     monthlyBestDayLabel: '',
     monthlyItemSales: {},
     townMessage: goalCleared
-      ? `🎉 月末会議で ${clearedGoals.length}件の目標を達成！報酬+${totalRewardGold.toLocaleString()}G＆新商品が入荷しました！`
+      ? `月末会議で ${clearedGoals.length}件の目標を達成！報酬+${totalRewardGold.toLocaleString()}G＆新商品が入荷しました！`
       : `${monthLabel}の月末経営会議を開きました。`,
   };
 }
@@ -3571,7 +3571,7 @@ export function dispatchBossChallenge(
     monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + boss.cost,
     firuMission: explorer === 'firu' ? mission : state.firuMission,
     sioMission: explorer === 'sio' ? mission : state.sioMission,
-    townMessage: `⚔️ ${explorerName}が「${boss.areaName}」のボス「${boss.bossName}」へ出撃！`,
+    townMessage: `${explorerName}が「${boss.areaName}」のボス「${boss.bossName}」へ出撃！`,
   };
 }
 
@@ -3669,8 +3669,8 @@ function resolveBossChallengeReturn(
       firstTime ? 5 : 2
     );
     const msg = firstTime
-      ? `🎉 ${explorerName}がボス「${boss.bossName}」を討伐！${boss.unlockPerkLabel}＆新商品が市場に流通！`
-      : `⚔️ ${explorerName}が「${boss.bossName}」に再勝利！報酬を獲得！`;
+      ? `${explorerName}がボス「${boss.bossName}」を討伐！${boss.unlockPerkLabel}＆新商品が市場に流通！`
+      : `${explorerName}が「${boss.bossName}」に再勝利！報酬を獲得！`;
     return {
       nextState: { ...applied.nextState, townMessage: msg },
       report: {
@@ -3990,11 +3990,11 @@ export function runExploration(
         : '';
     const bossReadyNote =
       newlyDiscovered && isAreaBossUnlocked(unlockedCheck.nextState, area.id)
-        ? ` 👹「${area.name}」の全アイテム発見！ボスが登場！`
+        ? ` 「${area.name}」の全アイテム発見！ボスが登場！`
         : '';
     const injuryNote =
       injured !== 'none'
-        ? ` 🩹${injured === 'heavy' ? '重傷' : '軽傷'}(治療-${medicalCost.toLocaleString()}G/休養${injuryDays}日)`
+        ? ` ${injured === 'heavy' ? '重傷' : '軽傷'}(治療-${medicalCost.toLocaleString()}G/休養${injuryDays}日)`
         : '';
 
     return {
@@ -4369,7 +4369,7 @@ export function loadFromSaveSlot(slot: SaveSlotId): GameState | null {
     return {
       ...hydrated,
       isRunning: false,
-      townMessage: `📂 セーブスロット${slot}（${hydrated.year}年目 ${hydrated.month}月 ${hydrated.day}日）を読み込みました！`,
+      townMessage: `セーブスロット${slot}（${hydrated.year}年目 ${hydrated.month}月 ${hydrated.day}日）を読み込みました！`,
     };
   } catch {
     return null;
@@ -4393,7 +4393,7 @@ export function resetAllGameData(): GameState {
   const fresh = createInitialGameState();
   return {
     ...fresh,
-    townMessage: '🔄 ゲームを最初からリセットしました！今日も一緒に頑張りましょう！',
+    townMessage: 'ゲームを最初からリセットしました！今日も一緒に頑張りましょう！',
   };
 }
 
@@ -4507,7 +4507,7 @@ export function createMidGameTestState(): GameState {
       worstNetDeficit: -120,
       bestVisitors: 42,
     },
-    townMessage: '🧪 テストプレイ（物語中盤）を読み込みました！メロウの森のボス戦・武器装備・自動加工・月末会議をお試しください！',
+    townMessage: 'テストプレイ（物語中盤）を読み込みました！メロウの森のボス戦・武器装備・自動加工・月末会議をお試しください！',
     processMessageLine1: 'Rank 1〜3の加工が解放済み！（Rank 4以降はボス撃破で解放）',
     processMessageLine2: '閉店後の自動加工枠 2/5枠（登録済み：イシュワルド水・小麦粉）',
   };

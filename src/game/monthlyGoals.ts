@@ -56,7 +56,7 @@ export interface GoalEvaluation {
 
 export const MONTHLY_POLICIES: Array<{
   id: Exclude<MonthlyPolicyId, 'none'>;
-  icon: string;
+  icon: 'flame' | 'alchemy' | 'coin';
   name: string;
   shortDesc: string;
   bonusTag: string;
@@ -64,7 +64,7 @@ export const MONTHLY_POLICIES: Array<{
 }> = [
   {
     id: 'aggressive',
-    icon: '🔥',
+    icon: 'flame',
     name: '積極販売',
     shortDesc: '来客魅力+8・まとめ買い率UP！お客さんをどんどん呼んで売上を伸ばします。',
     bonusTag: '来客＆売上重視',
@@ -72,7 +72,7 @@ export const MONTHLY_POLICIES: Array<{
   },
   {
     id: 'alchemy',
-    icon: '⚗️',
+    icon: 'alchemy',
     name: '錬金研究',
     shortDesc: '加工の成功率+10%＆加工での獲得経験値がアップ！高単価な加工品で稼ぐ方針です。',
     bonusTag: '技術＆加工重視',
@@ -80,7 +80,7 @@ export const MONTHLY_POLICIES: Array<{
   },
   {
     id: 'saving',
-    icon: '💰',
+    icon: 'coin',
     name: '堅実節約',
     shortDesc: 'お店の維持費15%OFF＆探索の持ち帰り数+15%！出費を抑えて蓄えます。',
     bonusTag: '維持費＆探索重視',

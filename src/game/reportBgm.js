@@ -70,50 +70,89 @@ const ReportBGM = (() => {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
 
+  function disconnectNodes(...nodes) {
+    nodes.forEach(n => {
+      if (!n) return;
+      try { n.disconnect(); } catch {}
+    });
+  }
+
   function env(t, dur, vol, atk) {
+    const startT = Math.max(t, ctx.currentTime + 0.015);
+    const attackT = Math.max(0.006, atk || 0.02);
+    const sustainT = startT + Math.max(dur, attackT + 0.02);
+    const releaseEnd = sustainT + 0.24;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol, t + atk);
-    g.gain.setTargetAtTime(vol * 0.6, t + atk, 0.1);
-    g.gain.setTargetAtTime(0, t + Math.max(dur, atk + 0.02), 0.06);
-    return g;
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, startT);
+    g.gain.linearRampToValueAtTime(vol, startT + attackT);
+    g.gain.linearRampToValueAtTime(vol * 0.62, sustainT);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    return { g, startT, stopT: releaseEnd + 0.03 };
   }
   function pan(node, x) {
-    if (!ctx.createStereoPanner) { node.connect(bus); return; }
+    if (!ctx.createStereoPanner) { node.connect(bus); return null; }
     const p = ctx.createStereoPanner();
     p.pan.value = x; node.connect(p); p.connect(bus);
+    return p;
   }
 
   // 少しずらした2つの波を重ねて厚みを出し、フィルタで角を丸める
   function voice(f, t, dur, vol, o) {
-    const g = env(t, dur, vol, o.atk || 0.02), lp = ctx.createBiquadFilter();
+    const { g, startT, stopT } = env(t, dur, vol, o.atk || 0.02);
+    const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.setValueAtTime(o.cut * 1.8, t);
-    lp.frequency.setTargetAtTime(o.cut, t + 0.03, 0.12);
-    lp.connect(g); pan(g, o.pan || 0);
-    [-7, 7].forEach(dt => {
+    lp.frequency.setValueAtTime(o.cut * 1.8, startT);
+    lp.frequency.setTargetAtTime(o.cut, startT + 0.03, 0.12);
+    lp.connect(g);
+    const panNode = pan(g, o.pan || 0);
+    let ended = 0;
+    const oscs = [-7, 7].map(dt => {
       const osc = ctx.createOscillator();
       osc.type = o.type; osc.frequency.value = f; osc.detune.value = dt;
-      osc.connect(lp); osc.start(t); osc.stop(t + dur + 0.4);
+      osc.connect(lp);
+      osc.onended = () => {
+        disconnectNodes(osc);
+        if (++ended === 2) disconnectNodes(lp, g, panNode);
+      };
+      osc.start(startT); osc.stop(stopT);
+      return osc;
     });
+    void oscs;
   }
 
   function hit(t, type, hz, dur, vol) { // スネア・シンバル
+    const startT = Math.max(t, ctx.currentTime + 0.015);
+    const attackEnd = startT + 0.005;
+    const decayEnd = startT + Math.max(0.02, dur);
+    const releaseEnd = decayEnd + 0.018;
     const s = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
     s.buffer = noise; fl.type = type; fl.frequency.value = hz;
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, startT);
+    g.gain.linearRampToValueAtTime(vol, attackEnd);
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
     s.connect(fl); fl.connect(g); g.connect(bus);
-    s.start(t); s.stop(t + dur);
+    s.onended = () => disconnectNodes(s, fl, g);
+    s.start(startT); s.stop(releaseEnd + 0.02);
   }
   function kick(t, vol) {
+    const startT = Math.max(t, ctx.currentTime + 0.015);
+    const attackEnd = startT + 0.005;
+    const decayEnd = startT + 0.2;
+    const releaseEnd = startT + 0.22;
     const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.setValueAtTime(140, t);
-    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.frequency.setValueAtTime(140, startT);
+    o.frequency.exponentialRampToValueAtTime(45, startT + 0.12);
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, startT);
+    g.gain.linearRampToValueAtTime(vol, attackEnd);
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
     o.connect(g); g.connect(bus);
-    o.start(t); o.stop(t + 0.22);
+    o.onended = () => disconnectNodes(o, g);
+    o.start(startT); o.stop(releaseEnd + 0.02);
   }
 
   // 旋律より3半音以上下で一番近い和音の音を、ハモリに使う
@@ -154,18 +193,18 @@ const ReportBGM = (() => {
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
     setup(); // 毎回作り直して、前の曲の残響を持ち越さない
     const p = P[n], mel = p.m.split(" "), len = 30 / p.bpm;
-    let i = 0, next = ctx.currentTime + 0.05;
+    let i = 0, next = ctx.currentTime + 0.06;
     // setIntervalの揺れを避けるため、少し先の音を予約する
     const tick = () => {
       if (!ctx || !master || ctx.state !== "running") return;
-      if (next < ctx.currentTime) next = ctx.currentTime; // 裏タブ復帰時の音の連打防止
-      while (next < ctx.currentTime + 0.2) {
+      if (next < ctx.currentTime + 0.02) next = ctx.currentTime + 0.06; // 裏タブ復帰時の音の連打防止
+      while (next < ctx.currentTime + 0.35) {
         step(p, mel, i, next, len);
         next += len;
         i = (i + 1) % mel.length;
       }
     };
-    timer = setInterval(tick, 50);
+    timer = setInterval(tick, 35);
     ctx.resume().then(() => {
       if (ctx && ctx.state === "running" && master) {
         removeResumeListeners();

@@ -120,6 +120,7 @@ function buildDaySong(): { ev: DayEvent[]; len: number } {
 type OutNode = GainNode & {
   dry?: GainNode;
   echo?: DelayNode;
+  echoLp?: BiquadFilterNode;
   fb?: GainNode;
   comp?: DynamicsCompressorNode;
 };
@@ -148,6 +149,17 @@ let visibilityBound = false;
 let resumeBound = false;
 
 const GESTURE_EVENTS: Array<keyof WindowEventMap> = ['pointerdown', 'click', 'touchend', 'keydown'];
+
+function disconnectNodes(...nodes: Array<AudioNode | null | undefined>): void {
+  for (const node of nodes) {
+    if (!node) continue;
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore already disconnected nodes
+    }
+  }
+}
 
 function removeResumeListeners(): void {
   if (!resumeBound || typeof window === 'undefined') return;
@@ -209,35 +221,47 @@ function midiToFreq(m: number): number {
 
 function playNote(n: DayEvent, t: number): void {
   if (!ac || !dryBus || !out) return;
+  const startT = Math.max(t, ac.currentTime + 0.015);
   const g = ac.createGain();
+  g.gain.value = 0;
   g.connect(dryBus);
-  g.gain.setValueAtTime(0.0001, t);
+  g.gain.setValueAtTime(0, startT);
 
   if (n.type === 'shaker') {
-    if (!noise) return;
+    if (!noise) {
+      disconnectNodes(g);
+      return;
+    }
     const src = ac.createBufferSource();
-    const hp = ac.createBiquadFilter();
+    const bp = ac.createBiquadFilter();
     src.buffer = noise;
-    hp.type = 'highpass';
-    hp.frequency.value = 6500;
-    src.connect(hp).connect(g);
-    g.gain.linearRampToValueAtTime(0.025, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
-    src.start(t);
-    src.stop(t + n.d + 0.02);
+    bp.type = 'bandpass';
+    bp.frequency.value = 5600;
+    bp.Q.value = 1.6;
+    src.connect(bp).connect(g);
+    const releaseEnd = startT + n.d + 0.03;
+    g.gain.linearRampToValueAtTime(0.013, startT + 0.012);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    src.onended = () => disconnectNodes(src, bp, g);
+    src.start(startT);
+    src.stop(releaseEnd + 0.01);
     return;
   }
 
   if (n.type === 'wood') {
     const o = ac.createOscillator();
     o.type = 'triangle';
-    o.frequency.setValueAtTime(760, t);
-    o.frequency.exponentialRampToValueAtTime(520, t + 0.04);
+    o.frequency.setValueAtTime(740, startT);
+    o.frequency.exponentialRampToValueAtTime(520, startT + 0.045);
     o.connect(g);
-    g.gain.linearRampToValueAtTime(0.045, t + 0.003);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
-    o.start(t);
-    o.stop(t + n.d + 0.02);
+    const decayEnd = startT + Math.max(0.02, n.d);
+    const releaseEnd = decayEnd + 0.018;
+    g.gain.linearRampToValueAtTime(0.036, startT + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    o.onended = () => disconnectNodes(o, g);
+    o.start(startT);
+    o.stop(releaseEnd + 0.012);
     return;
   }
 
@@ -251,31 +275,45 @@ function playNote(n: DayEvent, t: number): void {
     lp.type = 'lowpass';
     lp.frequency.value = 2400;
     o.connect(lp).connect(g);
-    // やさしいビブラート
+    const attackEnd = startT + 0.032;
+    const sustainEnd = Math.max(attackEnd + 0.008, startT + n.d * 0.75);
+    const releaseEnd = Math.max(sustainEnd + 0.02, startT + n.d + 0.14);
+
+    // やさしいビブラート（連続ランプで開始・終了）
     const lfo = ac.createOscillator();
     const depth = ac.createGain();
     lfo.frequency.value = 5.2;
-    depth.gain.setValueAtTime(0, t);
-    depth.gain.linearRampToValueAtTime(f * 0.005, t + 0.22);
+    depth.gain.value = 0;
+    depth.gain.setValueAtTime(0, startT);
+    depth.gain.linearRampToValueAtTime(f * 0.005, Math.min(startT + 0.22, sustainEnd));
+    depth.gain.linearRampToValueAtTime(0, releaseEnd);
     lfo.connect(depth).connect(o.frequency);
-    lfo.start(t);
-    lfo.stop(t + n.d + 0.25);
+    lfo.start(startT);
+    lfo.stop(releaseEnd + 0.02);
 
-    g.gain.linearRampToValueAtTime(0.11, t + 0.028);
-    g.gain.setValueAtTime(0.095, t + Math.max(0.03, n.d * 0.72));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + n.d + 0.12);
-    o.start(t);
-    o.stop(t + n.d + 0.15);
+    g.gain.linearRampToValueAtTime(0.105, attackEnd);
+    g.gain.linearRampToValueAtTime(0.088, sustainEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    o.onended = () => disconnectNodes(o, lfo, depth, lp, g);
+    o.start(startT);
+    o.stop(releaseEnd + 0.02);
     return;
   }
 
   if (n.type === 'harp') {
     o.type = 'triangle';
-    o.connect(g);
-    g.gain.linearRampToValueAtTime(0.065, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
-    o.start(t);
-    o.stop(t + n.d + 0.05);
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 3600;
+    o.connect(lp).connect(g);
+    const decayEnd = startT + Math.max(0.04, n.d);
+    const releaseEnd = decayEnd + 0.03;
+    g.gain.linearRampToValueAtTime(0.058, startT + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    o.onended = () => disconnectNodes(o, lp, g);
+    o.start(startT);
+    o.stop(releaseEnd + 0.015);
     return;
   }
 
@@ -283,34 +321,42 @@ function playNote(n: DayEvent, t: number): void {
     o.type = 'triangle';
     const lp = ac.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 520;
+    lp.frequency.value = 480;
     o.connect(lp).connect(g);
-    g.gain.linearRampToValueAtTime(0.15, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
-    o.start(t);
-    o.stop(t + n.d + 0.05);
+    const decayEnd = startT + Math.max(0.05, n.d);
+    const releaseEnd = decayEnd + 0.035;
+    g.gain.linearRampToValueAtTime(0.135, startT + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, decayEnd);
+    g.gain.linearRampToValueAtTime(0, releaseEnd);
+    o.onended = () => disconnectNodes(o, lp, g);
+    o.start(startT);
+    o.stop(releaseEnd + 0.015);
     return;
   }
 
-  // pad
+  // pad（連続ランプで段差クリックを完全防止）
   o.type = 'sine';
   o.connect(g);
-  g.gain.linearRampToValueAtTime(0.018, t + 0.18);
-  g.gain.setValueAtTime(0.016, t + Math.max(0.2, n.d - 0.18));
-  g.gain.linearRampToValueAtTime(0.0001, t + n.d + 0.15);
-  o.start(t);
-  o.stop(t + n.d + 0.2);
+  const attackEnd = startT + 0.18;
+  const sustainEnd = Math.max(attackEnd + 0.04, startT + n.d - 0.18);
+  const releaseEnd = Math.max(sustainEnd + 0.04, startT + n.d + 0.16);
+  g.gain.linearRampToValueAtTime(0.018, attackEnd);
+  g.gain.linearRampToValueAtTime(0.015, sustainEnd);
+  g.gain.linearRampToValueAtTime(0, releaseEnd);
+  o.onended = () => disconnectNodes(o, g);
+  o.start(startT);
+  o.stop(releaseEnd + 0.02);
 }
 
 function tick(): void {
   if (!ac || !song || ac.state !== 'running') return;
-  if (base + song.ev[idx].t < ac.currentTime - 0.5) {
-    base = ac.currentTime + 0.08;
+  if (base + song.ev[idx].t < ac.currentTime - 0.15) {
+    base = ac.currentTime + 0.08 - song.ev[idx].t;
   }
   for (;;) {
     const t = base + song.ev[idx].t;
-    if (t > ac.currentTime + 0.3) break;
-    if (t > ac.currentTime - 0.1) playNote(song.ev[idx], t);
+    if (t > ac.currentTime + 0.45) break;
+    if (t >= ac.currentTime - 0.02) playNote(song.ev[idx], t);
     if (++idx === song.ev.length) {
       idx = 0;
       base += song.len;
@@ -352,15 +398,7 @@ export function stopDayBgm(): void {
     old.gain.setValueAtTime(old.gain.value, now);
     old.gain.linearRampToValueAtTime(0, now + 0.04);
     window.setTimeout(() => {
-      try {
-        oldDry?.disconnect();
-        old.echo?.disconnect();
-        old.fb?.disconnect();
-        old.disconnect();
-        old.comp?.disconnect();
-      } catch {
-        // Ignore already disconnected nodes
-      }
+      disconnectNodes(oldDry, old.echo, old.echoLp, old.fb, old, old.comp);
       if (sessionId === mySession && !out && ctx.state === 'running') {
         ctx.suspend().catch(() => {});
       }
@@ -397,27 +435,40 @@ export function startDayBgm(volume: number): void {
   }
 
   song = buildDaySong();
+  const now = ac.currentTime;
   const bus = ac.createGain();
   bus.gain.value = 1;
   const masterGain: OutNode = ac.createGain();
-  masterGain.gain.value = currentVolume;
+  masterGain.gain.value = 0;
+  masterGain.gain.setValueAtTime(0, now);
+  masterGain.gain.linearRampToValueAtTime(currentVolume, now + 0.06);
   const comp = ac.createDynamicsCompressor();
+  comp.threshold.value = -12;
+  comp.knee.value = 18;
+  comp.ratio.value = 4;
+  comp.attack.value = 0.01;
+  comp.release.value = 0.2;
   bus.connect(masterGain);
   masterGain.connect(comp);
   comp.connect(ac.destination);
 
-  // 店の木の響きをイメージした控えめなエコー (必ず masterGain を通す！)
+  // 店の木の響きをイメージした控えめで温かいエコー (ローパス付き・必ず masterGain を通す！)
   const echo = ac.createDelay(1.5);
+  const echoLp = ac.createBiquadFilter();
   const fb = ac.createGain();
   echo.delayTime.value = E * 1.5;
+  echoLp.type = 'lowpass';
+  echoLp.frequency.value = 3200;
   fb.gain.value = 0.18;
   bus.connect(echo);
-  echo.connect(fb);
+  echo.connect(echoLp);
+  echoLp.connect(fb);
   fb.connect(echo);
   fb.connect(masterGain);
 
   masterGain.dry = bus;
   masterGain.echo = echo;
+  masterGain.echoLp = echoLp;
   masterGain.fb = fb;
   masterGain.comp = comp;
   dryBus = bus;
@@ -425,7 +476,7 @@ export function startDayBgm(volume: number): void {
 
   idx = 0;
   base = ac.currentTime + 0.1;
-  timer = window.setInterval(tick, 50);
+  timer = window.setInterval(tick, 35);
 
   ac.resume()
     .then(() => {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ASSET_PATHS } from '../game/gameData';
 import { DialogueLine, InteractiveEvent } from '../game/eventChoices';
+import { RpgIcon } from './RpgIcon';
 
 interface EventChoiceModalProps {
   event: InteractiveEvent;
@@ -76,8 +77,9 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
     >
       {/* Top Event Badge */}
       <div className="flex justify-center">
-        <div className="px-4 py-1.5 rounded-full bg-gradient-to-b from-[#2b3768] to-[#171f40] border-2 border-[#e2be68] text-[#fde68a] text-[14px] font-extrabold tracking-wide shadow-lg">
-          ✨ {event.badge}
+        <div className="px-4 py-1.5 rounded-full bg-gradient-to-b from-[#2b3768] to-[#171f40] border-2 border-[#e2be68] text-[#fde68a] text-[14px] font-extrabold tracking-wide shadow-lg flex items-center gap-1.5">
+          <RpgIcon name="sparkle" className="w-3.5 h-3.5" />
+          <span>{event.badge}</span>
         </div>
       </div>
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RpgIcon } from './RpgIcon';
 import { RANK_LABELS } from '../game/adventureCatalog';
 import {
   formatExpiryStatus,
@@ -130,9 +131,9 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const nextExpandCost = getExpandAutoProcessSlotsCost(autoSlots);
 
   const lockBadgeFor = (reason: 'none' | 'boss' | 'tech' | 'sold' | 'impossible') => {
-    if (reason === 'boss') return '👹';
-    if (reason === 'tech' || reason === 'impossible') return '🔧';
-    if (reason === 'sold') return '📦';
+    if (reason === 'boss') return 'ボス';
+    if (reason === 'tech' || reason === 'impossible') return '技術';
+    if (reason === 'sold') return '販売';
     return '';
   };
 
@@ -186,7 +187,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
       <header className="shrink-0 h-[50px] px-3 bg-gradient-to-b from-[#542a14] via-[#3e1d0b] to-[#2c1306] border-b-[2.5px] border-[#d6a449] flex items-center justify-between gap-2 text-[#fdf3df]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[19px] font-black tracking-wide whitespace-nowrap">
-            ⚗️ 錬金・加工工房
+            <RpgIcon name="alchemy" className="w-5 h-5 mr-1" />錬金・加工工房
           </span>
           <span className="px-2.5 py-0.5 rounded-full bg-[#1a2c4a] border border-[#60a5fa]/70 text-[#dbeafe] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
             技術 {state.tech}
@@ -231,7 +232,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
             }}
             className="h-[32px] px-3 rounded-[7px] border-2 border-[#e2aa3b] bg-[#7c2d12] text-[#fff8e8] text-[13.5px] font-black cursor-pointer hover:brightness-115 whitespace-nowrap"
           >
-            ✕ 閉じる
+            閉じる
           </button>
         </div>
       </header>
@@ -253,7 +254,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 : 'bg-[#f4e4c7] border-[#9e6e3e]/70 text-[#5a3316] hover:bg-[#fff3d6]'
             }`}
           >
-            <span>⚗️</span>
+            <RpgIcon name="alchemy" className="w-4 h-4" />
             <span>手動で加工する</span>
           </button>
 
@@ -271,7 +272,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 : 'bg-[#f4e4c7] border-[#9e6e3e]/70 text-[#1e3a5f] hover:bg-[#e5edf7]'
             }`}
           >
-            <span>🌙</span>
+            <RpgIcon name="moon" className="w-4 h-4" />
             <span>閉店後の自動加工棚</span>
             <span
               className={`px-2 py-0.5 rounded-full text-[12px] font-black tabular-nums leading-none ${
@@ -302,7 +303,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                   }}
                   className="parchment-pill-btn px-3 py-1 text-[13px] font-extrabold leading-tight cursor-pointer whitespace-nowrap"
                 >
-                  ◀ 前
+                  ‹ 前
                 </button>
                 <span className="text-[13.5px] font-extrabold tabular-nums text-[#2c1509] whitespace-nowrap px-1">
                   {safePage + 1}/{totalPages}
@@ -315,14 +316,14 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                   }}
                   className="parchment-pill-btn px-3 py-1 text-[13px] font-extrabold leading-tight cursor-pointer whitespace-nowrap"
                 >
-                  次 ▶
+                  次 ›
                 </button>
               </div>
             </div>
 
             {ownedProcessable.length === 0 ? (
               <div className="parchment-box rounded-[8px] flex-1 flex flex-col items-center justify-center p-4 text-center gap-2 text-[#5a3316]">
-                <span className="text-[32px]">⚗️</span>
+                <RpgIcon name="alchemy" className="w-8 h-8" />
                 <div className="text-[18px] font-extrabold">
                   現在、加工できる所持商品がありません。
                 </div>
@@ -396,7 +397,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               </span>
                               {autoSlotNum >= 0 && (
                                 <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0">
-                                  🌙枠{autoSlotNum + 1}
+                                  自動{autoSlotNum + 1}
                                 </span>
                               )}
                               {showSrcExp && (
@@ -409,7 +410,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                         : 'bg-[#2563eb]'
                                   }`}
                                 >
-                                  ⏳{srcExpBadge}
+                                  {srcExpBadge}
                                 </span>
                               )}
                             </div>
@@ -484,7 +485,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                 <span>累計販売 <strong className="text-[#2c1509]">{outSold}個</strong></span>
                               </>
                             ) : (
-                              <span className="text-[#92400e]">✨ 未発見のレシピ</span>
+                              <span className="text-[#92400e]">未発見のレシピ</span>
                             )}
                           </div>
                         </div>
@@ -608,7 +609,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                 : '？？？';
                               return (
                                 <span className="text-[10.5px] font-black text-[#1d4ed8] leading-none truncate">
-                                  ⏳ 鮮度リセット：{inLabel} → {outLabel}
+                                  鮮度リセット：{inLabel} → {outLabel}
                                 </span>
                               );
                             })()}
@@ -659,8 +660,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             <div className="flex flex-col items-center leading-tight gap-0.5">
                               <span className="text-[16px] font-black whitespace-nowrap">
                                 {isOutRevealed
-                                  ? `▶ タップして ${plannedCount}回 加工する！`
-                                  : `▶ タップして ${plannedCount}回 加工する！（未知のアイテムに挑戦！）`}
+                                  ? `› タップして ${plannedCount}回 加工する！`
+                                  : `› タップして ${plannedCount}回 加工する！（未知のアイテムに挑戦！）`}
                               </span>
                               <span className="text-[11.5px] font-extrabold opacity-90 tabular-nums whitespace-nowrap">
                                 消費 {plannedCount * requiredInput}個 ・ HP -{plannedCount * hpPerAttempt} ・ 時間 +{plannedCount * 2}分
@@ -699,7 +700,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           : 'parchment-pill-btn text-[#2c1509]'
                       }`}
                     >
-                      {isSelectedAuto ? '🌙 自動加工: ON' : '🌙 自動加工に登録'}
+                      {isSelectedAuto ? '自動加工: ON' : '自動加工に登録'}
                     </button>
                   </div>
                 </div>
@@ -746,7 +747,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             className="wood-shelf-slot is-locked w-full h-full px-3 flex items-center justify-center text-[13.5px] font-extrabold text-amber-100/85"
                           >
                             <span className="px-3 py-1 rounded bg-[#231005]/80 border border-[#754723]/70">
-                              🔒 枠{slotIdx + 1}（大工で増設
+                              鍵 枠{slotIdx + 1}（大工で増設
                               {isNextExpand ? `：${nextExpandCost.toLocaleString()}G` : ''}）
                             </span>
                           </div>
@@ -772,7 +773,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               枠{slotIdx + 1}
                             </span>
                             <span className="px-3 py-1 rounded bg-[#2a1306]/75 border border-amber-200/40 text-amber-100 text-[13px] font-extrabold">
-                              {isSelectedSlot ? '▶ ' : '＋ '}未登録（右の一覧から選択）
+                              {isSelectedSlot ? '› ' : '＋ '}未登録（右の一覧から選択）
                             </span>
                           </button>
                         );
@@ -868,8 +869,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                 </span>
                                 {slotLock.locked ? (
                                   <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black">
-                                    🔒
-                                  </span>
+                                                                      </span>
                                 ) : (
                                   <span className="text-[#166534] font-black">
                                     {slotSpec.successRate}%
@@ -905,8 +905,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 <div className="flex items-center justify-between gap-1.5 min-w-0">
                   <span className="text-[12.5px] font-black text-[#1e3a5f] truncate">
                     {selectedAutoDef && selectedAutoTargetDef
-                      ? `⚙ 枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」の回数`
-                      : `⚙ 枠${safeSelectedAutoSlot + 1}（未登録）の回数`}
+                      ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」の回数`
+                      : `枠${safeSelectedAutoSlot + 1}（未登録）の回数`}
                   </span>
                   {selectedAutoCount !== null && autoIds.length >= 2 && (
                     <button
@@ -949,7 +949,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
               <div className="flex flex-col gap-1.5 shrink-0 border-b border-[#c9a374] pb-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13.5px] font-black text-[#2c1509]">
-                    ▶ 枠{safeSelectedAutoSlot + 1} に入れる商品を選択
+                    › 枠{safeSelectedAutoSlot + 1} に入れる商品を選択
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -1048,7 +1048,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           }`}
                         >
                           {registeredSlotIdx >= 0
-                            ? `🌙 枠${registeredSlotIdx + 1}`
+                            ? `自動${registeredSlotIdx + 1}`
                             : `＋ 枠${safeSelectedAutoSlot + 1}`}
                         </span>
                       </button>

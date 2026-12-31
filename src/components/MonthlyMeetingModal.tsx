@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { RpgIcon } from './RpgIcon';
 import {
   ASSET_PATHS,
   GameState,
@@ -221,7 +222,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
       {/* HEADER: Title + 4 Phase Navigation Pills */}
       <header className="relative z-30 h-[50px] shrink-0 px-4 bg-gradient-to-b from-[#4d2612]/95 to-[#2b1409]/95 border-b-[3px] border-[#d6a449] flex items-center justify-between gap-2 shadow-lg">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[20px]" aria-hidden="true">🕯️</span>
+          <RpgIcon name="flame" className="w-5 h-5" />
           <div className="flex flex-col leading-tight min-w-0">
             <span className="text-[12.5px] font-bold text-[#f6d98e] tracking-wide">
               {report.monthLabel}
@@ -280,7 +281,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
             <div className="flex-1 min-h-0 p-4 flex flex-col justify-between gap-3 overflow-y-auto">
               <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
                 <span className="text-[20px] font-black text-[#3b1c0a]">
-                  📖 {report.monthLabel}の営業まとめ
+                  <RpgIcon name="book" className="w-4 h-4 mr-1" />{report.monthLabel}の営業まとめ
                 </span>
                 <span className="text-[13.5px] font-bold text-[#6e4526] bg-[#fffaf0] px-3 py-0.5 rounded-full border border-[#c9a374]">
                   集計 {report.daysCount}日分
@@ -333,7 +334,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
               {/* TOP 3 Best Sellers */}
               <div className="flex flex-col gap-2">
                 <span className="text-[16px] font-extrabold text-[#4a2610]">
-                  🏆 よく売れた商品ベスト3
+                  <RpgIcon name="trophy" className="w-4 h-4 mr-1" />よく売れた商品ベスト3
                 </span>
                 {report.topItems.length === 0 ? (
                   <div className="rounded-[9px] bg-[#fffaf0]/80 border border-[#c9a374] px-4 py-4 text-center text-[15.5px] font-bold text-[#6e4526]">
@@ -382,7 +383,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
             <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto">
               <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
                 <span className="text-[20px] font-black text-[#3b1c0a]">
-                  💡 ルヴェルの「もっと儲かる！」分析
+                  <RpgIcon name="bulb" className="w-4 h-4 mr-1" />ルヴェルの「もっと儲かる！」分析
                 </span>
                 <span className="text-[13.5px] font-bold text-[#6e4526]">
                   実データに基づく作戦メモ
@@ -405,7 +406,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                         />
                       ) : (
                         <span className="text-[26px]" aria-hidden="true">
-                          📊
+                          <RpgIcon name="chart" className="w-5 h-5" />
                         </span>
                       )}
                     </div>
@@ -439,7 +440,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
             <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto">
               <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
                 <span className="text-[20px] font-black text-[#3b1c0a]">
-                  🎯 経営目標＆ご褒美・解禁
+                  <RpgIcon name="target" className="w-4 h-4 mr-1" />経営目標＆ご褒美・解禁
                 </span>
                 <span className="text-[14px] font-black text-[#7c3d0c] tabular-nums">
                   達成 {report.goalStageAfter} / {SHOP_GOALS.length}
@@ -453,7 +454,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     <div className="rounded-[10px] bg-gradient-to-r from-[#fef3c7] via-[#fde68a] to-[#fef3c7] border-2 border-[#d97706] px-4 py-2.5 flex flex-col gap-1.5 shadow-sm">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[15px] font-black text-[#92400e] tracking-wider">
-                          🎉 まとめて {report.clearedGoals.length}件の目標を達成！BATCH CLEAR!
+                          まとめて {report.clearedGoals.length}件の目標を達成！BATCH CLEAR!
                         </span>
                         <div className="flex items-center gap-1.5 flex-wrap justify-end text-[13.5px] font-black">
                           <span className="px-2.5 py-0.5 rounded-full bg-white/90 border border-[#d97706] text-[#92400e]">
@@ -478,7 +479,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                             className="flex items-center justify-between gap-2 rounded-[7px] bg-white/80 border border-[#d97706]/60 px-2.5 py-1 text-[14px] font-extrabold text-[#3b1c0a]"
                           >
                             <span className="truncate">
-                              ✅ 目標{cg.stage}「{cg.title}」
+                              <RpgIcon name="check" className="w-3.5 h-3.5 mr-1" />目標{cg.stage}「{cg.title}」
                             </span>
                             <span className="text-[12.5px] text-[#92400e] tabular-nums whitespace-nowrap shrink-0">
                               +{cg.rewardGold.toLocaleString()}G
@@ -493,7 +494,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     <div className="rounded-[10px] bg-gradient-to-r from-[#fef3c7] via-[#fde68a] to-[#fef3c7] border-2 border-[#d97706] px-4 py-2.5 flex items-center justify-between gap-2 shadow-sm">
                       <div className="flex flex-col leading-tight">
                         <span className="text-[12.5px] font-black text-[#92400e] tracking-wider">
-                          🎉 目標達成！CLEAR!
+                          目標達成！CLEAR!
                         </span>
                         <span className="text-[21px] font-black text-[#3b1c0a]">
                           「{report.clearedGoalTitle}」
@@ -521,7 +522,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                   {report.unlockedMarketItems.length > 0 && (
                     <div className="flex flex-col gap-1.5">
                       <span className="text-[15px] font-extrabold text-[#4a2610]">
-                        🛒 市場に新しく入荷した商品（{report.unlockedMarketItems.length}品）
+                        <RpgIcon name="market" className="w-4 h-4 mr-1" />市場に新しく入荷した商品（{report.unlockedMarketItems.length}品）
                       </span>
                       <div className="grid grid-cols-2 gap-2 max-h-[126px] overflow-y-auto pr-1">
                         {report.unlockedMarketItems.map((m) => {
@@ -568,11 +569,11 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                   {report.unlockedFeatures.length > 0 && (
                     <div className="rounded-[9px] bg-[#fffaf0] border-2 border-[#b08350] px-3.5 py-2 flex flex-col gap-1 max-h-[110px] overflow-y-auto">
                       <span className="text-[14.5px] font-extrabold text-[#5c3618]">
-                        ✨ 解放された特典・制限解除
+                        <RpgIcon name="sparkle" className="w-4 h-4 mr-1" />解放された特典・制限解除
                       </span>
                       {report.unlockedFeatures.map((feat, i) => (
                         <div key={i} className="text-[14.5px] font-extrabold text-[#166534] leading-snug">
-                          ✔ {feat}
+                          ・{feat}
                         </div>
                       ))}
                     </div>
@@ -592,7 +593,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     {evalAfter.conditions.map((c, idx) => (
                       <div key={idx} className="flex flex-col gap-1">
                         <div className="flex justify-between text-[15px] font-bold text-[#4a2610] tabular-nums">
-                          <span>{c.met ? '✅ ' : '◻ '} {c.label}</span>
+                          <span>{c.met ? '達成 ' : '未 '}  {c.label}</span>
                           <span>
                             {c.current.toLocaleString()}{c.unit} / {c.mode === 'lte' ? `${c.target.toLocaleString()}${c.unit}以下` : `${c.target.toLocaleString()}${c.unit}`}
                           </span>
@@ -613,7 +614,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
 
                   <div className="rounded-[10px] bg-[#fffaf0]/90 border-2 border-dashed border-[#c9a374] px-4 py-2.5 flex flex-col gap-1.5">
                     <span className="text-[14.5px] font-extrabold text-[#7c3d0c]">
-                      🔓 達成すると解放される内容
+                      <RpgIcon name="unlock" className="w-4 h-4 mr-1" />達成すると解放される内容
                     </span>
                     <div className="text-[15px] font-bold text-[#3b1c0a]">
                       市場追加：{evalAfter.currentGoal.marketUnlocks.map((m) => `「${m.name}」(${getMarketFairShortLabel(getGoalMarketFair(m.itemId))})`).join('・')}
@@ -628,7 +629,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
               ) : (
                 <div className="flex-1 flex items-center justify-center rounded-[10px] bg-[#fffaf0] border-2 border-[#d97706] p-5 text-center">
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[36px]">👑</span>
+                    <RpgIcon name="crown" className="w-9 h-9" />
                     <span className="text-[22px] font-black text-[#92400e]">
                       全8段階の経営目標を完全達成！
                     </span>
@@ -646,7 +647,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
             <div className="flex-1 min-h-0 p-4 flex flex-col justify-between gap-2.5 overflow-y-auto">
               <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
                 <span className="text-[20px] font-black text-[#3b1c0a]">
-                  🚩 次の目標 ＆ 経営方針の選択
+                  <RpgIcon name="flag" className="w-4 h-4 mr-1" />次の目標 ＆ 経営方針の選択
                 </span>
                 <span className="text-[13.5px] font-bold text-[#6e4526]">
                   1つ選んで会議を完了
@@ -671,7 +672,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                 </div>
               ) : (
                 <div className="rounded-[9px] bg-[#fef3c7] border-2 border-[#d97706] px-4 py-2 text-center text-[16px] font-black text-[#92400e] shrink-0">
-                  👑 全目標達成済み！好きな方針でさらに大繁盛させよう！
+                  <RpgIcon name="crown" className="w-4 h-4 mr-1" />全目標達成済み！好きな方針でさらに大繁盛させよう！
                 </div>
               )}
 
@@ -717,7 +718,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                 onClick={() => onComplete(selectedPolicy)}
                 className="w-full py-2.5 rounded-[9px] border-2 border-[#3d1c0a] bg-gradient-to-b from-[#fde047] to-[#eab308] text-[#2c1509] text-[17.5px] font-black shadow-md cursor-pointer hover:brightness-105 active:translate-y-[1px] shrink-0"
               >
-                ▶ 「{MONTHLY_POLICIES.find((p) => p.id === selectedPolicy)?.name}」で会議を終えてお店に戻る！
+                › 「{MONTHLY_POLICIES.find((p) => p.id === selectedPolicy)?.name}」で会議を終えてお店に戻る！
               </button>
             </div>
           )}
