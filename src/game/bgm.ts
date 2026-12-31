@@ -1,58 +1,31 @@
+import { isDayBgmPlaying, setDayBgmVolume, startDayBgm, stopDayBgm } from './dayBgm';
 import { isNightBgmPlaying, setNightBgmVolume, startNightBgm, stopNightBgm } from './nightBgm';
 
-export const BGM_SRC = '/bgm.ogg';
-
-let bgmAudio: HTMLAudioElement | null = null;
 let desiredEnabled = false;
 let desiredVolume = 0.5;
 let desiredIsNight = false;
-let unlockBound = false;
 
 function clampVolume(volume: number): number {
   if (!Number.isFinite(volume)) return 0.5;
   return Math.min(1, Math.max(0, volume));
 }
 
-function getAudio(): HTMLAudioElement | null {
-  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
-  if (!bgmAudio) {
-    bgmAudio = new Audio(BGM_SRC);
-    bgmAudio.loop = true;
-    bgmAudio.preload = 'auto';
-  }
-  return bgmAudio;
-}
-
-function removeUnlockListeners(): void {
-  if (!unlockBound || typeof window === 'undefined') return;
-  window.removeEventListener('pointerdown', handleFirstInteraction, true);
-  window.removeEventListener('keydown', handleFirstInteraction, true);
-  unlockBound = false;
-}
-
-function addUnlockListeners(): void {
-  if (unlockBound || typeof window === 'undefined') return;
-  window.addEventListener('pointerdown', handleFirstInteraction, true);
-  window.addEventListener('keydown', handleFirstInteraction, true);
-  unlockBound = true;
-}
-
-function handleFirstInteraction(): void {
-  removeUnlockListeners();
+export function ensureBgmStarted(): void {
   if (!desiredEnabled) return;
   if (desiredIsNight) {
-    const audio = getAudio();
-    if (audio) audio.pause();
-    startNightBgm(desiredVolume);
-    return;
-  }
-  const audio = getAudio();
-  if (!audio) return;
-  audio.volume = desiredVolume;
-  if (audio.paused) {
-    audio.play().catch(() => {
-      // Ignore if still blocked by browser policy
-    });
+    stopDayBgm();
+    if (isNightBgmPlaying()) {
+      setNightBgmVolume(desiredVolume);
+    } else {
+      startNightBgm(desiredVolume);
+    }
+  } else {
+    stopNightBgm();
+    if (isDayBgmPlaying()) {
+      setDayBgmVolume(desiredVolume);
+    } else {
+      startDayBgm(desiredVolume);
+    }
   }
 }
 
@@ -61,21 +34,14 @@ export function syncBgm(enabled: boolean, volume: number, isNight = false, suspe
   desiredVolume = clampVolume(volume);
   desiredIsNight = isNight;
 
-  const audio = getAudio();
-  if (audio) {
-    audio.volume = desiredVolume;
-  }
-
   if (!desiredEnabled) {
-    removeUnlockListeners();
-    if (audio) audio.pause();
+    stopDayBgm();
     stopNightBgm();
     return;
   }
 
   if (desiredIsNight) {
-    removeUnlockListeners();
-    if (audio) audio.pause();
+    stopDayBgm();
     if (isNightBgmPlaying()) {
       setNightBgmVolume(desiredVolume);
     } else {
@@ -85,20 +51,17 @@ export function syncBgm(enabled: boolean, volume: number, isNight = false, suspe
   }
 
   stopNightBgm();
-  if (!audio) return;
-
-  if (audio.paused) {
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise
-        .then(() => {
-          removeUnlockListeners();
-        })
-        .catch(() => {
-          if (desiredEnabled && !desiredIsNight) {
-            addUnlockListeners();
-          }
-        });
-    }
+  if (isDayBgmPlaying()) {
+    setDayBgmVolume(desiredVolume);
+  } else {
+    startDayBgm(desiredVolume);
   }
+}
+
+const hot = (import.meta as unknown as { hot?: { dispose: (cb: () => void) => void } }).hot;
+if (hot) {
+  hot.dispose(() => {
+    stopDayBgm();
+    stopNightBgm();
+  });
 }

@@ -100,40 +100,77 @@ function build(s: NightSong): { ev: NightEvent[]; E: number; len: number } {
   return { ev, E, len: chords.length * B * E };
 }
 
-type OutNode = GainNode & { fb?: GainNode };
+type OutNode = GainNode & {
+  dry?: GainNode;
+  echo?: DelayNode;
+  fb?: GainNode;
+  comp?: DynamicsCompressorNode;
+};
+
+const STOP_KEY = '__mugiiroStopNightBgm';
+const prevStop = (globalThis as Record<string, unknown>)[STOP_KEY];
+if (typeof prevStop === 'function') {
+  try {
+    (prevStop as () => void)();
+  } catch {
+    // Ignore stale HMR cleanup errors
+  }
+}
 
 let ac: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
+let dryBus: GainNode | null = null;
 let out: OutNode | null = null;
 let timer: number | undefined;
 let song: { ev: NightEvent[]; E: number; len: number } | null = null;
 let idx = 0;
 let base = 0;
-let currentVolume = 0.5;
+let currentVolume = scaledVolume(0.5);
+let sessionId = 0;
 let visibilityBound = false;
 let resumeBound = false;
 
+const GESTURE_EVENTS: Array<keyof WindowEventMap> = ['pointerdown', 'click', 'touchend', 'keydown'];
+
+function removeResumeListeners(): void {
+  if (!resumeBound || typeof window === 'undefined') return;
+  for (const evt of GESTURE_EVENTS) {
+    window.removeEventListener(evt, onFirstResumeGesture, true);
+  }
+  resumeBound = false;
+}
+
 function onFirstResumeGesture(): void {
-  if (resumeBound && typeof window !== 'undefined') {
-    window.removeEventListener('pointerdown', onFirstResumeGesture, true);
-    window.removeEventListener('keydown', onFirstResumeGesture, true);
-    resumeBound = false;
+  if (!ac || !out) {
+    removeResumeListeners();
+    return;
   }
-  if (ac && out && ac.state === 'suspended') {
-    ac.resume().catch(() => {});
+  if (ac.state === 'running') {
+    removeResumeListeners();
+    return;
   }
+  ac.resume()
+    .then(() => {
+      if (ac && ac.state === 'running') {
+        removeResumeListeners();
+      }
+    })
+    .catch(() => {
+      // Keep listeners registered until resume succeeds
+    });
 }
 
 function bindResumeOnGesture(): void {
   if (resumeBound || typeof window === 'undefined') return;
-  window.addEventListener('pointerdown', onFirstResumeGesture, true);
-  window.addEventListener('keydown', onFirstResumeGesture, true);
+  for (const evt of GESTURE_EVENTS) {
+    window.addEventListener(evt, onFirstResumeGesture, true);
+  }
   resumeBound = true;
 }
 
 function scaledVolume(volume: number): number {
   const clamped = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.5;
-  return clamped * 1.4; // 元スクリプトの out.gain.value = 0.8 (基準音量 ~0.55-0.8) とバランスを合わせる
+  return clamped <= 0.001 ? 0 : Math.pow(clamped, 1.8) * 1.05;
 }
 
 function bindVisibility(): void {
@@ -150,9 +187,9 @@ function bindVisibility(): void {
 }
 
 function playNote(n: NightEvent, t: number): void {
-  if (!ac || !out) return;
+  if (!ac || !dryBus || !out) return;
   const g = ac.createGain();
-  g.connect(out);
+  g.connect(dryBus);
   g.gain.setValueAtTime(0, t);
 
   if (n.type === 'h') {
@@ -211,7 +248,10 @@ function playNote(n: NightEvent, t: number): void {
 }
 
 function tick(): void {
-  if (!ac || !song) return;
+  if (!ac || !song || ac.state !== 'running') return;
+  if (base + song.ev[idx].t < ac.currentTime - 0.5) {
+    base = ac.currentTime + 0.08;
+  }
   for (;;) {
     const t = base + song.ev[idx].t;
     if (t > ac.currentTime + 0.3) break;
@@ -230,29 +270,50 @@ export function isNightBgmPlaying(): boolean {
 export function setNightBgmVolume(volume: number): void {
   currentVolume = scaledVolume(volume);
   if (out && ac) {
-    out.gain.setTargetAtTime(currentVolume, ac.currentTime, 0.04);
+    const now = ac.currentTime;
+    out.gain.cancelScheduledValues(now);
+    out.gain.setValueAtTime(out.gain.value, now);
+    out.gain.linearRampToValueAtTime(currentVolume, now + 0.03);
   }
 }
 
 export function stopNightBgm(): void {
+  sessionId += 1;
+  const mySession = sessionId;
+  removeResumeListeners();
   if (timer !== undefined) {
     window.clearInterval(timer);
     timer = undefined;
   }
-  if (!out || !ac) return;
   const old = out;
+  const oldDry = dryBus;
   out = null;
+  dryBus = null;
   const ctx = ac;
-  old.gain.setTargetAtTime(0, ctx.currentTime, 0.06);
-  // こだまと予約済みの音が残らないよう、少し後に丸ごと切り離す
-  window.setTimeout(() => {
-    try {
-      old.disconnect();
-      old.fb?.disconnect();
-    } catch {
-      // Ignore already disconnected nodes
-    }
-  }, 400);
+  if (!ctx) return;
+  if (old) {
+    const now = ctx.currentTime;
+    old.gain.cancelScheduledValues(now);
+    old.gain.setValueAtTime(old.gain.value, now);
+    old.gain.linearRampToValueAtTime(0, now + 0.04);
+    // こだまと予約済みの音が残らないよう、少し後に丸ごと切り離し AudioContext を停止
+    window.setTimeout(() => {
+      try {
+        oldDry?.disconnect();
+        old.echo?.disconnect();
+        old.fb?.disconnect();
+        old.disconnect();
+        old.comp?.disconnect();
+      } catch {
+        // Ignore already disconnected nodes
+      }
+      if (sessionId === mySession && !out && ctx.state === 'running') {
+        ctx.suspend().catch(() => {});
+      }
+    }, 60);
+  } else if (ctx.state === 'running') {
+    ctx.suspend().catch(() => {});
+  }
 }
 
 export function startNightBgm(volume: number): void {
@@ -260,7 +321,7 @@ export function startNightBgm(volume: number): void {
   currentVolume = scaledVolume(volume);
   if (out) {
     setNightBgmVolume(volume);
-    if (ac && ac.state === 'suspended') {
+    if (ac && ac.state !== 'running') {
       ac.resume().catch(() => {});
       bindResumeOnGesture();
     }
@@ -271,6 +332,8 @@ export function startNightBgm(volume: number): void {
     window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtor) return;
 
+  sessionId += 1;
+
   if (!ac) {
     ac = new AudioCtor();
     noise = ac.createBuffer(1, ac.sampleRate / 2, ac.sampleRate);
@@ -279,27 +342,58 @@ export function startNightBgm(volume: number): void {
     bindVisibility();
   }
 
-  ac.resume().catch(() => {});
-  if (ac.state === 'suspended') {
-    bindResumeOnGesture();
-  }
   song = build(TIKO_NIGHTS[0]);
-  const gainNode: OutNode = ac.createGain();
-  gainNode.gain.value = currentVolume;
-  gainNode.connect(ac.destination);
+  const bus = ac.createGain();
+  bus.gain.value = 1;
+  const masterGain: OutNode = ac.createGain();
+  masterGain.gain.value = currentVolume;
+  const comp = ac.createDynamicsCompressor();
+  bus.connect(masterGain);
+  masterGain.connect(comp);
+  comp.connect(ac.destination);
 
+  // エコー出力も必ず masterGain を通す！
   const echo = ac.createDelay(2);
   const fb = ac.createGain();
   echo.delayTime.value = song.E * 1.5;
   fb.gain.value = 0.25;
-  gainNode.connect(echo);
-  echo.connect(fb).connect(echo);
-  fb.connect(ac.destination);
-  gainNode.fb = fb;
-  out = gainNode;
+  bus.connect(echo);
+  echo.connect(fb);
+  fb.connect(echo);
+  fb.connect(masterGain);
+
+  masterGain.dry = bus;
+  masterGain.echo = echo;
+  masterGain.fb = fb;
+  masterGain.comp = comp;
+  dryBus = bus;
+  out = masterGain;
 
   idx = 0;
   base = ac.currentTime + 0.1;
   timer = window.setInterval(tick, 50);
-  tick();
+
+  ac.resume()
+    .then(() => {
+      if (ac && ac.state === 'running' && out) {
+        removeResumeListeners();
+        tick();
+      }
+    })
+    .catch(() => {
+      if (out) bindResumeOnGesture();
+    });
+  if (ac.state !== 'running') {
+    bindResumeOnGesture();
+  } else {
+    tick();
+  }
+}
+
+(globalThis as Record<string, unknown>)[STOP_KEY] = stopNightBgm;
+const hotNight = (import.meta as unknown as { hot?: { dispose: (cb: () => void) => void } }).hot;
+if (hotNight) {
+  hotNight.dispose(() => {
+    stopNightBgm();
+  });
 }

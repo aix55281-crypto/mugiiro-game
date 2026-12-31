@@ -53,7 +53,7 @@ export function createLotteryEvent(state: GameState): InteractiveEvent {
       {
         speaker: 'ruveru',
         expression: 'normal',
-        text: '1枚500Gで、明日の30日に当選発表があります。今月の宝くじ、購入しますか？',
+        text: '1枚500Gで、明日の30日に当選発表があります（月末で残券は無効）。今月の宝くじ、購入しますか？',
       },
     ],
     choicePrompt: 'アステリア宝くじ（500G）を購入しますか？',
@@ -190,15 +190,15 @@ export function createNewspaperEvent(state: GameState): InteractiveEvent {
       {
         speaker: 'ruveru',
         expression: 'normal',
-        text: 'はい。契約すれば市場で「イシュワルド新聞」（仕入64G → 売値128G）を仕入れられるようになり、棚に置けば毎朝の自動仕入れにも対応します。契約を結びますか？',
+        text: 'はい。契約すれば毎朝自動で「イシュワルド新聞」（仕入64G → 売値128G）を届けてくれます！ただし当日限りの商品なので、売れ残りは翌朝すべて廃棄されます。',
       },
     ],
     choicePrompt: '「イシュワルド新聞」の仕入れ契約を結びますか？',
-    yesNote: '市場で仕入64G→売値128G',
+    yesNote: '毎朝自動仕入（64G→128G・当日限り廃棄）',
     yesReaction: {
       speaker: 'tico',
       expression: 'happy',
-      text: 'お願いしまーす！さっそく市場で「イシュワルド新聞」を仕入れてお店に並べようね！',
+      text: 'お願いしまーす！毎朝自動で届くなら楽ちんだね！棚にも並べてどんどん売ろう〜！',
     },
     noReaction: {
       speaker: 'ruveru',
@@ -281,15 +281,7 @@ export function detectSpecialEvent(
     }
   }
 
-  // 3. フィーバー突入時
-  if (options?.newlyFever && state.feverDays > 0) {
-    const key = `fever_${state.year}_${state.month}_${state.day}`;
-    if (!seenKeys.has(key)) {
-      return createFeverEvent(state);
-    }
-  }
-
-  // 4. ある程度進行したら: イシュワルド新聞の仕入れ契約オファー（未契約時）
+  // 3. ある程度進行したら: イシュワルド新聞の仕入れ契約オファー（未契約時）
   if (!state.newspaperSubscribed && isNewspaperOfferUnlocked(state)) {
     const key = `newspaper_contract_${state.year}_${state.month}`;
     if (!seenKeys.has(key)) {
@@ -297,7 +289,7 @@ export function detectSpecialEvent(
     }
   }
 
-  // 5. 5・15・25日: 薬草市開催日（市場営業中）
+  // 4. 8・18・28日: 薬草市開催日（市場営業中）
   if (isHerbMarketDay(state.day) && isMarketOrBankOpen(state.timeMinutes)) {
     const key = `herb_${state.year}_${state.month}_${state.day}`;
     if (!seenKeys.has(key)) {

@@ -1,3 +1,4 @@
+import { ExpiredItemSummary, ItemBatch, reconcileInventoryBatches } from './expiration';
 import { SPEC_MARKET_ITEMS } from './specCatalog';
 
 export type AnimalId =
@@ -19,8 +20,69 @@ export interface AnimalDef {
 
 export type ExplorerId = 'firu' | 'sio';
 export type ProcessBatchSize = 1 | 5 | 10 | 'max';
+export type AutoProcessCount = 1 | 3 | 5 | 10 | 20 | 'max';
 export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
 export type AnimalProductionMode = 'low' | 'normal' | 'max';
+export type MonthlyPolicyId = 'none' | 'aggressive' | 'alchemy' | 'saving';
+
+export interface ItemSaleSummary {
+  itemId: number;
+  name: string;
+  icon: string;
+  qty: number;
+  gold: number;
+}
+
+export interface MonthlyRecommendation {
+  kind: 'top_seller' | 'margin' | 'process' | 'operations';
+  title: string;
+  detail: string;
+  itemId?: number;
+  itemName?: string;
+  itemIcon?: string;
+}
+
+export interface ClearedGoalSummary {
+  stage: number;
+  title: string;
+  rewardGold: number;
+  rewardFame: number;
+  rewardTech: number;
+}
+
+export interface MonthlyReportData {
+  id: string;
+  monthLabel: string;
+  isInterim: boolean;
+  salesGold: number;
+  maintenanceCost: number;
+  operatingProfit: number;
+  purchaseCost: number;
+  soldQty: number;
+  visitors: number;
+  buyers: number;
+  daysCount: number;
+  bestDaySales: number;
+  bestDayLabel: string;
+  topItems: ItemSaleSummary[];
+  recommendations: MonthlyRecommendation[];
+  goalStageBefore: number;
+  goalStageAfter: number;
+  goalCleared: boolean;
+  clearedGoalTitle: string | null;
+  clearedGoals?: ClearedGoalSummary[];
+  unlockedMarketItems: Array<{
+    itemId: number;
+    name: string;
+    buyPrice: number;
+    sellPrice: number;
+    icon: string;
+  }>;
+  unlockedFeatures: string[];
+  rewardGold: number;
+  rewardFame: number;
+  rewardTech: number;
+}
 
 export interface LovePieceStats {
   inheritedFromName: string;
@@ -42,6 +104,8 @@ export interface ExpeditionMission {
   targetDropKey: string | null;
   daysRemaining: number;
   totalDays: number;
+  mode?: 'explore' | 'train' | 'boss';
+  trainingCourseId?: 'basic' | 'combat' | 'weapon';
 }
 
 export interface LevelUpReport {
@@ -69,6 +133,19 @@ export interface ExpeditionReturnReport {
   lvUp: number;
   injured: 'none' | 'light' | 'heavy';
   summaryMessage: string;
+  mode?: 'explore' | 'train' | 'boss';
+  monsterName?: string | null;
+  battleWon?: boolean;
+  bonusItemId?: number | null;
+  bonusItemName?: string | null;
+  bonusQty?: number;
+  expGained?: number;
+  trainingAtkGain?: number;
+  bossDefeatedFirstTime?: boolean;
+  unlockedRank?: number | null;
+  unlockedMarketNames?: string[];
+  medicalCost?: number;
+  injuryDays?: number;
 }
 
 export interface DailyHistoryEntry {
@@ -101,6 +178,16 @@ export interface DailyReport {
     kind: 'sales' | 'profit' | 'deficit' | 'visitors';
     label: string;
   }>;
+  operatingProfit?: number;
+  purchaseCost?: number;
+  topItems?: ItemSaleSummary[];
+  avgSpendPerBuyer?: number;
+  rank?: 'S' | 'A' | 'B' | 'C';
+  rankTag?: string;
+  maintenanceDiscountPct?: number;
+  expiredItems?: ExpiredItemSummary[];
+  expiredQty?: number;
+  expiredValueGold?: number;
 }
 
 export interface GameState {
@@ -173,21 +260,52 @@ export interface GameState {
   dailyHistory?: DailyHistoryEntry[];
   dailyRecords?: DailyRecords;
   lastMorningAnimalNote: string | null;
+  lastMorningExpiredNote?: string | null;
   animals: Record<AnimalId, number>;
   animalActive: Record<AnimalId, boolean>;
   unlockedAreaIds: string[];
   areaExploreCounts?: Record<string, number>;
   discoveredDropKeys: string[];
   discoveredItemIds: number[];
+  synthesizedItemIds?: number[];
   triggeredEventIds: string[];
   inventory: Record<number, number>;
+  inventoryBatches?: Record<number, ItemBatch[]>;
   soldCounts: Record<number, number>;
   marketStocks: Record<number, number>;
+  goalStage: number;
+  monthlyPolicy: MonthlyPolicyId;
+  todayPurchaseCost: number;
+  todayItemSales: Record<number, { qty: number; gold: number }>;
+  monthlySalesGold: number;
+  monthlyMaintenanceCost: number;
+  monthlyPurchaseCost: number;
+  monthlySoldQty: number;
+  monthlyVisitors: number;
+  monthlyBuyers: number;
+  monthlyDaysCount: number;
+  monthlyBestDaySales: number;
+  monthlyBestDayLabel: string;
+  monthlyItemSales: Record<number, { qty: number; gold: number }>;
+  pendingMonthlyReport: MonthlyReportData | null;
+  lastMonthlyReport: MonthlyReportData | null;
+  firuExp: number;
+  sioExp: number;
+  firuWeaponId: number | null;
+  sioWeaponId: number | null;
+  firuTrainingAtk: number;
+  sioTrainingAtk: number;
+  defeatedBossAreaIds: string[];
+  autoProcessSlots: number;
+  autoProcessItemIds: number[];
+  autoProcessItemCounts: Record<number, AutoProcessCount>;
+  todaySynthesized: number;
 }
 
 export const ASSET_PATHS = {
   shopCounter: '/assets/game/shop_counter_bg.jpg',
   shopCounterFg: '/assets/game/shop_counter_fg.png',
+  shopMeetingBg: '/assets/game/shop_counter_bg.jpg',
   shopShelfUnit: '/assets/game/shop_shelf_unit.jpg',
   spriteMugi: '/assets/game/slices/tico_stand.png',
   spriteRuveru: '/assets/game/slices/ruveru_stand.png',
@@ -351,7 +469,7 @@ export function createInitialGameState(): GameState {
     selectedProcessItemId: 380,
     townMessage: 'レミュオール開店！目標は借金100,000Gの完済です。まずは「進行」や「市場」を試しましょう！',
     processMessageLine1: '所持している加工可能な商品を',
-    processMessageLine2: '選んで加工できます（累計200個販売で解禁）',
+    processMessageLine2: '選んで加工できます（累計200個販売＋技術力・ボス撃破で解禁）',
     totalSoldCount: 0,
     totalEarnedGold: 0,
     totalSynthesized: 0,
@@ -371,15 +489,45 @@ export function createInitialGameState(): GameState {
       bestVisitors: null,
     },
     lastMorningAnimalNote: null,
+    lastMorningExpiredNote: null,
     animals: { ...INITIAL_ANIMALS },
     animalActive: { ...INITIAL_ANIMAL_ACTIVE },
     unlockedAreaIds: ['cape'],
     areaExploreCounts: {},
     discoveredDropKeys: [],
     discoveredItemIds: [380, 400, 450],
+    synthesizedItemIds: [],
     triggeredEventIds: [],
     inventory: initialInventory,
+    inventoryBatches: reconcileInventoryBatches(undefined, initialInventory),
     soldCounts: {},
     marketStocks: createInitialMarketStocks(),
+    goalStage: 0,
+    monthlyPolicy: 'none',
+    todayPurchaseCost: 0,
+    todayItemSales: {},
+    monthlySalesGold: 0,
+    monthlyMaintenanceCost: 0,
+    monthlyPurchaseCost: 0,
+    monthlySoldQty: 0,
+    monthlyVisitors: 0,
+    monthlyBuyers: 0,
+    monthlyDaysCount: 0,
+    monthlyBestDaySales: 0,
+    monthlyBestDayLabel: '',
+    monthlyItemSales: {},
+    pendingMonthlyReport: null,
+    lastMonthlyReport: null,
+    firuExp: 0,
+    sioExp: 0,
+    firuWeaponId: null,
+    sioWeaponId: null,
+    firuTrainingAtk: 0,
+    sioTrainingAtk: 0,
+    defeatedBossAreaIds: [],
+    autoProcessSlots: 1,
+    autoProcessItemIds: [],
+    autoProcessItemCounts: {},
+    todaySynthesized: 0,
   };
 }

@@ -1,25 +1,109 @@
 import {
   ANIMAL_DEFS,
   AnimalId,
+  AutoProcessCount,
+  ClearedGoalSummary,
   createInitialGameState,
   createInitialMarketStocks,
   DailyReport,
   ExpeditionMission,
+  ExpeditionReturnReport,
   ExplorerId,
   GameState,
   INITIAL_ANIMAL_ACTIVE,
   INITIAL_ANIMALS,
   MAX_SHELF_SLOTS,
+  MonthlyPolicyId,
+  MonthlyReportData,
   ProcessBatchSize,
   RuveruTask,
 } from './gameData';
 import {
+  AREA_BOSS_MAP,
+  AREA_MONSTERS,
+  AreaDangerAssessment,
+  assessAreaDanger,
+  getAdventurerExpItemDef,
+  getAreaAllDropKeys,
+  getBossUnlockedMarketItems,
+  getItemRank,
+  getRequiredBossForRank,
+  getWeaponDef,
+  isWeaponItem,
+  RANK_LABELS,
+  RANK_TECH_REQUIREMENTS,
+  TRAINING_COURSES,
+  TrainingCourseId,
+  WeaponDef,
+} from './adventureCatalog';
+import {
+  advanceMorningExpiration,
+  getExpiringUrgentQty,
+  getItemExpiryInfo,
+  isItemDiscountedExpiring,
+  ItemBatch,
+  reconcileInventoryBatches,
+} from './expiration';
+import {
+  buildMonthlyRecommendations,
+  buildTopItemSummaries,
+  evaluateGoalProgress,
+  getExpeditionSpeedBonusDays,
+  getGoalMarketItems,
+  getMaintenanceDiscountRate,
+  getMarketDailyStockCap,
+  getProcessHpMultiplier,
+  getProcessSuccessBonus,
+  getProcessUnlockThreshold,
+  getWealthyCustomerBonus,
+  SHOP_GOALS,
+} from './monthlyGoals';
+import {
   ItemCategory,
+  MarketFairType,
   SPEC_EXPLORATION_TABLES,
   SPEC_ITEM_MAP,
+  SPEC_ITEMS,
   SPEC_MARKET_ITEMS,
   SpecItemDef,
 } from './specCatalog';
+
+const PROCESSED_OUTPUT_IDS = new Set<number>(
+  SPEC_ITEMS.map((it) => it.processingOutputId).filter((id): id is number => id !== null)
+);
+
+export function isProcessedProduct(itemId: number): boolean {
+  return PROCESSED_OUTPUT_IDS.has(itemId) || isWeaponItem(itemId);
+}
+
+export function isProcessedOutputRevealed(
+  state: Pick<GameState, 'synthesizedItemIds'>,
+  outItemId: number
+): boolean {
+  return (state.synthesizedItemIds ?? []).includes(outItemId);
+}
+
+/**
+ * Economy balance: raw unprocessed market goods have thin resale margins (~85-90% of sell price)
+ * so processing them into higher-value goods is the core path to profit!
+ */
+export function getEffectiveMarketBuyPrice(itemId: number, rawBuyPrice: number): number {
+  if (itemId === NEWSPAPER_ITEM_ID || isWeaponItem(itemId) || isProcessedProduct(itemId)) {
+    return rawBuyPrice;
+  }
+  const def = SPEC_ITEM_MAP[itemId];
+  if (!def || def.price <= 2) return rawBuyPrice;
+  const minRawBuy = Math.min(def.price - 1, Math.ceil(def.price * 0.87));
+  return Math.max(rawBuyPrice, minRawBuy);
+}
+
+export const MAX_AUTO_PROCESS_SLOTS = 5;
+const AUTO_PROCESS_SLOT_COSTS = [2500, 6000, 14000, 30000] as const;
+
+export function getExpandAutoProcessSlotsCost(currentSlots: number): number {
+  const idx = Math.max(0, Math.min(AUTO_PROCESS_SLOT_COSTS.length - 1, (currentSlots || 1) - 1));
+  return AUTO_PROCESS_SLOT_COSTS[idx];
+}
 
 export const SAVE_STORAGE_KEY = 'mugiiro_spec_v2';
 export const OPEN_DAY_MINUTES = 480; // 08:00 (朝の開始)
@@ -103,12 +187,29 @@ export function isFruitMarketDay(day: number): boolean {
   return day === 9 || day === 19 || day === 29;
 }
 
+export function isWeaponMarketDay(day: number): boolean {
+  return day === 5 || day === 15 || day === 25;
+}
+
+export function isSpecialtyMarketDay(day: number): boolean {
+  return day === 3 || day === 13 || day === 23;
+}
+
+export function isMarketFairOpen(market: MarketFairType, day: number): boolean {
+  if (market === 'normal') return true;
+  if (market === 'herb') return isHerbMarketDay(day);
+  if (market === 'fruit') return isFruitMarketDay(day);
+  if (market === 'weapon') return isWeaponMarketDay(day);
+  if (market === 'specialty') return isSpecialtyMarketDay(day);
+  return false;
+}
+
 export const NEWSPAPER_ITEM_ID = 2000;
 export const NEWSPAPER_MARKET_ENTRY = {
   itemId: NEWSPAPER_ITEM_ID,
   name: 'イシュワルド新聞',
   buyPrice: 64,
-  market: 'normal' as const,
+  market: 'normal' as MarketFairType,
 };
 
 export function isNewspaperOfferUnlocked(state: GameState): boolean {
@@ -117,16 +218,31 @@ export function isNewspaperOfferUnlocked(state: GameState): boolean {
 }
 
 export function getAvailableMarketItems(state: GameState) {
-  const base = SPEC_MARKET_ITEMS.filter((m) => {
-    if (m.market === 'normal') return true;
-    if (m.market === 'herb') return isHerbMarketDay(state.day);
-    if (m.market === 'fruit') return isFruitMarketDay(state.day);
-    return false;
-  });
-  if (state.newspaperSubscribed) {
-    return [...base, NEWSPAPER_MARKET_ENTRY];
-  }
-  return base;
+  const seen = new Set<number>();
+  const fairItems: Array<{ market: MarketFairType; itemId: number; name: string; buyPrice: number }> = [];
+  const normalItems: Array<{ market: MarketFairType; itemId: number; name: string; buyPrice: number }> = [];
+  const push = (m: { market: MarketFairType; itemId: number; name: string; buyPrice: number }) => {
+    if (!isMarketFairOpen(m.market, state.day)) return;
+    if (seen.has(m.itemId)) return;
+    seen.add(m.itemId);
+    const entry = {
+      ...m,
+      buyPrice: getEffectiveMarketBuyPrice(m.itemId, m.buyPrice),
+    };
+    if (m.market === 'normal') normalItems.push(entry);
+    else fairItems.push(entry);
+  };
+  for (const m of SPEC_MARKET_ITEMS) push(m);
+  for (const gm of getGoalMarketItems(state.goalStage ?? 0)) push(gm);
+  for (const bm of getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? [])) push(bm);
+  if (state.newspaperSubscribed) push(NEWSPAPER_MARKET_ENTRY);
+  return [...fairItems, ...normalItems];
+}
+
+export function getDailyMaintenanceCost(state: GameState): number {
+  const base = Math.ceil(getUsedInventory(state) * 0.45) + getTotalAnimals(state);
+  const discount = getMaintenanceDiscountRate(state);
+  return Math.max(0, Math.round(base * (1 - discount)));
 }
 
 /**
@@ -268,9 +384,24 @@ const KAKOU_LV_TABLES: Record<number, Array<{ minTech: number; req: number; rate
   ],
 };
 
+export interface ProcessingLockStatus {
+  locked: boolean;
+  rank: 1 | 2 | 3 | 4 | 5 | 6;
+  rankLabel: string;
+  requiredTech: number;
+  requiredSold: number;
+  currentSold: number;
+  requiredBossAreaId: string | null;
+  requiredBossAreaName: string | null;
+  requiredBossName: string | null;
+  reason: 'none' | 'boss' | 'tech' | 'sold' | 'impossible';
+  message: string;
+}
+
 export function getProcessSpec(
   item: SpecItemDef,
-  tech: number
+  tech: number,
+  state?: Pick<GameState, 'goalStage' | 'monthlyPolicy' | 'defeatedBossAreaIds'>
 ): { requiredInput: number; successRate: number; impossible: boolean } {
   if (item.processingDifficulty >= 9999 || item.processingOutputId === null) {
     return { requiredInput: 999, successRate: 0, impossible: true };
@@ -278,20 +409,123 @@ export function getProcessSpec(
   const lv = Math.max(1, Math.min(8, Math.round(item.processingDifficulty)));
   const table = KAKOU_LV_TABLES[lv] ?? KAKOU_LV_TABLES[1];
   const row = table.find((entry) => tech >= entry.minTech) ?? table[table.length - 1];
+  const goalBonus = getProcessSuccessBonus(state);
+  const policyBonus = state?.monthlyPolicy === 'alchemy' ? 10 : 0;
+  const towerBonus = state?.defeatedBossAreaIds?.includes('tower') ? 15 : 0;
+  const totalBonus = goalBonus + policyBonus + towerBonus;
+  const fallbackRate = Math.min(99, row.rate + totalBonus);
   return {
     requiredInput: row.req,
-    successRate: row.rate,
+    successRate: row.req >= 999 ? row.rate : fallbackRate,
     impossible: row.req >= 999,
   };
 }
 
-export function getProcessSuccessRate(item: SpecItemDef, tech: number): number {
-  return getProcessSpec(item, tech).successRate;
+export function getProcessSuccessRate(
+  item: SpecItemDef,
+  tech: number,
+  state?: Pick<GameState, 'goalStage' | 'monthlyPolicy' | 'defeatedBossAreaIds'>
+): number {
+  return getProcessSpec(item, tech, state).successRate;
+}
+
+export function getProcessingLockStatus(state: GameState, itemId: number): ProcessingLockStatus {
+  const def = SPEC_ITEM_MAP[itemId];
+  const outDef = def?.processingOutputId !== null && def?.processingOutputId !== undefined
+    ? SPEC_ITEM_MAP[def.processingOutputId]
+    : undefined;
+  if (!def || !outDef) {
+    return {
+      locked: true,
+      rank: 1,
+      rankLabel: RANK_LABELS[1],
+      requiredTech: 0,
+      requiredSold: 0,
+      currentSold: state.soldCounts[itemId] ?? 0,
+      requiredBossAreaId: null,
+      requiredBossAreaName: null,
+      requiredBossName: null,
+      reason: 'impossible',
+      message: 'この商品は加工できません',
+    };
+  }
+  const rank = getItemRank(outDef);
+  const requiredTech = RANK_TECH_REQUIREMENTS[rank];
+  const requiredSold = getProcessUnlockThreshold(state);
+  const currentSold = state.soldCounts[itemId] ?? 0;
+  const boss = getRequiredBossForRank(rank);
+  const bossDefeated = !boss || (state.defeatedBossAreaIds ?? []).includes(boss.areaId);
+
+  // 1. Strict 6-rank boss lock: even with enough tech & sales, locked until boss is beaten!
+  if (!bossDefeated && boss) {
+    return {
+      locked: true,
+      rank,
+      rankLabel: RANK_LABELS[rank],
+      requiredTech,
+      requiredSold,
+      currentSold,
+      requiredBossAreaId: boss.areaId,
+      requiredBossAreaName: boss.areaName,
+      requiredBossName: boss.bossName,
+      reason: 'boss',
+      message: `🔒 「${boss.areaName}」のボス撃破が必要（${RANK_LABELS[rank]}）`,
+    };
+  }
+
+  // 2. Strict technology threshold by item rank + kakou table
+  const spec = getProcessSpec(def, state.tech, state);
+  if (state.tech < requiredTech || spec.impossible) {
+    const need = Math.max(requiredTech, state.tech + 1);
+    return {
+      locked: true,
+      rank,
+      rankLabel: RANK_LABELS[rank],
+      requiredTech,
+      requiredSold,
+      currentSold,
+      requiredBossAreaId: boss?.areaId ?? null,
+      requiredBossAreaName: boss?.areaName ?? null,
+      requiredBossName: boss?.bossName ?? null,
+      reason: 'tech',
+      message: `🔒 技術力 ${requiredTech >= 1 ? requiredTech : need} 以上が必要（現在 ${state.tech}）`,
+    };
+  }
+
+  // 3. Strict sales volume unlock threshold (always 200 sold, no relaxation)
+  if (requiredSold > 0 && currentSold < requiredSold) {
+    return {
+      locked: true,
+      rank,
+      rankLabel: RANK_LABELS[rank],
+      requiredTech,
+      requiredSold,
+      currentSold,
+      requiredBossAreaId: boss?.areaId ?? null,
+      requiredBossAreaName: boss?.areaName ?? null,
+      requiredBossName: boss?.bossName ?? null,
+      reason: 'sold',
+      message: `🔒 解禁まであと ${requiredSold - currentSold}個 販売`,
+    };
+  }
+
+  return {
+    locked: false,
+    rank,
+    rankLabel: RANK_LABELS[rank],
+    requiredTech,
+    requiredSold,
+    currentSold,
+    requiredBossAreaId: boss?.areaId ?? null,
+    requiredBossAreaName: boss?.areaName ?? null,
+    requiredBossName: boss?.bossName ?? null,
+    reason: 'none',
+    message: '加工OK',
+  };
 }
 
 export function isProcessingUnlocked(state: GameState, itemId: number): boolean {
-  if (!state.strictProcessUnlock) return true;
-  return (state.soldCounts[itemId] ?? 0) >= 200;
+  return !getProcessingLockStatus(state, itemId).locked;
 }
 
 export function getOwnedProcessableItems(state: GameState): SpecItemDef[] {
@@ -549,13 +783,15 @@ export function inheritToLovePiece(state: GameState, sourceItemId: number): Game
     };
   }
   const boostedPrice = Math.max(100, Math.round(def.price * 1.5));
+  const nextInv = {
+    ...state.inventory,
+    [sourceItemId]: stock - 100,
+    [LOVE_PIECE_ITEM_ID]: (state.inventory[LOVE_PIECE_ITEM_ID] ?? 0) + 1,
+  };
   return {
     ...state,
-    inventory: {
-      ...state.inventory,
-      [sourceItemId]: stock - 100,
-      [LOVE_PIECE_ITEM_ID]: (state.inventory[LOVE_PIECE_ITEM_ID] ?? 0) + 1,
-    },
+    inventory: nextInv,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInv),
     discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, LOVE_PIECE_ITEM_ID),
     lovePieceStats: {
       inheritedFromName: def.name,
@@ -588,7 +824,7 @@ export function setRuveruTask(state: GameState, task: RuveruTask): GameState {
     clean: '店の掃除（毎晩汚れ-5）',
     attract: '客寄せ（毎晩人気+4）',
     rest: 'ねぎらい（毎晩名声+1）',
-    develop: '研究・開発（毎晩技術+1＆EXP+10）',
+    develop: '経営研究（毎晩EXP+10＆人気+2）',
   };
   return {
     ...state,
@@ -698,6 +934,8 @@ export function attemptOfferNegotiation(
 export function finalizeOfferSale(state: GameState, offer: PendingOffer): GameState {
   const nextInventory = { ...state.inventory };
   const nextSoldCounts = { ...state.soldCounts };
+  const nextTodayItemSales = { ...(state.todayItemSales ?? {}) };
+  const nextMonthlyItemSales = { ...(state.monthlyItemSales ?? {}) };
   let totalActualQty = 0;
 
   for (const line of offer.cart) {
@@ -706,18 +944,33 @@ export function finalizeOfferSale(state: GameState, offer: PendingOffer): GameSt
     if (actualQty <= 0) continue;
     nextInventory[line.itemId] = Math.max(0, stock - actualQty);
     nextSoldCounts[line.itemId] = (nextSoldCounts[line.itemId] ?? 0) + actualQty;
+    const lineGold = line.qty > 0 ? Math.round((line.subtotal * actualQty) / line.qty) : line.subtotal;
+    const prevToday = nextTodayItemSales[line.itemId] ?? { qty: 0, gold: 0 };
+    nextTodayItemSales[line.itemId] = {
+      qty: prevToday.qty + actualQty,
+      gold: prevToday.gold + lineGold,
+    };
+    const prevMonth = nextMonthlyItemSales[line.itemId] ?? { qty: 0, gold: 0 };
+    nextMonthlyItemSales[line.itemId] = {
+      qty: prevMonth.qty + actualQty,
+      gold: prevMonth.gold + lineGold,
+    };
     totalActualQty += actualQty;
   }
   if (totalActualQty <= 0) return state;
 
-  const nextPopularity = Math.min(100, state.popularity + 1);
+  const nextPopularity =
+    (state.todayBuyers + 1) % 3 === 0 ? Math.min(100, state.popularity + 1) : state.popularity;
   let nextFeverDays = state.feverDays;
   let feverNote = '';
   if (nextPopularity >= 100 && nextFeverDays === 0) {
     nextFeverDays = 5;
     feverNote = ' ★人気100到達！5日間のフィーバー突入！';
   }
-  const nextHinpu = Math.max(0, Math.min(100, state.hinpu + (offer.isWealthy ? 1 : -1)));
+  const nextHinpu =
+    (state.todayBuyers + 1) % 3 === 0
+      ? Math.max(0, Math.min(100, state.hinpu + (offer.isWealthy ? 1 : -1)))
+      : state.hinpu;
   const summaryLabel =
     offer.cart.length === 1
       ? `${offer.cart[0].itemName}×${offer.cart[0].qty}`
@@ -735,8 +988,11 @@ export function finalizeOfferSale(state: GameState, offer: PendingOffer): GameSt
     totalSoldCount: state.totalSoldCount + totalActualQty,
     totalEarnedGold: state.totalEarnedGold + offer.offerTotal,
     inventory: nextInventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
     soldCounts: nextSoldCounts,
-    townMessage: `${summaryLabel}を ${offer.offerTotal.toLocaleString()} G で販売！${feverNote}`,
+    todayItemSales: nextTodayItemSales,
+    monthlyItemSales: nextMonthlyItemSales,
+    townMessage: `${offer.isWealthy ? '富裕' : ''}${offer.customerType}が「${summaryLabel}」を ${offer.offerTotal.toLocaleString()} G で購入！${feverNote}`,
   };
 }
 
@@ -903,6 +1159,7 @@ export function useInventoryItem(state: GameState, itemId: number): GameState {
   return {
     ...state,
     inventory: nextInventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
     ...effect.apply(state),
   };
 }
@@ -926,6 +1183,7 @@ export function discardInventoryItem(
   return {
     ...state,
     inventory: nextInventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
     townMessage: `「${def?.name ?? '商品'}」を ${removeQty}個 捨てました（残り ${remaining}個）。`,
   };
 }
@@ -959,7 +1217,7 @@ export function toggleNewspaper(state: GameState): GameState {
     newspaperSubscribed: next,
     marketStocks: nextMarketStocks,
     townMessage: next
-      ? 'イシュワルド新聞の取り扱い契約を結びました！市場で「イシュワルド新聞」(仕入64G)を仕入れられます。'
+      ? 'イシュワルド新聞の契約を結びました！毎朝自動で仕入れます（市場での追加購入も可能・仕入64G）。'
       : 'イシュワルド新聞の取り扱い契約を解除しました。',
   };
 }
@@ -1038,9 +1296,11 @@ export function rollNightOrDayRandomEvent(
       const free = getFreeInventory(state);
       const giftQty = Math.min(free, 3);
       if (giftQty > 0) {
+        const nextInv = { ...state.inventory, 467: (state.inventory[467] ?? 0) + giftQty };
         return {
           ...state,
-          inventory: { ...state.inventory, 467: (state.inventory[467] ?? 0) + giftQty },
+          inventory: nextInv,
+          inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInv),
           townMessage: `【夜イベント】弥生からおすそ分け！「小さな青リンゴ」×${giftQty}をもらった！`,
         };
       }
@@ -1083,7 +1343,13 @@ const CATEGORIES: Array<{ key: 'medicine' | 'food' | 'life' | 'specialty'; label
 ];
 
 /**
- * Spec 4.1 - 4.4: Customer arrival, customer tier (hinpu), grade restriction, buy probability & quantity
+ * Spec 4.1 - 4.4 (aligned with original Lemurior ver 1.47 nscript.dat):
+ * - Category attraction & arrival roll capped at 50 (+10 fever, >= 85)
+ * - Category-matched customer vs random 8-slot wealthy/ordinary roll + hinpu 50% bounce filter
+ * - Full shelf-slot random draw (empty/unbuilt slots miss -> expanding shelves boosts sales!)
+ * - Strict tier filter (ordinary skips 上級, wealthy skips 下級; 中級 fits both)
+ * - Original buy rate formula + 3/4 category mismatch penalty + tip/markup table (>= 20G)
+ * - Weighted small-basket quantities (avoiding single-customer shelf wipeouts)
  */
 export function simulateCustomerTick(
   state: GameState,
@@ -1092,17 +1358,19 @@ export function simulateCustomerTick(
   const attrs = computeStoreAttributes(state);
   const pickedCat = CATEGORIES[Math.floor(rng() * CATEGORIES.length)];
   const catAttr = attrs[pickedCat.key];
-  const luckyCatBonus = (state.animals?.lucky_cat ?? 0) * 5;
+  const luckyCatBonus = Math.min(30, (state.animals?.lucky_cat ?? 0) * 5);
+  const policyAttractBonus = state.monthlyPolicy === 'aggressive' ? 8 : 0;
   const attraction = Math.min(
-    50,
+    55,
     Math.floor(state.fame / 25) +
       Math.floor(state.popularity / 5) +
       catAttr +
-      luckyCatBonus -
+      luckyCatBonus +
+      policyAttractBonus -
       Math.floor(state.dirt / 2)
   );
-  const arrivalRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 10 : 0);
-  if (attraction + arrivalRoll < 85) {
+  const arrivalRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 12 : 0);
+  if (attraction + arrivalRoll < 82) {
     return {
       nextState: state,
       arrived: false,
@@ -1116,15 +1384,45 @@ export function simulateCustomerTick(
     };
   }
 
-  // Customer arrived!
-  const isWealthy = state.hinpu >= 50 ? rng() < 0.65 : rng() < 0.2;
-  const activeShelfItems = state.shelfSlots
-    .slice(0, state.shelfCount)
-    .filter((id): id is number => id !== null && (state.inventory[id] ?? 0) > 0)
-    .map((id) => getEffectiveItemDef(state, id))
-    .filter((def): def is SpecItemDef => !!def);
+  // Original *go22 / *go23 / *go24: Decide customer category & wealth tier + hinpu bounce filter
+  const wealthyGoalBonus = Math.round(getWealthyCustomerBonus(state.goalStage ?? 0) * 100);
+  const effectiveHinpu = Math.min(100, state.hinpu + wealthyGoalBonus);
+  let finalCat = pickedCat;
+  let isWealthy: boolean;
 
-  if (activeShelfItems.length === 0) {
+  if (1 + Math.floor(rng() * 99) <= catAttr) {
+    // *go22: Customer drawn specifically by the strong category display
+    isWealthy = effectiveHinpu >= 50;
+  } else {
+    // *go23: Random roll across 8 customer types (0..3 ordinary, 4..7 wealthy)
+    const slot8 = Math.floor(rng() * 8);
+    finalCat = CATEGORIES[slot8 % 4];
+    isWealthy = slot8 >= 4;
+    // *go24: If wealth tier mismatches the shop's hinpu level, 50% turn away without entering
+    const mismatch = (!isWealthy && effectiveHinpu > 50) || (isWealthy && effectiveHinpu <= 50);
+    if (mismatch && rng() < 0.5) {
+      return {
+        nextState: state,
+        arrived: false,
+        bought: false,
+        pendingOffer: null,
+        customerType: finalCat.cust,
+        isWealthy,
+        soldItemName: null,
+        soldQty: 0,
+        earnedGold: 0,
+      };
+    }
+  }
+
+  // Count active stocked shelves (*sinakazu_sirabe)
+  let stockedShelfCount = 0;
+  for (let i = 0; i < state.shelfCount; i++) {
+    const id = state.shelfSlots[i];
+    if (id !== null && (state.inventory[id] ?? 0) > 0) stockedShelfCount++;
+  }
+
+  if (stockedShelfCount === 0) {
     return {
       nextState: {
         ...state,
@@ -1133,7 +1431,7 @@ export function simulateCustomerTick(
       arrived: true,
       bought: false,
       pendingOffer: null,
-      customerType: pickedCat.cust,
+      customerType: finalCat.cust,
       isWealthy,
       soldItemName: null,
       soldQty: 0,
@@ -1141,77 +1439,132 @@ export function simulateCustomerTick(
     };
   }
 
-  // Spec 4.4: Up to 3 distinct items per visitor (attempts: 3 for 1-2 shelves, 4 for 3+ shelves; +2 fever capped at 4)
-  const eligible = activeShelfItems.filter((def) =>
-    isWealthy ? def.tier === '中級' || def.tier === '上級' : def.tier === '下級' || def.tier === '中級'
-  );
-  const pool = eligible.length > 0 ? eligible : activeShelfItems;
-  const maxAttempts = Math.min(
-    4,
-    (activeShelfItems.length <= 2 ? 3 : 4) + (state.feverDays > 0 ? 2 : 0)
-  );
+  // Original *sinakazu_sirabe attempts: 3 for 1-2 stocked shelves, 4 for 3+, +2 during fever (capped at 5)
+  const shelfAttemptsBase = stockedShelfCount + (state.feverDays > 0 ? 2 : 0);
+  const maxAttempts = Math.min(5, shelfAttemptsBase <= 2 ? 3 : 4);
+  const maxCartTypes = state.feverDays > 0 ? 3 : isWealthy ? 2 : rng() < 0.25 ? 2 : 1;
 
+  // Original *go32: Draw across 8..10 shelf slots so empty/unbuilt slots naturally miss until expanded!
+  const finalCatAttr = attrs[finalCat.key];
+  const slotDrawPool = Math.min(MAX_SHELF_SLOTS, Math.max(8, state.shelfCount + 1));
   const cartMap = new Map<number, CartLine>();
-  for (let attempt = 0; attempt < maxAttempts && cartMap.size < 3; attempt++) {
-    const chosen = pool[Math.floor(rng() * pool.length)];
-    if (cartMap.has(chosen.id)) continue;
-    const stock = state.inventory[chosen.id] ?? 0;
+  for (let attempt = 0; attempt < maxAttempts && cartMap.size < maxCartTypes; attempt++) {
+    const slotIdx = Math.floor(rng() * slotDrawPool);
+    if (slotIdx >= state.shelfCount) continue;
+    const itemId = state.shelfSlots[slotIdx];
+    if (itemId === null || cartMap.has(itemId)) continue;
+    const stock = state.inventory[itemId] ?? 0;
     if (stock <= 0) continue;
-    const sold = state.soldCounts[chosen.id] ?? 0;
+    const chosen = getEffectiveItemDef(state, itemId);
+    if (!chosen) continue;
 
+    // Original tier preference (*go32): strong penalty if customer wealth tier mismatches item tier
+    const tierMismatch =
+      (!isWealthy && chosen.tier === '上級') || (isWealthy && chosen.tier === '下級');
+
+    const sold = state.soldCounts[chosen.id] ?? 0;
+    const processed = isProcessedProduct(chosen.id);
+    // Original *go33 buy rate formula
     let buyRate = Math.min(
       95,
-      Math.floor(stock / 100) + Math.floor(sold / 50) + Math.floor(catAttr / 10) + chosen.demand
+      Math.max(
+        5,
+        Math.floor(stock / 100) +
+          Math.floor(sold / 50) +
+          Math.floor(finalCatAttr / 10) +
+          chosen.demand +
+          (processed ? 8 : -6)
+      )
     );
-    if (chosen.category !== pickedCat.label) {
+    // Category mismatch penalty (*go33 line 1984: *3/4)
+    if (chosen.category !== finalCat.label) {
       buyRate = Math.floor((buyRate * 3) / 4);
+    }
+    if (tierMismatch) {
+      buyRate = Math.floor(buyRate * 0.35);
+    }
+    // Expiring soon (残1日, excluding daily newspaper): automatic 見切り品 15% OFF & +18% buy boost!
+    const isDiscounted = isItemDiscountedExpiring(state.inventoryBatches, chosen.id, stock);
+    if (isDiscounted) {
+      buyRate = Math.min(98, buyRate + 18);
     }
     if (1 + Math.floor(rng() * 100) > buyRate) continue;
 
+    // Original weighted quantity distribution tuned to keep small-basket high-traffic feel
     let qty = 1;
-    if (1 + Math.floor(rng() * 100) >= 90) {
-      const div = 1 + Math.floor(rng() * 25);
-      qty = Math.max(1, Math.min(stock, Math.floor(stock / div)));
+    const invBonus =
+      (state.investment >= 5000 ? 1 : 0) +
+      (state.investment >= 20000 ? 1 : 0) +
+      (state.investment >= 100000 ? 2 : 0);
+    const bulkRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 10 : 0) + invBonus;
+    if (bulkRoll >= 96 && state.fame >= 40) {
+      const div = 5 + Math.floor(rng() * 20);
+      qty = Math.max(2, Math.min(stock, 8, Math.floor(stock / div)));
     } else {
-      const qRoll = 1 + Math.floor(rng() * 55);
-      if (qRoll <= 1) qty = 10;
-      else if (qRoll <= 3) qty = 9;
-      else if (qRoll <= 6) qty = 8;
-      else if (qRoll <= 10) qty = 7;
-      else if (qRoll <= 15) qty = 6;
-      else if (qRoll <= 21) qty = 5;
-      else if (qRoll <= 28) qty = 4;
-      else if (qRoll <= 36) qty = 3;
-      else if (qRoll <= 45) qty = 2;
-      else qty = 1;
-      qty = Math.min(stock, qty);
+      const qRoll = rng();
+      if (state.fame < 50 && !isWealthy && state.feverDays <= 0) {
+        if (qRoll < 0.58) qty = 1;
+        else if (qRoll < 0.88) qty = 2;
+        else if (qRoll < 0.98) qty = 3;
+        else qty = 4;
+      } else if (isWealthy || state.feverDays > 0 || state.monthlyPolicy === 'aggressive') {
+        if (qRoll < 0.40) qty = 1;
+        else if (qRoll < 0.72) qty = 2;
+        else if (qRoll < 0.90) qty = 3;
+        else if (qRoll < 0.97) qty = 4;
+        else qty = 5;
+      } else {
+        if (qRoll < 0.48) qty = 1;
+        else if (qRoll < 0.78) qty = 2;
+        else if (qRoll < 0.94) qty = 3;
+        else qty = 4;
+      }
     }
+    qty = Math.min(stock, qty);
 
-    let unitPrice = chosen.price;
-    if (unitPrice >= 20 && rng() < 0.35) {
-      const mults = [1.1, 1.2, 1.3];
-      unitPrice = Math.round(unitPrice * mults[Math.floor(rng() * mults.length)]);
+    // Original *go42 bonus tip/markup table for items >= 20G
+    // Only the actual expiring batch qty (FIFO) gets the 15% OFF 見切り discount; fresh lots stay full price!
+    const urgentLotQty = isDiscounted
+      ? getExpiringUrgentQty(state.inventoryBatches, chosen.id, stock)
+      : 0;
+    const discQty = Math.min(qty, urgentLotQty);
+    const freshSoldQty = Math.max(0, qty - discQty);
+    const discUnitPrice = Math.max(1, Math.round(chosen.price * 0.85));
+    let subtotal = discQty * discUnitPrice + freshSoldQty * chosen.price;
+    if (discQty === 0 && chosen.price >= 20 && (processed || rng() < 0.45)) {
+      const tipRoll = 1 + Math.floor(rng() * 100);
+      if (tipRoll < 50) subtotal += 2;
+      else if (tipRoll < 70) subtotal = Math.round(subtotal * 1.1);
+      else if (tipRoll < 85) subtotal = Math.round(subtotal * 1.2);
+      else if (tipRoll < 95) subtotal = Math.round(subtotal * 1.3);
+      else subtotal = Math.round(subtotal * 1.5);
     }
 
     cartMap.set(chosen.id, {
       itemId: chosen.id,
-      itemName: chosen.name,
+      itemName: discQty > 0 ? `${chosen.name}(見切${discQty})` : chosen.name,
       qty,
-      subtotal: unitPrice * qty,
+      subtotal,
     });
   }
+
+  // Original *go3: Travelers track in extra mud slightly more often than other guests
+  const dirtDelta =
+    finalCat.cust === '旅人' ? (rng() < 0.12 ? 1 : 0) : rng() < 0.04 ? 1 : 0;
+  const nextDirt = Math.min(100, state.dirt + dirtDelta);
 
   const cart = Array.from(cartMap.values());
   if (cart.length === 0) {
     return {
       nextState: {
         ...state,
+        dirt: nextDirt,
         todayVisitors: state.todayVisitors + 1,
       },
       arrived: true,
       bought: false,
       pendingOffer: null,
-      customerType: pickedCat.cust,
+      customerType: finalCat.cust,
       isWealthy,
       soldItemName: null,
       soldQty: 0,
@@ -1227,7 +1580,7 @@ export function simulateCustomerTick(
   if (state.manualNegotiation) {
     const offer: PendingOffer = {
       id: Date.now() + Math.floor(rng() * 1000),
-      customerType: pickedCat.cust,
+      customerType: finalCat.cust,
       isWealthy,
       cart,
       totalQty,
@@ -1238,24 +1591,25 @@ export function simulateCustomerTick(
       arrived: true,
       bought: false,
       pendingOffer: offer,
-      customerType: pickedCat.cust,
+      customerType: finalCat.cust,
       isWealthy,
       soldItemName: displayName,
       soldQty: totalQty,
       earnedGold: earned,
       nextState: {
         ...state,
+        dirt: nextDirt,
         todayVisitors: state.todayVisitors + 1,
-        townMessage: `${pickedCat.cust}が「${displayName}（計${totalQty}個）」を ${earned.toLocaleString()} G で希望！交渉しますか？`,
+        townMessage: `${finalCat.cust}が「${displayName}（計${totalQty}個）」を ${earned.toLocaleString()} G で希望！交渉しますか？`,
       },
     };
   }
 
   const finalized = finalizeOfferSale(
-    { ...state, todayVisitors: state.todayVisitors + 1 },
+    { ...state, dirt: nextDirt, todayVisitors: state.todayVisitors + 1 },
     {
       id: 0,
-      customerType: pickedCat.cust,
+      customerType: finalCat.cust,
       isWealthy,
       cart,
       totalQty,
@@ -1268,13 +1622,76 @@ export function simulateCustomerTick(
     arrived: true,
     bought: true,
     pendingOffer: null,
-    customerType: pickedCat.cust,
+    customerType: finalCat.cust,
     isWealthy,
     soldItemName: displayName,
     soldQty: totalQty,
     earnedGold: earned,
     soldItems: cart.map(({ itemId, qty, subtotal }) => ({ itemId, qty, subtotal })),
     nextState: finalized,
+  };
+}
+
+export interface CustomerWaveOutcome {
+  nextState: GameState;
+  outcomes: SaleOutcome[];
+  featuredOutcome: SaleOutcome | null;
+  pendingOffer: PendingOffer | null;
+  allSoldItems: Array<{ itemId: number; qty: number; subtotal: number }>;
+}
+
+/**
+ * Simulates a wave of small-basket customers scaled by shop reputation & fever.
+ */
+export function simulateCustomerWave(
+  state: GameState,
+  rng: () => number = Math.random
+): CustomerWaveOutcome {
+  let waveSize = 2;
+  if (state.manualNegotiation) {
+    waveSize = 1;
+  } else {
+    if (state.fame < 20 && state.shelfCount <= 3 && state.feverDays <= 0) {
+      waveSize = rng() < 0.45 ? 2 : 1;
+    }
+    if (state.fame >= 80 || state.popularity >= 55) {
+      waveSize += rng() < 0.55 ? 1 : 0;
+    }
+    if (state.feverDays > 0) waveSize += 1;
+  }
+
+  let current = state;
+  const outcomes: SaleOutcome[] = [];
+  const allSoldItems: Array<{ itemId: number; qty: number; subtotal: number }> = [];
+  let pendingOffer: PendingOffer | null = null;
+
+  for (let i = 0; i < waveSize; i++) {
+    const out = simulateCustomerTick(current, rng);
+    current = out.nextState;
+    if (out.arrived) {
+      outcomes.push(out);
+    }
+    if (out.soldItems && out.soldItems.length > 0) {
+      allSoldItems.push(...out.soldItems);
+    }
+    if (out.pendingOffer) {
+      pendingOffer = out.pendingOffer;
+      break;
+    }
+  }
+
+  const featuredOutcome =
+    outcomes.find((o) => o.pendingOffer) ??
+    outcomes.find((o) => o.bought) ??
+    outcomes[0] ??
+    null;
+
+  return {
+    nextState: current,
+    outcomes,
+    featuredOutcome,
+    pendingOffer,
+    allSoldItems,
   };
 }
 
@@ -1285,27 +1702,55 @@ export function closeDayAndStartNextMorning(
   state: GameState,
   rng: () => number = Math.random
 ): GameState {
-  // 1. Daily maintenance cost = used inventory + total animals
-  const maintenance = getUsedInventory(state) + getTotalAnimals(state);
+  // 1. Daily maintenance cost (balanced: ceil(inventory * 0.45) + animals, discounted by goals & saving policy)
+  const maintenance = getDailyMaintenanceCost(state);
+  const maintenanceDiscountPct = Math.round(getMaintenanceDiscountRate(state) * 100);
   let gold = state.gold - maintenance;
   let bankDeposit = state.bankDeposit;
   let debt = state.debt;
 
-  // 2. Daily net profit
+  // 2. Daily operating profit (decoupled from debt repayment / construction!) & cash net
+  const operatingProfit = state.todaySales - maintenance;
   const dailyNet = gold - state.morningGold;
-  let monthlyNetProfit = state.monthlyNetProfit + dailyNet;
+  let monthlyNetProfit = state.monthlyNetProfit + operatingProfit;
   let lastMonthNetProfit = state.lastMonthNetProfit;
+  const nextMonthlySalesGold = (state.monthlySalesGold ?? 0) + state.todaySales;
+  const nextMonthlyMaintenanceCost = (state.monthlyMaintenanceCost ?? 0) + maintenance;
+  const nextMonthlySoldQty = (state.monthlySoldQty ?? 0) + state.todaySoldQty;
+  const nextMonthlyVisitors = (state.monthlyVisitors ?? 0) + state.todayVisitors;
+  const nextMonthlyBuyers = (state.monthlyBuyers ?? 0) + state.todayBuyers;
+  const nextMonthlyDaysCount = (state.monthlyDaysCount ?? 0) + 1;
+  const closingDateLabel = `${state.year}年目 ${state.month}月 ${state.day}日`;
+  const nextMonthlyBestDaySales =
+    state.todaySales >= (state.monthlyBestDaySales ?? 0)
+      ? state.todaySales
+      : (state.monthlyBestDaySales ?? 0);
+  const nextMonthlyBestDayLabel =
+    state.todaySales >= (state.monthlyBestDaySales ?? 0) && state.todaySales > 0
+      ? closingDateLabel
+      : (state.monthlyBestDayLabel ?? '');
+  const todayTopItems = buildTopItemSummaries(state.todayItemSales ?? {}, 3);
+  const avgSpendPerBuyer =
+    state.todayBuyers > 0 ? Math.round(state.todaySales / state.todayBuyers) : 0;
+  const isMonthEndClosing = state.day >= 30;
+  const closingMonthLabel = `${state.year}年目 ${state.month}月`;
 
-  // 3. Daily EXP & level-up (Spec 6.5)
+  // 3. Daily EXP & level-up (balanced: processing & profit drive growth; tech mainly rises on level-up!)
+  const synthExpBonus =
+    (state.todaySynthesized ?? 0) * (state.monthlyPolicy === 'alchemy' ? 5 : 3);
+  const profitExpBonus = Math.max(0, Math.floor(operatingProfit / 120));
+  const ruveruDevBonus = state.ruveruTask === 'develop' ? 10 : 0;
   let baseExp = Math.max(
-    10,
-    Math.floor(state.todaySales / 100) +
-      Math.floor(state.todaySoldQty / 10) +
-      Math.floor(state.todayVisitors / 10) +
-      state.todayBuyers
+    8,
+    Math.floor(state.todaySales / 140) +
+      Math.floor(state.todaySoldQty / 12) +
+      Math.floor(state.todayBuyers / 4) +
+      synthExpBonus +
+      profitExpBonus +
+      ruveruDevBonus
   );
   if (state.level >= 10) {
-    baseExp = Math.max(10, Math.floor(baseExp / (Math.floor(state.level / 3) + 1)));
+    baseExp = Math.max(10, Math.floor(baseExp / (Math.floor(state.level / 6) + 1)));
   }
   let exp = state.exp + baseExp;
   let level = state.level;
@@ -1320,8 +1765,8 @@ export function closeDayAndStartNextMorning(
     exp -= 100;
     level += 1;
     const hpUp = 5 + Math.floor(rng() * 5);
-    const fameUp = 1 + Math.floor(rng() * 5);
-    const techUp = 1 + Math.floor(rng() * 5);
+    const fameUp = 2 + Math.floor(rng() * 4);
+    const techUp = 2 + Math.floor(rng() * 2); // +2 or +3 per level-up (scarce & meaningful!)
     maxHp += hpUp;
     fame += fameUp;
     tech += techUp;
@@ -1369,29 +1814,116 @@ export function closeDayAndStartNextMorning(
     }
   }
 
-  // 6. Morning market restock (full recovery every morning)
+  // 6. Morning market restock (scaled by Goal Stage daily stock cap & market fair schedule)
   const marketStocks = { ...state.marketStocks };
-  const specialBase = Math.max(50, Math.floor(state.investment / 1000));
+  const normalDailyCap = getMarketDailyStockCap(state.goalStage ?? 0);
+  const specialBase = Math.max(50, normalDailyCap, Math.floor(state.investment / 1000));
   for (const m of SPEC_MARKET_ITEMS) {
-    if (m.market === 'normal') {
-      marketStocks[m.itemId] = 30;
-    } else if (m.market === 'herb' && isHerbMarketDay(day)) {
-      marketStocks[m.itemId] = specialBase;
-    } else if (m.market === 'fruit' && isFruitMarketDay(day)) {
-      marketStocks[m.itemId] = specialBase;
+    if (isMarketFairOpen(m.market, day)) {
+      marketStocks[m.itemId] = m.market === 'normal' ? normalDailyCap : specialBase;
+    }
+  }
+  for (const gm of getGoalMarketItems(state.goalStage ?? 0)) {
+    if (isMarketFairOpen(gm.market, day)) {
+      marketStocks[gm.itemId] = gm.market === 'normal' ? normalDailyCap : specialBase;
+    }
+  }
+  for (const bm of getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? [])) {
+    if (isMarketFairOpen(bm.market, day)) {
+      marketStocks[bm.itemId] = specialBase;
     }
   }
   if (state.newspaperSubscribed) {
-    marketStocks[NEWSPAPER_ITEM_ID] = 30;
+    marketStocks[NEWSPAPER_ITEM_ID] = normalDailyCap;
   }
 
-  // 7. Morning animal production (respecting animalActive ON/OFF) & Ruveru nightly helper
-  const inventory = { ...state.inventory };
+  // 7. After-closing Auto-Processing (consumes oldest batches first) -> Morning Expiration -> Fresh outputs / animals / restock
+  let inventory: Record<number, number> = { ...state.inventory };
+  let inventoryBatches: Record<number, ItemBatch[]> = reconcileInventoryBatches(
+    state.inventoryBatches,
+    inventory
+  );
   let discoveredItemIds = [...(state.discoveredItemIds ?? [])];
+  let synthesizedItemIds = [...(state.synthesizedItemIds ?? [])];
   let dirt = Math.min(100, state.dirt + 1);
   const animals = state.animals ?? INITIAL_ANIMALS;
   const activeFlags = { ...INITIAL_ANIMAL_ACTIVE, ...(state.animalActive ?? {}) };
   const maxTypes = state.maxItemTypes ?? 6;
+  const notes: string[] = [];
+
+  // 7a. After-closing Automatic Processing (uses oldest batches BEFORE expiration!)
+  let totalSynthesized = state.totalSynthesized;
+  const autoProcParts: string[] = [];
+  const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
+  const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
+  let remainingHpForAuto = Math.max(0, state.hp - 1);
+  for (const autoItemId of autoIds) {
+    const def = SPEC_ITEM_MAP[autoItemId];
+    if (!def || def.processingOutputId === null) continue;
+    const outDef = SPEC_ITEM_MAP[def.processingOutputId];
+    if (!outDef) continue;
+    const lock = getProcessingLockStatus({ ...state, tech, fame, defeatedBossAreaIds: state.defeatedBossAreaIds ?? [] }, autoItemId);
+    if (lock.locked) continue;
+    const spec = getProcessSpec(def, tech, state);
+    if (spec.impossible || spec.requiredInput <= 0) continue;
+    const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
+    const curStock = inventory[autoItemId] ?? 0;
+    const maxByStock = Math.floor(curStock / spec.requiredInput);
+    const maxByHp = Math.floor(remainingHpForAuto / (spec.requiredInput * hpPerInput));
+    const targetCount = getAutoProcessCount(state, autoItemId);
+    const attempts =
+      targetCount === 'max'
+        ? Math.min(maxByStock, maxByHp)
+        : Math.min(targetCount, maxByStock, maxByHp);
+    if (attempts <= 0) continue;
+    const outIsNewType = (inventory[outDef.id] ?? 0) <= 0;
+    if (outIsNewType) {
+      const curTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+      if (curTypes >= maxTypes) continue;
+    }
+    const consumed = attempts * spec.requiredInput;
+    let ok = 0;
+    for (let k = 0; k < attempts; k++) {
+      if (rng() * 100 < spec.successRate) ok += 1;
+    }
+    const remInput = Math.max(0, curStock - consumed);
+    if (remInput <= 0) delete inventory[autoItemId];
+    else inventory[autoItemId] = remInput;
+    if (ok > 0) {
+      autoProcOutputs.push({ itemId: outDef.id, qty: ok });
+      discoveredItemIds = addDiscoveredItem(discoveredItemIds, outDef.id);
+      if (!synthesizedItemIds.includes(outDef.id)) {
+        synthesizedItemIds.push(outDef.id);
+      }
+      totalSynthesized += ok;
+      autoProcParts.push(`${outDef.name}×${ok}`);
+    }
+    remainingHpForAuto = Math.max(0, remainingHpForAuto - consumed * hpPerInput);
+  }
+  inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
+
+  // 7b. Morning Expiration Check (decrements daysLeft by 1; discards all <= 0 including leftover newspaper!)
+  const expRes = advanceMorningExpiration(inventory, inventoryBatches);
+  inventory = expRes.nextInventory;
+  inventoryBatches = expRes.nextBatches;
+  let lastMorningExpiredNote: string | null = null;
+  if (expRes.totalExpiredQty > 0) {
+    const topExpired = expRes.expiredItems
+      .slice(0, 4)
+      .map((e) => (e.remainingQty > 0 ? `${e.name}×${e.qty}(新${e.remainingQty}残)` : `${e.name}×${e.qty}`))
+      .join('・');
+    const extraSuffix = expRes.expiredItems.length > 4 ? `ほか` : '';
+    lastMorningExpiredNote = `${topExpired}${extraSuffix}（計${expRes.totalExpiredQty}個 / 売値${expRes.totalExpiredValue.toLocaleString()}G相当）`;
+    notes.push(`🗑️ 期限切れ廃棄: ${lastMorningExpiredNote}`);
+  }
+
+  // 7c. Add freshly auto-processed outputs (full maxDays freshness!)
+  for (const out of autoProcOutputs) {
+    inventory[out.itemId] = (inventory[out.itemId] ?? 0) + out.qty;
+  }
+  inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
+
+  // 7d. Morning animal production (fresh maxDays!) & Ruveru nightly helper
   const addWithCap = (itemId: number, amount: number): number => {
     const isNewType = (inventory[itemId] ?? 0) <= 0;
     if (isNewType) {
@@ -1425,6 +1957,7 @@ export function closeDayAndStartNextMorning(
       animalProduceParts.push(`${label}×${gainedTotal}`);
     }
   }
+  inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
   let rabbitCleaned = 0;
   if (activeFlags.broom_rabbit) {
     for (let i = 0; i < (animals.broom_rabbit ?? 0); i++) {
@@ -1450,7 +1983,7 @@ export function closeDayAndStartNextMorning(
   const lastMorningAnimalNote =
     animalProduceParts.length > 0 ? animalProduceParts.join('・') : null;
 
-  // Ruveru nightly butler support (*ruveru_*)
+  // Ruveru nightly butler support (*ruveru_*) - tech no longer inflates every night!
   if (state.ruveruTask === 'clean') {
     dirt = Math.max(0, dirt - 5);
   } else if (state.ruveruTask === 'attract') {
@@ -1458,22 +1991,58 @@ export function closeDayAndStartNextMorning(
   } else if (state.ruveruTask === 'rest') {
     fame += 1;
   } else if (state.ruveruTask === 'develop') {
-    tech += 1;
-    exp += 10;
+    popularity = Math.min(100, popularity + 2);
   }
 
   // Decrement explorer injury recovery days (?22[90], ?22[91])
   const firuInjuryDays = Math.max(0, (state.firuInjuryDays ?? 0) - 1);
   const sioInjuryDays = Math.max(0, (state.sioInjuryDays ?? 0) - 1);
 
-  // 8. Morning auto-restock for shelf items with >= 100 cumulative sales (Spec 6.6)
-  const notes: string[] = [];
+  // 8. Morning notes & auto-restock for shelf items
   if (lastMorningAnimalNote) {
     notes.push(`今朝の動物生産: ${lastMorningAnimalNote}`);
   }
+  if (autoProcParts.length > 0) {
+    notes.push(`🌙 閉店後自動加工: ${autoProcParts.join('・')}`);
+  }
+
   let autoRestockTotalQty = 0;
   let autoRestockTotalCost = 0;
   const seenRestockIds = new Set<number>();
+
+  // Subscribed newspaper is ALWAYS auto-restocked every morning (after yesterday's leftover was discarded!)
+  // Default safer limit: 10部 (adjustable per-item) since unsold newspapers expire next morning!
+  if (state.newspaperSubscribed && (state.autoRestockItems?.[NEWSPAPER_ITEM_ID] ?? true) !== false) {
+    seenRestockIds.add(NEWSPAPER_ITEM_ID);
+    const customLimit = state.autoRestockItemLimits?.[NEWSPAPER_ITEM_ID];
+    const targetLimit =
+      typeof customLimit === 'number' && customLimit > 0
+        ? customLimit
+        : Math.min(10, state.autoRestockLimit > 0 ? state.autoRestockLimit : 10);
+    const currentStock = inventory[NEWSPAPER_ITEM_ID] ?? 0;
+    const needed = Math.max(0, targetLimit - currentStock);
+    const mStock = marketStocks[NEWSPAPER_ITEM_ID] ?? 0;
+    const isNewType = currentStock <= 0;
+    const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+    if (needed > 0 && mStock > 0 && (!isNewType || currentTypes < maxTypes)) {
+      const buyPrice = getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
+      const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+      const freeSpace = Math.max(0, state.maxInventory - used);
+      const affordable = Math.floor(gold / buyPrice);
+      const qty = Math.min(needed, mStock, freeSpace, affordable);
+      if (qty > 0) {
+        const spent = qty * buyPrice;
+        gold -= spent;
+        inventory[NEWSPAPER_ITEM_ID] = currentStock + qty;
+        marketStocks[NEWSPAPER_ITEM_ID] = mStock - qty;
+        discoveredItemIds = addDiscoveredItem(discoveredItemIds, NEWSPAPER_ITEM_ID);
+        autoRestockTotalQty += qty;
+        autoRestockTotalCost += spent;
+        notes.push(`📰 新聞自動仕入れ: +${qty}部(-${spent.toLocaleString()}G)`);
+      }
+    }
+  }
+
   for (let i = 0; i < state.shelfCount; i++) {
     const itemId = state.shelfSlots[i];
     if (!itemId || seenRestockIds.has(itemId)) continue;
@@ -1482,13 +2051,19 @@ export function closeDayAndStartNextMorning(
     const itemLimit = state.autoRestockItemLimits?.[itemId] ?? state.autoRestockLimit;
     if (itemLimit <= 0) continue;
     const currentStock = inventory[itemId] ?? 0;
-    // 上限に設定した個数以上は絶対に買わない
     if (currentStock >= itemLimit) continue;
     const needed = itemLimit - currentStock;
-    const marketDef =
+    const rawMarketDef =
       SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+      getGoalMarketItems(state.goalStage ?? 0).find((m) => m.itemId === itemId) ??
+      getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).find((m) => m.itemId === itemId) ??
       (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
-    if (!marketDef) continue;
+    if (!rawMarketDef) continue;
+    if (!isMarketFairOpen(rawMarketDef.market, day)) continue;
+    const marketDef = {
+      ...rawMarketDef,
+      buyPrice: getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice),
+    };
     const mStock = marketStocks[itemId] ?? 0;
     if (mStock <= 0) continue;
     const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
@@ -1550,26 +2125,18 @@ export function closeDayAndStartNextMorning(
     }
   }
 
-  // 25th: Monthly Tax (20% of previous month net profit)
+  // 25th: Monthly Tax (balanced: 12% of previous month operating profit; no inventory confiscation)
   if (day === 25) {
     if (lastMonthNetProfit > 0) {
-      const tax = Math.floor(lastMonthNetProfit * 0.2);
+      const tax = Math.floor(lastMonthNetProfit * 0.12);
       if (bankDeposit >= tax) {
         bankDeposit -= tax;
         notes.push(`税金${tax.toLocaleString()}Gを預金から納付`);
       } else {
         const rem = tax - bankDeposit;
         bankDeposit = 0;
-        if (gold >= rem) {
-          gold -= rem;
-          notes.push(`税金${tax.toLocaleString()}Gを納付`);
-        } else {
-          gold = 0;
-          for (const k of Object.keys(inventory)) {
-            inventory[Number(k)] = 0;
-          }
-          notes.push(`税金${tax.toLocaleString()}G未納のため在庫を差し押さえ！`);
-        }
+        gold -= rem;
+        notes.push(`税金${tax.toLocaleString()}Gを納付（不足分は自動借入で補填）`);
       }
     }
   }
@@ -1613,6 +2180,8 @@ export function closeDayAndStartNextMorning(
     notes.push(`資金不足により${borrowed.toLocaleString()}Gを自動借入`);
   }
 
+  if (isSpecialtyMarketDay(day)) notes.push('本日「名産市」開催！');
+  if (isWeaponMarketDay(day)) notes.push('本日「武器市」開催！');
   if (isHerbMarketDay(day)) notes.push('本日「薬草市」開催！');
   if (isFruitMarketDay(day)) notes.push('本日「果物市」開催！');
 
@@ -1620,7 +2189,7 @@ export function closeDayAndStartNextMorning(
   let triggeredEventIds = [...(state.triggeredEventIds ?? [])];
   if (day === 3 && !triggeredEventIds.includes('tut_day3')) {
     triggeredEventIds.push('tut_day3');
-    notes.push('【案内】棚に並べた商品は毎朝自動で上限まで仕入れ、累計200個販売で加工が解禁されます！');
+    notes.push('【案内】棚に並べた商品は毎朝自動で仕入れ！目標を達成すると市場の新商品や便利な特典が解放されます！');
   } else if (day === 4 && !triggeredEventIds.includes('tut_day4')) {
     triggeredEventIds.push('tut_day4');
     notes.push('【執事ルヴェル】設定画面から毎晩のお手伝いを指示できます！');
@@ -1630,9 +2199,27 @@ export function closeDayAndStartNextMorning(
     notes.push('【イベント】シバの誕生日！お祝い返しに500Gもらった！');
   }
 
-  const summary = `朝になりました！（前日純利益 ${
-    dailyNet >= 0 ? '+' : ''
-  }${dailyNet.toLocaleString()}G / 維持費-${maintenance}G${levelUpMsg}）`;
+  const summary = `朝になりました！（昨日のもうけ ${
+    operatingProfit >= 0 ? '+' : ''
+  }${operatingProfit.toLocaleString()}G / 維持費-${maintenance}G${levelUpMsg}）`;
+
+  const shelfScale = Math.max(0.75, state.shelfCount / 4);
+  const rank: 'S' | 'A' | 'B' | 'C' =
+    operatingProfit >= Math.round(900 * shelfScale) || level > state.level
+      ? 'S'
+      : operatingProfit >= Math.round(450 * shelfScale)
+        ? 'A'
+        : operatingProfit >= Math.round(120 * shelfScale)
+          ? 'B'
+          : 'C';
+  const rankTag =
+    rank === 'S'
+      ? '大繁盛！'
+      : rank === 'A'
+        ? 'いい調子！'
+        : rank === 'B'
+          ? 'まずまず！'
+          : '明日に期待！';
 
   const prevHistory = state.dailyHistory ?? [];
   const prevRec = state.dailyRecords ?? {
@@ -1650,16 +2237,16 @@ export function closeDayAndStartNextMorning(
       label: `🏆 最高売上新記録 ${state.todaySales.toLocaleString()}G`,
     });
   }
-  if (hasPrevDay && dailyNet > 0 && (prevRec.bestNetProfit === null || dailyNet > prevRec.bestNetProfit)) {
+  if (hasPrevDay && operatingProfit > 0 && (prevRec.bestNetProfit === null || operatingProfit > prevRec.bestNetProfit)) {
     newRecords.push({
       kind: 'profit',
-      label: `👑 最高黒字新記録 +${dailyNet.toLocaleString()}G`,
+      label: `👑 最高もうけ新記録 +${operatingProfit.toLocaleString()}G`,
     });
   }
-  if (hasPrevDay && dailyNet < 0 && (prevRec.worstNetDeficit === null || dailyNet < prevRec.worstNetDeficit)) {
+  if (hasPrevDay && operatingProfit < 0 && (prevRec.worstNetDeficit === null || operatingProfit < prevRec.worstNetDeficit)) {
     newRecords.push({
       kind: 'deficit',
-      label: `📉 最大赤字記録更新 ${dailyNet.toLocaleString()}G`,
+      label: `📉 最大赤字記録更新 ${operatingProfit.toLocaleString()}G`,
     });
   }
   if (hasPrevDay && prevRec.bestVisitors !== null && state.todayVisitors > prevRec.bestVisitors) {
@@ -1675,16 +2262,16 @@ export function closeDayAndStartNextMorning(
         ? state.todaySales
         : Math.max(prevRec.bestSalesGold, state.todaySales),
     bestNetProfit:
-      dailyNet > 0
+      operatingProfit > 0
         ? prevRec.bestNetProfit === null
-          ? dailyNet
-          : Math.max(prevRec.bestNetProfit, dailyNet)
+          ? operatingProfit
+          : Math.max(prevRec.bestNetProfit, operatingProfit)
         : prevRec.bestNetProfit,
     worstNetDeficit:
-      dailyNet < 0
+      operatingProfit < 0
         ? prevRec.worstNetDeficit === null
-          ? dailyNet
-          : Math.min(prevRec.worstNetDeficit, dailyNet)
+          ? operatingProfit
+          : Math.min(prevRec.worstNetDeficit, operatingProfit)
         : prevRec.worstNetDeficit,
     bestVisitors:
       prevRec.bestVisitors === null
@@ -1695,26 +2282,36 @@ export function closeDayAndStartNextMorning(
   const nextDailyHistory = [
     ...prevHistory,
     {
-      dateLabel: `${state.year}年目 ${state.month}月 ${state.day}日`,
+      dateLabel: closingDateLabel,
       salesGold: state.todaySales,
-      netProfit: dailyNet,
+      netProfit: operatingProfit,
       visitors: state.todayVisitors,
     },
   ].slice(-7);
 
   const report: DailyReport = {
-    dateLabel: `${state.year}年目 ${state.month}月 ${state.day}日`,
+    dateLabel: closingDateLabel,
     visitors: state.todayVisitors,
     buyers: state.todayBuyers,
     soldQty: state.todaySoldQty,
     salesGold: state.todaySales,
     maintenanceCost: maintenance,
-    netProfit: dailyNet,
+    netProfit: operatingProfit,
+    operatingProfit,
+    purchaseCost: state.todayPurchaseCost ?? 0,
+    topItems: todayTopItems,
+    avgSpendPerBuyer,
+    rank,
+    rankTag,
+    maintenanceDiscountPct,
     monthlyNetProfit,
     gainedExp: baseExp,
     leveledUpTo: level > state.level ? level : null,
     notes,
     newRecords,
+    expiredItems: expRes.expiredItems,
+    expiredQty: expRes.totalExpiredQty,
+    expiredValueGold: expRes.totalExpiredValue,
   };
 
   const nextMorningState: GameState = {
@@ -1741,6 +2338,7 @@ export function closeDayAndStartNextMorning(
     tournamentEntered,
     hasLotteryTicket,
     discoveredItemIds,
+    synthesizedItemIds,
     triggeredEventIds,
     isRunning: false,
     morningGold: gold,
@@ -1748,6 +2346,19 @@ export function closeDayAndStartNextMorning(
     todaySoldQty: 0,
     todayVisitors: 0,
     todayBuyers: 0,
+    todaySynthesized: 0,
+    totalSynthesized,
+    todayPurchaseCost: autoRestockTotalCost,
+    todayItemSales: {},
+    monthlySalesGold: nextMonthlySalesGold,
+    monthlyMaintenanceCost: nextMonthlyMaintenanceCost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + autoRestockTotalCost,
+    monthlySoldQty: nextMonthlySoldQty,
+    monthlyVisitors: nextMonthlyVisitors,
+    monthlyBuyers: nextMonthlyBuyers,
+    monthlyDaysCount: nextMonthlyDaysCount,
+    monthlyBestDaySales: nextMonthlyBestDaySales,
+    monthlyBestDayLabel: nextMonthlyBestDayLabel,
     monthlyNetProfit,
     lastMonthNetProfit,
     lastDailyReport: report,
@@ -1755,7 +2366,9 @@ export function closeDayAndStartNextMorning(
     dailyRecords: nextDailyRecords,
     pendingLevelUp,
     lastMorningAnimalNote,
+    lastMorningExpiredNote,
     inventory,
+    inventoryBatches: reconcileInventoryBatches(inventoryBatches, inventory),
     marketStocks,
     townMessage: summary,
   };
@@ -1781,40 +2394,71 @@ export function closeDayAndStartNextMorning(
         `${expKey === 'firu' ? 'フィル' : 'シオ'}は「${mission.areaName}」探索中（あと${rem}日）`
       );
     } else {
-      // Clear mission first, then resolve expedition return & queue interactive report!
+      // Clear mission first, then resolve expedition / training / boss challenge & queue interactive report!
       const cleared =
         expKey === 'firu'
           ? { ...workingState, firuMission: null }
           : { ...workingState, sioMission: null };
-      const outcome = runExploration(cleared, expKey, mission.areaId, mission.targetDropKey, rng);
-      const reportEntry = {
-        id: `exp_${expKey}_${workingState.year}_${workingState.month}_${workingState.day}_${mission.areaId}`,
-        explorer: expKey,
-        areaId: mission.areaId,
-        areaName: mission.areaName,
-        targetDropKey: mission.targetDropKey,
-        succeeded: outcome.succeeded,
-        foundItemId: outcome.foundItemId,
-        foundItemName: outcome.foundItemName,
-        qty: outcome.qty,
-        newlyDiscovered: outcome.newlyDiscovered,
-        lvUp: outcome.lvUp,
-        injured: outcome.injured,
-        summaryMessage: outcome.nextState.townMessage,
-      };
-      workingState = {
-        ...outcome.nextState,
-        pendingExpeditionReports: [
-          ...(outcome.nextState.pendingExpeditionReports ?? []),
-          reportEntry,
-        ],
-      };
-      extraNotes.push(outcome.nextState.townMessage);
+      if (mission.mode === 'train') {
+        const tr = resolveTrainingReturn(cleared, expKey, mission.trainingCourseId ?? 'basic', rng);
+        workingState = {
+          ...tr.nextState,
+          pendingExpeditionReports: [
+            ...(tr.nextState.pendingExpeditionReports ?? []),
+            tr.report,
+          ],
+        };
+        extraNotes.push(tr.nextState.townMessage);
+      } else if (mission.mode === 'boss') {
+        const br = resolveBossChallengeReturn(cleared, expKey, mission.areaId, rng);
+        workingState = {
+          ...br.nextState,
+          pendingExpeditionReports: [
+            ...(br.nextState.pendingExpeditionReports ?? []),
+            br.report,
+          ],
+        };
+        extraNotes.push(br.nextState.townMessage);
+      } else {
+        const outcome = runExploration(cleared, expKey, mission.areaId, mission.targetDropKey, rng);
+        const reportEntry: ExpeditionReturnReport = {
+          id: `exp_${expKey}_${workingState.year}_${workingState.month}_${workingState.day}_${mission.areaId}`,
+          explorer: expKey,
+          areaId: mission.areaId,
+          areaName: mission.areaName,
+          targetDropKey: mission.targetDropKey,
+          succeeded: outcome.succeeded,
+          foundItemId: outcome.foundItemId,
+          foundItemName: outcome.foundItemName,
+          qty: outcome.qty,
+          newlyDiscovered: outcome.newlyDiscovered,
+          lvUp: outcome.lvUp,
+          injured: outcome.injured,
+          summaryMessage: outcome.nextState.townMessage,
+          mode: 'explore',
+          monsterName: outcome.monsterName,
+          battleWon: outcome.battleWon,
+          bonusItemId: outcome.bonusItemId,
+          bonusItemName: outcome.bonusItemName,
+          bonusQty: outcome.bonusQty,
+          expGained: outcome.expGained,
+          medicalCost: outcome.medicalCost,
+          injuryDays: outcome.injuryDays,
+        };
+        workingState = {
+          ...outcome.nextState,
+          pendingExpeditionReports: [
+            ...(outcome.nextState.pendingExpeditionReports ?? []),
+            reportEntry,
+          ],
+        };
+        extraNotes.push(outcome.nextState.townMessage);
+      }
     }
   }
 
   if (extraNotes.length > 0) {
-    return {
+    workingState = {
       ...workingState,
       lastDailyReport: {
         ...report,
@@ -1823,7 +2467,178 @@ export function closeDayAndStartNextMorning(
       townMessage: `${summary} ${extraNotes[extraNotes.length - 1]}`,
     };
   }
+
+  // Trigger full Monthly Meeting ONLY at end of month (Day 30 -> next month Day 1)
+  if (isMonthEndClosing) {
+    workingState = buildMonthlyReportAndApplyGoal(workingState, closingMonthLabel);
+  }
+
   return workingState;
+}
+
+function buildMonthlyReportAndApplyGoal(
+  state: GameState,
+  labelOverride?: string
+): GameState {
+  const goalStageBefore = Math.max(0, state.goalStage ?? 0);
+  let goalStageAfter = goalStageBefore;
+  let nextGold = state.gold;
+  let nextFame = state.fame;
+  let nextTech = state.tech;
+  const nextMarketStocks = { ...state.marketStocks };
+  const nextUnlockedAreas = new Set(state.unlockedAreaIds ?? ['cape']);
+
+  const clearedGoals: ClearedGoalSummary[] = [];
+  const unlockedMarketItems: MonthlyReportData['unlockedMarketItems'] = [];
+  const unlockedFeatures: string[] = [];
+  let totalRewardGold = 0;
+  let totalRewardFame = 0;
+  let totalRewardTech = 0;
+
+  // Evaluate & batch-clear ALL goals met at month end!
+  let safety = 0;
+  while (safety < SHOP_GOALS.length) {
+    safety++;
+    const tempState: GameState = {
+      ...state,
+      gold: nextGold,
+      fame: nextFame,
+      tech: nextTech,
+      goalStage: goalStageAfter,
+    };
+    const ev = evaluateGoalProgress(tempState);
+    if (ev.allCompleted || !ev.isCleared || !ev.currentGoal) break;
+    const g = ev.currentGoal;
+    goalStageAfter = g.stage;
+    nextGold += g.rewardGold;
+    nextFame += g.rewardFame;
+    nextTech += g.rewardTech;
+    totalRewardGold += g.rewardGold;
+    totalRewardFame += g.rewardFame;
+    totalRewardTech += g.rewardTech;
+    clearedGoals.push({
+      stage: g.stage,
+      title: g.title,
+      rewardGold: g.rewardGold,
+      rewardFame: g.rewardFame,
+      rewardTech: g.rewardTech,
+    });
+    const cap = getMarketDailyStockCap(goalStageAfter);
+    for (const m of g.marketUnlocks) {
+      const def = SPEC_ITEM_MAP[m.itemId];
+      nextMarketStocks[m.itemId] = cap;
+      unlockedMarketItems.push({
+        itemId: m.itemId,
+        name: m.name,
+        buyPrice: getEffectiveMarketBuyPrice(m.itemId, m.buyPrice),
+        sellPrice: def?.price ?? m.buyPrice,
+        icon: def?.icon ?? '/assets/game/icons_px/coin_gold.png',
+      });
+    }
+    unlockedFeatures.push(...g.featureUnlocks);
+    if (g.unlockAreaIds) {
+      for (const a of g.unlockAreaIds) nextUnlockedAreas.add(a);
+    }
+  }
+
+  const goalCleared = clearedGoals.length > 0;
+  const salesGold = state.monthlySalesGold ?? 0;
+  const maintenanceCost = state.monthlyMaintenanceCost ?? 0;
+  const purchaseCost = state.monthlyPurchaseCost ?? 0;
+  const operatingProfit = salesGold - maintenanceCost;
+  const soldQty = state.monthlySoldQty ?? 0;
+  const visitors = state.monthlyVisitors ?? 0;
+  const buyers = state.monthlyBuyers ?? 0;
+  const daysCount = Math.max(1, state.monthlyDaysCount ?? (state.day || 1));
+  const bestDaySales = state.monthlyBestDaySales ?? 0;
+  const bestDayLabel = state.monthlyBestDayLabel ?? '';
+  const topItems = buildTopItemSummaries(state.monthlyItemSales ?? {}, 3);
+  const recommendations = buildMonthlyRecommendations(
+    { ...state, goalStage: goalStageAfter },
+    topItems,
+    salesGold,
+    maintenanceCost
+  );
+
+  const monthLabel = labelOverride ?? `${state.year}年目 ${state.month}月`;
+  const report: MonthlyReportData = {
+    id: `mr_${state.year}_${state.month}_${state.day}_${goalStageAfter}`,
+    monthLabel,
+    isInterim: false,
+    salesGold,
+    maintenanceCost,
+    operatingProfit,
+    purchaseCost,
+    soldQty,
+    visitors,
+    buyers,
+    daysCount,
+    bestDaySales,
+    bestDayLabel,
+    topItems,
+    recommendations,
+    goalStageBefore,
+    goalStageAfter,
+    goalCleared,
+    clearedGoalTitle: clearedGoals.length > 0 ? clearedGoals.map((g) => g.title).join('・') : null,
+    clearedGoals,
+    unlockedMarketItems,
+    unlockedFeatures,
+    rewardGold: totalRewardGold,
+    rewardFame: totalRewardFame,
+    rewardTech: totalRewardTech,
+  };
+
+  return {
+    ...state,
+    gold: nextGold,
+    fame: nextFame,
+    tech: nextTech,
+    goalStage: goalStageAfter,
+    marketStocks: nextMarketStocks,
+    unlockedAreaIds: Array.from(nextUnlockedAreas),
+    pendingMonthlyReport: report,
+    lastMonthlyReport: report,
+    monthlySalesGold: 0,
+    monthlyMaintenanceCost: 0,
+    monthlyPurchaseCost: 0,
+    monthlySoldQty: 0,
+    monthlyVisitors: 0,
+    monthlyBuyers: 0,
+    monthlyDaysCount: 0,
+    monthlyBestDaySales: 0,
+    monthlyBestDayLabel: '',
+    monthlyItemSales: {},
+    townMessage: goalCleared
+      ? `🎉 月末会議で ${clearedGoals.length}件の目標を達成！報酬+${totalRewardGold.toLocaleString()}G＆新商品が入荷しました！`
+      : `${monthLabel}の月末経営会議を開きました。`,
+  };
+}
+
+export function completeMonthlyMeeting(state: GameState, policy: MonthlyPolicyId): GameState {
+  const nextPolicy = policy === 'none' ? state.monthlyPolicy : policy;
+  let nextPopularity = state.popularity;
+  let nextDirt = state.dirt;
+  let policyNote = '';
+
+  if (policy === 'aggressive') {
+    nextPopularity = Math.min(100, nextPopularity + 12);
+    policyNote = '来月の方針「積極販売」に決定！（人気+12 / 来客魅力+8・まとめ買いUP）';
+  } else if (policy === 'alchemy') {
+    policyNote = '来月の方針「錬金研究」に決定！（加工成功率+10%＆加工での獲得EXPアップ！）';
+  } else if (policy === 'saving') {
+    nextDirt = Math.max(0, nextDirt - 10);
+    policyNote = '来月の方針「堅実節約」に決定！（汚れ-10 / 維持費15%OFF・探索収穫+15%）';
+  }
+
+  return {
+    ...state,
+    pendingMonthlyReport: null,
+    monthlyPolicy: nextPolicy,
+    popularity: nextPopularity,
+    dirt: nextDirt,
+    townMessage: policyNote || '月末経営会議を終えました。来月も頑張りましょう！',
+  };
 }
 
 export function cancelExploration(state: GameState, explorer: ExplorerId): GameState {
@@ -1888,9 +2703,7 @@ export function buyFromMarket(state: GameState, itemId: number, qty: number): Ga
   if (!isMarketOrBankOpen(state.timeMinutes)) {
     return { ...state, townMessage: '市場は19:00で閉店しました（明日08:00から利用できます）。' };
   }
-  const mDef =
-    SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
-    (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
+  const mDef = getAvailableMarketItems(state).find((m) => m.itemId === itemId);
   if (!mDef || qty <= 0) return state;
   if (!canHoldItemType(state, itemId)) {
     const maxTypes = state.maxItemTypes ?? 6;
@@ -1912,19 +2725,105 @@ export function buyFromMarket(state: GameState, itemId: number, qty: number): Ga
   if (state.gold < cost) {
     return { ...state, townMessage: `所持金が足りません（必要：${cost.toLocaleString()} G）。` };
   }
+  const nextInventory = {
+    ...state.inventory,
+    [itemId]: (state.inventory[itemId] ?? 0) + actualQty,
+  };
   return {
     ...state,
     gold: state.gold - cost,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + cost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + cost,
     discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, itemId),
-    inventory: {
-      ...state.inventory,
-      [itemId]: (state.inventory[itemId] ?? 0) + actualQty,
-    },
+    inventory: nextInventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
     marketStocks: {
       ...state.marketStocks,
       [itemId]: mStock - actualQty,
     },
     townMessage: `市場で「${mDef.name}」を${actualQty}個仕入れました（-${cost.toLocaleString()} G）。`,
+  };
+}
+
+export function buyAllFromMarket(
+  state: GameState,
+  itemIds: number[],
+  qtyPerItem: number | 'max'
+): GameState {
+  if (!isMarketOrBankOpen(state.timeMinutes)) {
+    return { ...state, townMessage: '市場は19:00で閉店しました（明日08:00から仕入れできます）。' };
+  }
+  const availableMap = new Map(getAvailableMarketItems(state).map((m) => [m.itemId, m]));
+  let gold = state.gold;
+  const inventory = { ...state.inventory };
+  const marketStocks = { ...state.marketStocks };
+  let discoveredItemIds = [...(state.discoveredItemIds ?? [])];
+  const maxTypes = state.maxItemTypes ?? 6;
+  let currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+  let free = getFreeInventory(state);
+
+  let boughtKinds = 0;
+  let boughtTotalQty = 0;
+  let totalCost = 0;
+  let skippedType = 0;
+  let skippedGold = 0;
+  let skippedSpace = 0;
+
+  for (const itemId of itemIds) {
+    const mDef = availableMap.get(itemId);
+    if (!mDef) continue;
+    const mStock = marketStocks[itemId] ?? 0;
+    if (mStock <= 0) continue;
+    if (free <= 0) {
+      skippedSpace += 1;
+      continue;
+    }
+    const isNewType = (inventory[itemId] ?? 0) <= 0;
+    if (isNewType && currentTypes >= maxTypes) {
+      skippedType += 1;
+      continue;
+    }
+    const want = qtyPerItem === 'max' ? mStock : Math.max(1, qtyPerItem);
+    const affordable = mDef.buyPrice > 0 ? Math.floor(gold / mDef.buyPrice) : 0;
+    const actualQty = Math.min(want, mStock, free, affordable);
+    if (actualQty <= 0) {
+      if (affordable <= 0) skippedGold += 1;
+      continue;
+    }
+    const cost = mDef.buyPrice * actualQty;
+    gold -= cost;
+    free -= actualQty;
+    if (isNewType) currentTypes += 1;
+    inventory[itemId] = (inventory[itemId] ?? 0) + actualQty;
+    marketStocks[itemId] = mStock - actualQty;
+    discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
+    boughtKinds += 1;
+    boughtTotalQty += actualQty;
+    totalCost += cost;
+  }
+
+  if (boughtTotalQty <= 0) {
+    const reason =
+      skippedSpace > 0
+        ? '倉庫がいっぱいです！「大工」で容量を拡張してください。'
+        : skippedType > 0
+          ? `倉庫の種類枠（${maxTypes}種類）がいっぱいです！`
+          : skippedGold > 0
+            ? '所持金が足りません。'
+            : '購入できる在庫がありません。';
+    return { ...state, townMessage: `一括購入できませんでした：${reason}` };
+  }
+
+  return {
+    ...state,
+    gold,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + totalCost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + totalCost,
+    discoveredItemIds,
+    inventory,
+    inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, inventory),
+    marketStocks,
+    townMessage: `市場で ${boughtKinds}品（計 ${boughtTotalQty}個）をまとめて仕入れました（-${totalCost.toLocaleString()} G）！`,
   };
 }
 
@@ -1937,7 +2836,8 @@ export function getMaxFeasibleProcessCount(
   const maxByStock = Math.floor(stock / requiredInput);
   if (maxByStock <= 0) return 0;
   const requested = getBatchAttemptCount(maxByStock, state.processBatchSize ?? 1);
-  const maxByHp = Math.floor(Math.max(0, state.hp - 1) / (requiredInput * 4));
+  const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
+  const maxByHp = Math.floor(Math.max(0, state.hp - 1) / (requiredInput * hpPerInput));
   const maxByTime = Math.floor(Math.max(0, DAY_END_MINUTES - state.timeMinutes) / (requiredInput * 2));
   return Math.max(0, Math.min(requested, maxByStock, maxByHp, maxByTime));
 }
@@ -1953,27 +2853,29 @@ export function performProcessing(
   if (!def || def.processingOutputId === null) return { nextState: state, succeeded: false };
   const outDef = SPEC_ITEM_MAP[def.processingOutputId];
   if (!outDef) return { nextState: state, succeeded: false };
+  const alreadyKnown = isProcessedOutputRevealed(state, outDef.id);
+  const displayOutName = alreadyKnown ? outDef.name : '？？？';
 
-  if (!isProcessingUnlocked(state, itemId)) {
-    const rem = Math.max(0, 200 - (state.soldCounts[itemId] ?? 0));
+  const lock = getProcessingLockStatus(state, itemId);
+  if (lock.locked) {
     return {
       succeeded: false,
       nextState: {
         ...state,
-        processMessageLine1: `「${def.name}」の加工はまだ未解禁です`,
-        processMessageLine2: `あと${rem}個販売すると解禁！（設定で解除可）`,
+        processMessageLine1: `「${displayOutName}」（${lock.rankLabel}）は加工できません`,
+        processMessageLine2: lock.message,
       },
     };
   }
 
-  const { requiredInput, successRate, impossible } = getProcessSpec(def, state.tech);
+  const { requiredInput, successRate, impossible } = getProcessSpec(def, state.tech, state);
   if (impossible) {
     return {
       succeeded: false,
       nextState: {
         ...state,
         processMessageLine1: `現在の技術力(${state.tech})では加工できません…`,
-        processMessageLine2: `もっと技術力を上げると「${outDef.name}」に挑戦できます！`,
+        processMessageLine2: `もっと技術力を上げると「${displayOutName}」に挑戦できます！`,
       },
     };
   }
@@ -1992,11 +2894,8 @@ export function performProcessing(
   }
 
   const requestedAttempts = getBatchAttemptCount(maxByStock, state.processBatchSize ?? 1);
-  // Exact spec formula (nscript_decoded.txt L8153-8174):
-  // Consumed input = output attempts * requiredInput (dd)
-  // HP cost = consumed input * 4 (cannot drop HP to <= 0)
-  // Time cost = consumed input * 2 minutes (cannot exceed 24:00 = 1440m)
-  const maxByHp = Math.floor(Math.max(0, state.hp - 1) / (requiredInput * 4));
+  const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
+  const maxByHp = Math.floor(Math.max(0, state.hp - 1) / (requiredInput * hpPerInput));
   const maxByTime = Math.floor(Math.max(0, DAY_END_MINUTES - state.timeMinutes) / (requiredInput * 2));
   const attempts = Math.min(requestedAttempts, maxByStock, maxByHp, maxByTime);
   if (attempts <= 0) {
@@ -2006,7 +2905,7 @@ export function performProcessing(
         nextState: {
           ...state,
           processMessageLine1: `加工するだけのHPが足りません…`,
-          processMessageLine2: `必要HP:${requiredInput * 4 + 1}以上（現在 ${state.hp}/${state.maxHp}）`,
+          processMessageLine2: `必要HP:${requiredInput * hpPerInput + 1}以上（現在 ${state.hp}/${state.maxHp}）`,
         },
       };
     }
@@ -2026,26 +2925,16 @@ export function performProcessing(
         : `（24時限界で${attempts}回まで）`
       : '';
   const consumedInput = attempts * requiredInput;
-  const hpCost = consumedInput * 4;
+  const hpCost = consumedInput * hpPerInput;
   const timeCost = consumedInput * 2;
   let successCount = 0;
   for (let i = 0; i < attempts; i++) {
     if (rng() * 100 < successRate) successCount += 1;
   }
 
-  // Balanced gentle tech growth from repeated processing (25 techExp per +1 tech, cap 999)
-  const gainedTechExp =
-    successCount * (1 + Math.max(1, Math.min(8, Math.round(def.processingDifficulty)))) +
-    (attempts - successCount);
-  let nextTech = state.tech;
-  let nextTechExp = (state.techExp ?? 0) + gainedTechExp;
-  let techUp = 0;
-  while (nextTechExp >= TECH_EXP_PER_LEVEL && nextTech < 999) {
-    nextTechExp -= TECH_EXP_PER_LEVEL;
-    nextTech += 1;
-    techUp += 1;
-  }
-  const techNote = techUp > 0 ? ` ★技術力+${techUp}！` : '';
+  // Tech no longer inflates from crafting — only level-up & special boss/goal rewards raise tech!
+  const nextTime = state.timeMinutes + timeCost;
+  const nextHp = Math.max(1, state.hp - hpCost);
 
   const nextInventory = {
     ...state.inventory,
@@ -2062,7 +2951,7 @@ export function performProcessing(
           ...state,
           processMessageLine1: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）`,
           processMessageLine2: '大工で種類枠を増築するか、不要な商品を捨ててください。',
-          townMessage: `倉庫の種類枠がいっぱいで「${outDef.name}」を加工できません（${maxTypes}種類まで）。`,
+          townMessage: `倉庫の種類枠がいっぱいで「${displayOutName}」を加工できません（${maxTypes}種類まで）。`,
         },
       };
     }
@@ -2070,25 +2959,31 @@ export function performProcessing(
   if (successCount > 0) {
     nextInventory[outDef.id] = (nextInventory[outDef.id] ?? 0) + successCount;
   }
-  const nextTime = state.timeMinutes + timeCost;
-  const nextHp = Math.max(1, state.hp - hpCost);
 
   if (successCount > 0) {
+    const outExpiry = getItemExpiryInfo(outDef.id);
+    const outExpiryNote = outExpiry.kind !== 'none' ? `・${outExpiry.label}${outExpiry.maxDays}日` : '';
+    const nextSynthesizedItemIds = alreadyKnown
+      ? (state.synthesizedItemIds ?? [])
+      : [...(state.synthesizedItemIds ?? []), outDef.id];
+    const firstPrefix = alreadyKnown ? '' : '★初加工！';
+    const firstSuffix = alreadyKnown ? '' : '（全情報が解放されました！）';
     return {
       succeeded: true,
       nextState: {
         ...state,
         hp: nextHp,
-        tech: nextTech,
-        techExp: nextTechExp,
         timeMinutes: nextTime,
         discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, outDef.id),
+        synthesizedItemIds: nextSynthesizedItemIds,
         inventory: nextInventory,
+        inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
         totalSynthesized: state.totalSynthesized + successCount,
-        processMessageLine1: `「${outDef.name}」が${successCount}/${attempts}個完成！（消費${consumedInput}個 / +${timeCost}分 / HP-${hpCost}）${techNote}`,
+        todaySynthesized: (state.todaySynthesized ?? 0) + successCount,
+        processMessageLine1: `${firstPrefix}「${outDef.name}」が${successCount}/${attempts}個完成！（消費${consumedInput}個 / +${timeCost}分 / HP-${hpCost}${outExpiryNote}）${firstSuffix}`,
         processMessageLine2: clampedNote
-          ? `${clampedNote} 技術力が上がると必要数や成功率が良くなります！`
-          : `成功率${successRate}%・失敗${attempts - successCount}回（技術熟練+${gainedTechExp}）`,
+          ? `${clampedNote} 加工するとレベルが上がりやすく技術力も伸びます！`
+          : `成功率${successRate}%・失敗${attempts - successCount}回（今晩EXP+${successCount * (state.monthlyPolicy === 'alchemy' ? 5 : 3)}）`,
       },
     };
   }
@@ -2098,12 +2993,11 @@ export function performProcessing(
     nextState: {
       ...state,
       hp: nextHp,
-      tech: nextTech,
-      techExp: nextTechExp,
       timeMinutes: nextTime,
       inventory: nextInventory,
-      processMessageLine1: `加工失敗…「${def.name}」${consumedInput}個を失った（+${timeCost}分 / HP-${hpCost}）${techNote}`,
-      processMessageLine2: `成功率${successRate}%でした（技術熟練+${gainedTechExp}）`,
+      inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
+      processMessageLine1: `加工失敗…「${def.name}」${consumedInput}個を失った（+${timeCost}分 / HP-${hpCost}）`,
+      processMessageLine2: `成功率${successRate}%でした（レベルアップで技術力を上げよう！）`,
     },
   };
 }
@@ -2274,15 +3168,588 @@ export interface ExplorationOutcome {
   qty: number;
   lvUp: number;
   injured: 'none' | 'light' | 'heavy';
+  monsterName?: string | null;
+  battleWon?: boolean;
+  bonusItemId?: number | null;
+  bonusItemName?: string | null;
+  bonusQty?: number;
+  expGained?: number;
+  medicalCost?: number;
+  injuryDays?: number;
+}
+
+export function getAreaDangerAssessment(
+  state: GameState,
+  explorer: ExplorerId,
+  areaId: string
+): AreaDangerAssessment {
+  const stats = getExplorerCombatStats(state, explorer);
+  const areas = SPEC_EXPLORATION_TABLES[explorer];
+  const area = areas.find((a) => a.id === areaId) ?? areas[0];
+  return assessAreaDanger(
+    explorer,
+    area.id,
+    area.name,
+    stats.lv,
+    stats.totalPower,
+    stats.weapon !== null
+  );
+}
+
+export interface ExplorerCombatStats {
+  lv: number;
+  exp: number;
+  weapon: WeaponDef | null;
+  baseAtk: number;
+  weaponAtk: number;
+  trainingAtk: number;
+  totalPower: number;
+  winBonus: number;
+}
+
+export function getExplorerCombatStats(state: GameState, explorer: ExplorerId): ExplorerCombatStats {
+  const isFiru = explorer === 'firu';
+  const lv = isFiru ? state.firuLv : state.sioLv;
+  const exp = isFiru ? (state.firuExp ?? 0) : (state.sioExp ?? 0);
+  const weapon = getWeaponDef(isFiru ? state.firuWeaponId : state.sioWeaponId);
+  const trainingAtk = isFiru ? (state.firuTrainingAtk ?? 0) : (state.sioTrainingAtk ?? 0);
+  const baseAtk = lv * 3 + 8;
+  const weaponAtk = weapon?.atk ?? 0;
+  const winBonus = weapon?.winBonus ?? 0;
+  return {
+    lv,
+    exp,
+    weapon,
+    baseAtk,
+    weaponAtk,
+    trainingAtk,
+    totalPower: baseAtk + weaponAtk + trainingAtk,
+    winBonus,
+  };
+}
+
+function applyExplorerExp(
+  state: GameState,
+  explorer: ExplorerId,
+  expGain: number,
+  atkGain = 0
+): { nextState: GameState; lvUp: number } {
+  const isFiru = explorer === 'firu';
+  let lv = isFiru ? state.firuLv : state.sioLv;
+  let exp = (isFiru ? (state.firuExp ?? 0) : (state.sioExp ?? 0)) + expGain;
+  const trainingAtk = (isFiru ? (state.firuTrainingAtk ?? 0) : (state.sioTrainingAtk ?? 0)) + atkGain;
+  let lvUp = 0;
+  while (exp >= 100 && lv < 100) {
+    exp -= 100;
+    lv += 1;
+    lvUp += 1;
+  }
+  return {
+    lvUp,
+    nextState: isFiru
+      ? { ...state, firuLv: lv, firuExp: exp, firuTrainingAtk: trainingAtk }
+      : { ...state, sioLv: lv, sioExp: exp, sioTrainingAtk: trainingAtk },
+  };
+}
+
+export function equipExplorerWeapon(
+  state: GameState,
+  explorer: ExplorerId,
+  weaponId: number | null
+): GameState {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const curWeaponId = explorer === 'firu' ? (state.firuWeaponId ?? null) : (state.sioWeaponId ?? null);
+  if (curWeaponId === weaponId) return state;
+  const inv = { ...state.inventory };
+
+  if (weaponId === null) {
+    if (curWeaponId) {
+      inv[curWeaponId] = (inv[curWeaponId] ?? 0) + 1;
+    }
+    return {
+      ...state,
+      inventory: inv,
+      ...(explorer === 'firu' ? { firuWeaponId: null } : { sioWeaponId: null }),
+      townMessage: `${explorerName}の装備を外し、倉庫に戻しました。`,
+    };
+  }
+
+  const wDef = getWeaponDef(weaponId);
+  if (!wDef) return state;
+  const stock = inv[weaponId] ?? 0;
+  if (stock <= 0) {
+    return { ...state, townMessage: `「${wDef.name}」の在庫がありません。` };
+  }
+  inv[weaponId] = Math.max(0, stock - 1);
+  if (curWeaponId) {
+    inv[curWeaponId] = (inv[curWeaponId] ?? 0) + 1;
+  }
+  return {
+    ...state,
+    inventory: inv,
+    ...(explorer === 'firu' ? { firuWeaponId: weaponId } : { sioWeaponId: weaponId }),
+    townMessage: `${explorerName}に「${wDef.name}」（ATK+${wDef.atk} / 勝率+${wDef.winBonus}%）を装備しました！`,
+  };
+}
+
+export function useAdventurerExpItem(
+  state: GameState,
+  explorer: ExplorerId,
+  itemId: number
+): GameState {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const expDef = getAdventurerExpItemDef(itemId);
+  if (!expDef) return state;
+  const stock = state.inventory[itemId] ?? 0;
+  if (stock <= 0) {
+    return { ...state, townMessage: `「${expDef.name}」の在庫がありません。` };
+  }
+  const applied = applyExplorerExp(
+    {
+      ...state,
+      inventory: {
+        ...state.inventory,
+        [itemId]: Math.max(0, stock - 1),
+      },
+    },
+    explorer,
+    expDef.advExpGain,
+    expDef.advAtkGain
+  );
+  return {
+    ...applied.nextState,
+    townMessage: `${explorerName}に「${expDef.name}」を使用！EXP+${expDef.advExpGain} / ATK+${expDef.advAtkGain}${
+      applied.lvUp > 0 ? ` ★Lv+${applied.lvUp}！` : ''
+    }`,
+  };
+}
+
+export function expandAutoProcessSlots(state: GameState): GameState {
+  if (!isCarpenterOrAnimalOpen(state.timeMinutes)) {
+    return { ...state, townMessage: '大工は19:00で閉店しました（明日08:00から利用できます）。' };
+  }
+  const cur = state.autoProcessSlots ?? 1;
+  if (cur >= MAX_AUTO_PROCESS_SLOTS) {
+    return { ...state, townMessage: `自動加工枠はすでに最大（${MAX_AUTO_PROCESS_SLOTS}枠）です！` };
+  }
+  const cost = getExpandAutoProcessSlotsCost(cur);
+  if (state.gold < cost) {
+    return { ...state, townMessage: `自動加工枠の拡張には ${cost.toLocaleString()} G 必要です。` };
+  }
+  return {
+    ...state,
+    gold: state.gold - cost,
+    autoProcessSlots: cur + 1,
+    townMessage: `大工に自動加工設備を増築してもらいました！（閉店後自動加工：${cur + 1}/${MAX_AUTO_PROCESS_SLOTS}枠）`,
+  };
+}
+
+export function toggleAutoProcessItem(state: GameState, itemId: number): GameState {
+  const def = SPEC_ITEM_MAP[itemId];
+  if (!def || def.processingOutputId === null) return state;
+  const maxSlots = state.autoProcessSlots ?? 1;
+  const current = [...(state.autoProcessItemIds ?? [])];
+  const idx = current.indexOf(itemId);
+  if (idx >= 0) {
+    current.splice(idx, 1);
+    return {
+      ...state,
+      autoProcessItemIds: current,
+      processMessageLine1: `「${def.name}」を閉店後自動加工から外しました`,
+      processMessageLine2: `登録枠：${current.length} / ${maxSlots}枠`,
+    };
+  }
+  if (current.length >= maxSlots) {
+    return {
+      ...state,
+      processMessageLine1: `自動加工枠がいっぱいです（最大 ${maxSlots}枠）`,
+      processMessageLine2: '大工で自動加工枠を増築するか、登録済みを解除してください。',
+    };
+  }
+  current.push(itemId);
+  return {
+    ...state,
+    autoProcessItemIds: current,
+    processMessageLine1: `「${def.name}」を閉店後自動加工に登録しました！`,
+    processMessageLine2: `毎晩閉店後に自動で加工します（${current.length} / ${maxSlots}枠）`,
+  };
+}
+
+export function setAutoProcessSlot(
+  state: GameState,
+  slotIndex: number,
+  itemId: number | null
+): GameState {
+  const maxSlots = state.autoProcessSlots ?? 1;
+  if (slotIndex < 0 || slotIndex >= maxSlots) return state;
+
+  const current = [...(state.autoProcessItemIds ?? [])].slice(0, maxSlots);
+
+  if (itemId === null) {
+    const existingId = current[slotIndex];
+    if (existingId === undefined) return state;
+    const removedName = SPEC_ITEM_MAP[existingId]?.name ?? '商品';
+    current.splice(slotIndex, 1);
+    return {
+      ...state,
+      autoProcessItemIds: current,
+      processMessageLine1: `枠${slotIndex + 1}から「${removedName}」を外しました`,
+      processMessageLine2: `毎晩閉店後に自動加工します（登録 ${current.length} / ${maxSlots}枠）`,
+    };
+  }
+
+  const def = SPEC_ITEM_MAP[itemId];
+  if (!def || def.processingOutputId === null) return state;
+  const outName = SPEC_ITEM_MAP[def.processingOutputId]?.name ?? '加工品';
+
+  const next = [...current];
+  const existingIdx = next.indexOf(itemId);
+  if (existingIdx === slotIndex) {
+    return {
+      ...state,
+      processMessageLine1: `枠${slotIndex + 1}はすでに「${def.name} → ${outName}」が登録済みです`,
+      processMessageLine2: `毎晩閉店後に自動で加工します（登録 ${next.length} / ${maxSlots}枠）`,
+    };
+  }
+
+  if (existingIdx >= 0) {
+    next.splice(existingIdx, 1);
+  }
+
+  let targetSlot = slotIndex;
+  if (slotIndex < next.length) {
+    next[slotIndex] = itemId;
+  } else {
+    next.push(itemId);
+    targetSlot = next.length - 1;
+  }
+
+  const trimmed = next.slice(0, maxSlots);
+  return {
+    ...state,
+    autoProcessItemIds: trimmed,
+    processMessageLine1: `枠${targetSlot + 1}に「${def.name} → ${outName}」を自動加工登録！`,
+    processMessageLine2: `毎晩閉店後に自動で加工します（登録 ${trimmed.length} / ${maxSlots}枠）`,
+  };
+}
+
+export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [1, 3, 5, 10, 20, 'max'];
+
+export function getAutoProcessCount(state: GameState, itemId: number): AutoProcessCount {
+  const raw = state.autoProcessItemCounts?.[itemId];
+  if (raw === 1 || raw === 3 || raw === 5 || raw === 10 || raw === 20 || raw === 'max') {
+    return raw;
+  }
+  return 10;
+}
+
+export function setAutoProcessItemCount(
+  state: GameState,
+  itemId: number,
+  count: AutoProcessCount
+): GameState {
+  const def = SPEC_ITEM_MAP[itemId];
+  const label = count === 'max' ? '全部' : `${count}回`;
+  return {
+    ...state,
+    autoProcessItemCounts: {
+      ...(state.autoProcessItemCounts ?? {}),
+      [itemId]: count,
+    },
+    processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label}/晩 に設定！`,
+    processMessageLine2: '閉店後に素材・HPの範囲内で指定回数まで加工します。',
+  };
+}
+
+export function setAllAutoProcessCounts(
+  state: GameState,
+  count: AutoProcessCount
+): GameState {
+  const maxSlots = state.autoProcessSlots ?? 1;
+  const activeIds = (state.autoProcessItemIds ?? []).slice(0, maxSlots);
+  const label = count === 'max' ? '全部' : `${count}回`;
+  const nextCounts = { ...(state.autoProcessItemCounts ?? {}) };
+  for (const id of activeIds) {
+    nextCounts[id] = count;
+  }
+  return {
+    ...state,
+    autoProcessItemCounts: nextCounts,
+    processMessageLine1: `登録中の全${activeIds.length}商品の自動加工数を ${label}/晩 に一括設定！`,
+    processMessageLine2: '各枠ごとに個別の回数へ変更することもできます。',
+  };
+}
+
+export function isAreaBossUnlocked(state: GameState, areaId: string): boolean {
+  const keys = getAreaAllDropKeys(areaId);
+  if (keys.length === 0) return false;
+  const discovered = new Set(state.discoveredDropKeys ?? []);
+  return keys.every((k) => discovered.has(k));
+}
+
+export function getAreaDiscoveryCounts(state: GameState, areaId: string): { found: number; total: number } {
+  const keys = getAreaAllDropKeys(areaId);
+  const discovered = new Set(state.discoveredDropKeys ?? []);
+  const found = keys.filter((k) => discovered.has(k)).length;
+  return { found, total: keys.length };
+}
+
+export function dispatchTraining(
+  state: GameState,
+  explorer: ExplorerId,
+  courseId: TrainingCourseId
+): GameState {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const injuryDays = explorer === 'firu' ? (state.firuInjuryDays ?? 0) : (state.sioInjuryDays ?? 0);
+  if (injuryDays > 0) {
+    return { ...state, townMessage: `${explorerName}は休養中です（あと${injuryDays}日で復帰）。` };
+  }
+  const activeMission = explorer === 'firu' ? state.firuMission : state.sioMission;
+  if (activeMission) {
+    return { ...state, townMessage: `${explorerName}はすでに別任務中です（あと${activeMission.daysRemaining}日）。` };
+  }
+  const course = TRAINING_COURSES.find((c) => c.id === courseId) ?? TRAINING_COURSES[0];
+  if (state.gold < course.cost) {
+    return { ...state, townMessage: `${course.name}には ${course.cost.toLocaleString()} G 必要です。` };
+  }
+  const mission: ExpeditionMission = {
+    explorer,
+    areaId: 'training',
+    areaName: course.name,
+    targetDropKey: null,
+    daysRemaining: course.days,
+    totalDays: course.days,
+    mode: 'train',
+    trainingCourseId: course.id,
+  };
+  return {
+    ...state,
+    gold: state.gold - course.cost,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + course.cost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + course.cost,
+    firuMission: explorer === 'firu' ? mission : state.firuMission,
+    sioMission: explorer === 'sio' ? mission : state.sioMission,
+    townMessage: `${explorerName}が訓練「${course.name}」を開始！（-${course.cost.toLocaleString()}G / ${course.days}日）`,
+  };
+}
+
+export function dispatchBossChallenge(
+  state: GameState,
+  explorer: ExplorerId,
+  areaId: string
+): GameState {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const boss = AREA_BOSS_MAP[areaId];
+  if (!boss) return state;
+  if (!isAreaBossUnlocked(state, areaId)) {
+    return { ...state, townMessage: `「${boss.areaName}」の探索アイテムをすべて見つけるとボスが登場します！` };
+  }
+  const injuryDays = explorer === 'firu' ? (state.firuInjuryDays ?? 0) : (state.sioInjuryDays ?? 0);
+  if (injuryDays > 0) {
+    return { ...state, townMessage: `${explorerName}は休養中です（あと${injuryDays}日で復帰）。` };
+  }
+  const activeMission = explorer === 'firu' ? state.firuMission : state.sioMission;
+  if (activeMission) {
+    return { ...state, townMessage: `${explorerName}はすでに別任務中です（あと${activeMission.daysRemaining}日）。` };
+  }
+  if (state.gold < boss.cost) {
+    return { ...state, townMessage: `ボス討伐依頼には ${boss.cost.toLocaleString()} G 必要です。` };
+  }
+  const mission: ExpeditionMission = {
+    explorer,
+    areaId,
+    areaName: boss.areaName,
+    targetDropKey: null,
+    daysRemaining: 1,
+    totalDays: 1,
+    mode: 'boss',
+  };
+  return {
+    ...state,
+    gold: state.gold - boss.cost,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + boss.cost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + boss.cost,
+    firuMission: explorer === 'firu' ? mission : state.firuMission,
+    sioMission: explorer === 'sio' ? mission : state.sioMission,
+    townMessage: `⚔️ ${explorerName}が「${boss.areaName}」のボス「${boss.bossName}」へ出撃！`,
+  };
+}
+
+function resolveTrainingReturn(
+  state: GameState,
+  explorer: ExplorerId,
+  courseId: TrainingCourseId,
+  _rng: () => number
+): { nextState: GameState; report: ExpeditionReturnReport } {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const course = TRAINING_COURSES.find((c) => c.id === courseId) ?? TRAINING_COURSES[0];
+  const applied = applyExplorerExp(state, explorer, course.expGain, course.atkGain);
+  const msg = `${explorerName}が「${course.name}」を完了！EXP+${course.expGain}・ATK+${course.atkGain}${
+    applied.lvUp > 0 ? ` ★Lv+${applied.lvUp}！` : ''
+  }`;
+  return {
+    nextState: { ...applied.nextState, townMessage: msg },
+    report: {
+      id: `trn_${explorer}_${state.year}_${state.month}_${state.day}_${course.id}`,
+      explorer,
+      areaId: 'training',
+      areaName: course.name,
+      targetDropKey: null,
+      succeeded: true,
+      foundItemId: null,
+      foundItemName: null,
+      qty: 0,
+      newlyDiscovered: false,
+      lvUp: applied.lvUp,
+      injured: 'none',
+      summaryMessage: msg,
+      mode: 'train',
+      expGained: course.expGain,
+      trainingAtkGain: course.atkGain,
+    },
+  };
+}
+
+function resolveBossChallengeReturn(
+  state: GameState,
+  explorer: ExplorerId,
+  areaId: string,
+  rng: () => number
+): { nextState: GameState; report: ExpeditionReturnReport } {
+  const explorerName = explorer === 'firu' ? 'フィル' : 'シオ';
+  const boss = AREA_BOSS_MAP[areaId];
+  const stats = getExplorerCombatStats(state, explorer);
+  const ratio = stats.totalPower / Math.max(1, boss.power);
+  const winChance = Math.max(10, Math.min(96, Math.round(ratio * 65 + stats.winBonus)));
+  const won = rng() * 100 < winChance;
+
+  if (won) {
+    const defeatedSet = new Set(state.defeatedBossAreaIds ?? []);
+    const firstTime = !defeatedSet.has(areaId);
+    defeatedSet.add(areaId);
+    const inv = { ...state.inventory };
+    let disc = [...(state.discoveredItemIds ?? [])];
+    const mStocks = { ...state.marketStocks };
+    let bonusId: number | null = null;
+    let bonusName: string | null = null;
+    let bonusQty = 0;
+
+    for (const r of boss.rewardItems) {
+      inv[r.itemId] = (inv[r.itemId] ?? 0) + r.qty;
+      disc = addDiscoveredItem(disc, r.itemId);
+      if (bonusId === null) {
+        bonusId = r.itemId;
+        bonusName = SPEC_ITEM_MAP[r.itemId]?.name ?? null;
+        bonusQty = r.qty;
+      }
+    }
+    const unlockedMarketNames: string[] = [];
+    if (firstTime) {
+      const cap = getMarketDailyStockCap(state.goalStage ?? 0);
+      for (const m of boss.unlockMarketItems) {
+        mStocks[m.itemId] = cap;
+        unlockedMarketNames.push(m.name);
+      }
+    }
+    const expGain = firstTime ? 150 : 75;
+    const applied = applyExplorerExp(
+      {
+        ...state,
+        gold: state.gold + (firstTime ? boss.rewardGold : Math.round(boss.rewardGold * 0.45)),
+        fame: state.fame + (firstTime ? boss.rewardFame : 2),
+        tech: state.tech + (firstTime ? boss.rewardTech : 0),
+        defeatedBossAreaIds: Array.from(defeatedSet),
+        inventory: inv,
+        inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, inv),
+        discoveredItemIds: disc,
+        marketStocks: mStocks,
+      },
+      explorer,
+      expGain,
+      firstTime ? 5 : 2
+    );
+    const msg = firstTime
+      ? `🎉 ${explorerName}がボス「${boss.bossName}」を討伐！${boss.unlockPerkLabel}＆新商品が市場に流通！`
+      : `⚔️ ${explorerName}が「${boss.bossName}」に再勝利！報酬を獲得！`;
+    return {
+      nextState: { ...applied.nextState, townMessage: msg },
+      report: {
+        id: `boss_${explorer}_${state.year}_${state.month}_${state.day}_${areaId}`,
+        explorer,
+        areaId,
+        areaName: boss.areaName,
+        targetDropKey: null,
+        succeeded: true,
+        foundItemId: bonusId,
+        foundItemName: bonusName,
+        qty: bonusQty,
+        newlyDiscovered: firstTime,
+        lvUp: applied.lvUp,
+        injured: 'none',
+        summaryMessage: msg,
+        mode: 'boss',
+        monsterName: boss.bossName,
+        battleWon: true,
+        bonusItemId: bonusId,
+        bonusItemName: bonusName,
+        bonusQty,
+        expGained: expGain,
+        bossDefeatedFirstTime: firstTime,
+        unlockedRank: firstTime ? boss.unlockRank : null,
+        unlockedMarketNames,
+      },
+    };
+  }
+
+  const areas = SPEC_EXPLORATION_TABLES[explorer];
+  const area = areas.find((a) => a.id === areaId) ?? areas[0];
+  const bossTreatBase = area.treatCost + area.areaNumber * 180;
+  const medicalCost = Math.min(state.gold, bossTreatBase);
+  const injuryDays = stats.totalPower < boss.power * 0.7 ? 3 : 2;
+  const msg = `${explorerName}はボス「${boss.bossName}」に敗北…治療費 ${medicalCost.toLocaleString()}G＆${injuryDays}日間休養が必要（武器強化や訓練で勝率UP！）`;
+  return {
+    nextState: {
+      ...state,
+      gold: state.gold - medicalCost,
+      todayPurchaseCost: (state.todayPurchaseCost ?? 0) + medicalCost,
+      monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + medicalCost,
+      ...(explorer === 'firu' ? { firuInjuryDays: injuryDays } : { sioInjuryDays: injuryDays }),
+      townMessage: msg,
+    },
+    report: {
+      id: `boss_${explorer}_${state.year}_${state.month}_${state.day}_${areaId}`,
+      explorer,
+      areaId,
+      areaName: boss.areaName,
+      targetDropKey: null,
+      succeeded: false,
+      foundItemId: null,
+      foundItemName: null,
+      qty: 0,
+      newlyDiscovered: false,
+      lvUp: 0,
+      injured: 'heavy',
+      summaryMessage: msg,
+      mode: 'boss',
+      monsterName: boss.bossName,
+      battleWon: false,
+      medicalCost,
+      injuryDays,
+    },
+  };
 }
 
 /**
  * Spec 7.1 - 7.3: Exploration success rate, random discovery -> targeted search, quantity & level-up
  */
-export function getExpeditionDays(explorerLv: number, areaNumber: number): number {
-  // Base 4..9 days by area depth; every 20 explorer levels speeds up return by 1 day
+export function getExpeditionDays(
+  explorerLv: number,
+  areaNumber: number,
+  goalStage = 0
+): number {
+  // Base 4..9 days by area depth; every 20 explorer levels + goalStage bonus speeds up return
   const baseDays = 3 + areaNumber;
-  const speedBonus = Math.floor(Math.max(0, explorerLv) / 20);
+  const speedBonus = Math.floor(Math.max(0, explorerLv) / 20) + getExpeditionSpeedBonusDays(goalStage);
   const minDays = Math.max(2, Math.ceil(areaNumber / 2) + 1);
   return Math.max(minDays, baseDays - speedBonus);
 }
@@ -2332,7 +3799,7 @@ export function dispatchExploration(
     };
   }
   const level = explorer === 'firu' ? state.firuLv : state.sioLv;
-  const days = getExpeditionDays(level, area.areaNumber);
+  const days = getExpeditionDays(level, area.areaNumber, state.goalStage ?? 0);
   const mission: ExpeditionMission = {
     explorer,
     areaId: area.id,
@@ -2344,6 +3811,8 @@ export function dispatchExploration(
   return {
     ...state,
     gold: state.gold - cost,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + cost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + cost,
     firuMission: explorer === 'firu' ? mission : state.firuMission,
     sioMission: explorer === 'sio' ? mission : state.sioMission,
     townMessage: `${explorerName}が「${area.name}」へ出発しました！（依頼料 -${cost.toLocaleString()}G / 帰還まで ${days}日）`,
@@ -2419,7 +3888,9 @@ export function runExploration(
     const demandBonus = Math.floor(demand / 40);
     const pricePenalty = Math.floor(price / 60);
     const baseRawQty = Math.max(2, 2 + lvBonus + demandBonus - pricePenalty);
-    const rawQty = baseRawQty + areaQtyBonus;
+    const combinedQty = baseRawQty + areaQtyBonus;
+    const rawQty =
+      state.monthlyPolicy === 'saving' ? Math.ceil(combinedQty * 1.15) : combinedQty;
     const free = getFreeInventory(state);
     const canHoldType = canHoldItemType(state, chosen.itemId);
     const qty = canHoldType
@@ -2429,56 +3900,148 @@ export function runExploration(
     const newlyDiscovered = !discovered.includes(chosen.dropKey);
     const nextDiscovered = newlyDiscovered ? [...discovered, chosen.dropKey] : discovered;
 
-    let lvUp = 0;
-    if (explorer === 'firu' && rng() < 0.5) {
-      lvUp = rng() < 4 / 6 ? 1 : 2;
-    } else if (explorer === 'sio' && rng() < 0.55) {
-      lvUp = rng() < 5 / 6 ? 1 : 2;
+    // Monster battle during exploration! Winning grants extra loot (weapon / material / rare EXP item) & EXP!
+    const monsterPool = AREA_MONSTERS[area.id] ?? [];
+    const monster =
+      monsterPool.length > 0 ? monsterPool[Math.floor(rng() * monsterPool.length)] : null;
+    const combatStats = getExplorerCombatStats(state, explorer);
+    const danger = assessAreaDanger(
+      explorer,
+      area.id,
+      area.name,
+      combatStats.lv,
+      combatStats.totalPower,
+      combatStats.weapon !== null
+    );
+    let battleWon = false;
+    let monsterName: string | null = null;
+    let bonusItemId: number | null = null;
+    let bonusItemName: string | null = null;
+    let bonusQty = 0;
+    let expGained = 18 + area.areaNumber * 5;
+    let injured: 'none' | 'light' | 'heavy' = 'none';
+    let medicalCost = 0;
+    let injuryDays = 0;
+    let finalQty = qty;
+    let nextInv: Record<number, number> = { ...state.inventory };
+    let nextDiscItems = addDiscoveredItem(state.discoveredItemIds, chosen.itemId);
+
+    if (monster) {
+      monsterName = monster.name;
+      const mRatio = combatStats.totalPower / Math.max(1, monster.power);
+      const winRate = Math.max(18, Math.min(96, Math.round(mRatio * 70 + combatStats.winBonus)));
+      battleWon = rng() * 100 < winRate;
+      if (battleWon) {
+        expGained += monster.expGain;
+        if (monster.bonusDrops.length > 0 && rng() < 0.78) {
+          const pickedDrop = monster.bonusDrops[Math.floor(rng() * monster.bonusDrops.length)];
+          const dDef = SPEC_ITEM_MAP[pickedDrop];
+          if (dDef) {
+            bonusItemId = dDef.id;
+            bonusItemName = dDef.name;
+            bonusQty = isWeaponItem(dDef.id) || getAdventurerExpItemDef(dDef.id) ? 1 : 2 + Math.floor(rng() * 3);
+            nextInv[dDef.id] = (nextInv[dDef.id] ?? 0) + bonusQty;
+            nextDiscItems = addDiscoveredItem(nextDiscItems, dDef.id);
+          }
+        }
+      } else if (rng() * 100 < danger.estimatedInjuryRateOnLoss) {
+        const heavyChance =
+          danger.tier === 'dangerous' ? 0.7 : danger.tier === 'risky' ? 0.45 : danger.tier === 'suitable' ? 0.2 : 0;
+        const isHeavy = rng() < heavyChance;
+        if (isHeavy) {
+          injured = 'heavy';
+          injuryDays = danger.tier === 'dangerous' ? 4 : 3;
+          medicalCost = Math.min(state.gold, Math.max(260, area.treatCost + area.areaNumber * 200));
+          finalQty = qty > 0 ? Math.max(1, Math.floor(qty * 0.5)) : 0;
+        } else {
+          injured = 'light';
+          injuryDays = danger.tier === 'risky' || danger.tier === 'dangerous' ? 2 : 1;
+          medicalCost = Math.min(state.gold, Math.max(120, Math.round(area.treatCost * 0.75) + area.areaNumber * 80));
+        }
+      }
     }
 
-    const unlockedCheck = checkAreaUnlocks({
-      ...state,
-      firuLv: explorer === 'firu' ? Math.min(100, level + lvUp) : state.firuLv,
-      sioLv: explorer === 'sio' ? Math.min(100, level + lvUp) : state.sioLv,
-      areaExploreCounts: nextAreaExploreCounts,
-      discoveredDropKeys: nextDiscovered,
-      discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, chosen.itemId),
-      inventory:
-        qty > 0
-          ? {
-              ...state.inventory,
-              [chosen.itemId]: (state.inventory[chosen.itemId] ?? 0) + qty,
-            }
-          : state.inventory,
-    });
+    if (finalQty > 0) {
+      nextInv[chosen.itemId] = (nextInv[chosen.itemId] ?? 0) + finalQty;
+    }
+
+    const expApplied = applyExplorerExp(
+      {
+        ...state,
+        gold: state.gold - medicalCost,
+        todayPurchaseCost: (state.todayPurchaseCost ?? 0) + medicalCost,
+        monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + medicalCost,
+        firuInjuryDays: explorer === 'firu' && injuryDays > 0 ? injuryDays : (state.firuInjuryDays ?? 0),
+        sioInjuryDays: explorer === 'sio' && injuryDays > 0 ? injuryDays : (state.sioInjuryDays ?? 0),
+        areaExploreCounts: nextAreaExploreCounts,
+        discoveredDropKeys: nextDiscovered,
+        discoveredItemIds: nextDiscItems,
+        inventory: nextInv,
+        inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInv),
+      },
+      explorer,
+      expGained
+    );
+    const lvUp = expApplied.lvUp;
+    const unlockedCheck = checkAreaUnlocks(expApplied.nextState);
     const unlockMsg =
       unlockedCheck.newlyUnlockedNames.length > 0
         ? ` ★新探索地「${unlockedCheck.newlyUnlockedNames.join('・')}」解放！`
         : '';
+    const bossReadyNote =
+      newlyDiscovered && isAreaBossUnlocked(unlockedCheck.nextState, area.id)
+        ? ` 👹「${area.name}」の全アイテム発見！ボスが登場！`
+        : '';
+    const injuryNote =
+      injured !== 'none'
+        ? ` 🩹${injured === 'heavy' ? '重傷' : '軽傷'}(治療-${medicalCost.toLocaleString()}G/休養${injuryDays}日)`
+        : '';
 
     return {
       succeeded: true,
-      foundItemId: qty > 0 ? chosen.itemId : null,
+      foundItemId: finalQty > 0 ? chosen.itemId : null,
       foundItemName: chosen.itemName,
       newlyDiscovered,
-      qty,
+      qty: finalQty,
       lvUp,
-      injured: 'none',
+      injured,
+      monsterName,
+      battleWon,
+      bonusItemId,
+      bonusItemName,
+      bonusQty,
+      expGained,
+      medicalCost,
+      injuryDays,
       nextState: {
         ...unlockedCheck.nextState,
         townMessage:
-          qty > 0
-            ? `${explorerName}が「${chosen.itemName}」×${qty}を持ち帰った！${
-                newlyDiscovered ? '【新発見！次回から狙い撃ち可能】' : ''
-              }${lvUp > 0 ? `（Lv+${lvUp}）` : ''}${unlockMsg}`
-            : `${explorerName}は「${chosen.itemName}」を見つけたが、倉庫の種類枠がいっぱいで持ち帰れなかった…（大工で種類枠を増築しよう）`,
+          finalQty > 0
+            ? `${explorerName}が「${chosen.itemName}」×${finalQty}を持ち帰った！${
+                monsterName ? (battleWon ? ` ${monsterName}撃破！` : ` ${monsterName}に敗退…`) : ''
+              }${injuryNote}${bonusItemName ? ` 戦利品:${bonusItemName}×${bonusQty}` : ''}${
+                newlyDiscovered ? '【新発見！】' : ''
+              }${lvUp > 0 ? `（Lv+${lvUp}）` : ''}${unlockMsg}${bossReadyNote}`
+            : `${explorerName}は「${chosen.itemName}」を見つけたが、倉庫の種類枠がいっぱいで持ち帰れなかった…${injuryNote}`,
       },
     };
   }
 
-  // Spec 7.1: 3-tier failure (uninjured / light injury / heavy injury with temporary leave)
-  const diff = roll - successRate;
-  if (diff <= 15) {
+  // Spec 7.1: 3-tier failure scaled by area danger (uninjured / light injury / heavy injury with temporary leave)
+  const failStats = getExplorerCombatStats(state, explorer);
+  const failDanger = assessAreaDanger(
+    explorer,
+    area.id,
+    area.name,
+    failStats.lv,
+    failStats.totalPower,
+    failStats.weapon !== null
+  );
+  const failRoll = roll - successRate;
+  const uninjuredCutoff = failDanger.tier === 'safe' ? 32 : failDanger.tier === 'suitable' ? 18 : failDanger.tier === 'risky' ? 8 : 0;
+  const lightCutoff = failDanger.tier === 'safe' ? 60 : failDanger.tier === 'suitable' ? 38 : failDanger.tier === 'risky' ? 24 : 14;
+
+  if (failRoll <= uninjuredCutoff) {
     // Uninjured failure (Firu still has 50% chance to gain Lv+1)
     const lvUp = explorer === 'firu' && rng() < 0.5 ? 1 : 0;
     return {
@@ -2489,6 +4052,8 @@ export function runExploration(
       qty: 0,
       lvUp,
       injured: 'none',
+      medicalCost: 0,
+      injuryDays: 0,
       nextState: {
         ...state,
         areaExploreCounts: nextAreaExploreCounts,
@@ -2500,8 +4065,9 @@ export function runExploration(
     };
   }
 
-  if (diff <= 35) {
-    const lightCost = Math.min(state.gold, Math.floor(area.treatCost / 2));
+  if (failRoll <= lightCutoff) {
+    const lightCost = Math.min(state.gold, Math.max(120, Math.round(area.treatCost * 0.75) + area.areaNumber * 80));
+    const lightDays = failDanger.tier === 'risky' || failDanger.tier === 'dangerous' ? 2 : 1;
     return {
       succeeded: false,
       foundItemId: null,
@@ -2510,16 +4076,23 @@ export function runExploration(
       qty: 0,
       lvUp: 0,
       injured: 'light',
+      medicalCost: lightCost,
+      injuryDays: lightDays,
       nextState: {
         ...state,
         areaExploreCounts: nextAreaExploreCounts,
         gold: state.gold - lightCost,
-        townMessage: `${explorerName}は「${area.name}」で軽傷を負った… 治療費 ${lightCost.toLocaleString()} G。`,
+        todayPurchaseCost: (state.todayPurchaseCost ?? 0) + lightCost,
+        monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + lightCost,
+        firuInjuryDays: explorer === 'firu' ? lightDays : (state.firuInjuryDays ?? 0),
+        sioInjuryDays: explorer === 'sio' ? lightDays : (state.sioInjuryDays ?? 0),
+        townMessage: `${explorerName}は「${area.name}」で軽傷を負った… 治療費 ${lightCost.toLocaleString()} G＆${lightDays}日間休養。`,
       },
     };
   }
 
-  const heavyCost = Math.min(state.gold, area.treatCost);
+  const heavyCost = Math.min(state.gold, Math.max(260, area.treatCost + area.areaNumber * 200));
+  const heavyDays = failDanger.tier === 'dangerous' ? 4 : 3;
   return {
     succeeded: false,
     foundItemId: null,
@@ -2528,13 +4101,17 @@ export function runExploration(
     qty: 0,
     lvUp: 0,
     injured: 'heavy',
+    medicalCost: heavyCost,
+    injuryDays: heavyDays,
     nextState: {
       ...state,
       areaExploreCounts: nextAreaExploreCounts,
       gold: state.gold - heavyCost,
-      firuInjuryDays: explorer === 'firu' ? 3 : (state.firuInjuryDays ?? 0),
-      sioInjuryDays: explorer === 'sio' ? 3 : (state.sioInjuryDays ?? 0),
-      townMessage: `${explorerName}が「${area.name}」で重傷！治療費 ${heavyCost.toLocaleString()} G＆3日間休養…`,
+      todayPurchaseCost: (state.todayPurchaseCost ?? 0) + heavyCost,
+      monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + heavyCost,
+      firuInjuryDays: explorer === 'firu' ? heavyDays : (state.firuInjuryDays ?? 0),
+      sioInjuryDays: explorer === 'sio' ? heavyDays : (state.sioInjuryDays ?? 0),
+      townMessage: `${explorerName}が「${area.name}」で重傷！治療費 ${heavyCost.toLocaleString()} G＆${heavyDays}日間休養…`,
     },
   };
 }
@@ -2543,18 +4120,13 @@ export function restAtShop(state: GameState): GameState {
   return closeDayAndStartNextMorning({ ...state, hp: state.maxHp });
 }
 
-export function loadGameState(): GameState {
-  try {
-    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) return createInitialGameState();
-    const parsed = JSON.parse(raw) as Partial<GameState>;
-    const base = createInitialGameState();
-    return {
-      ...base,
-      ...parsed,
+function hydrateGameState(parsed: Partial<GameState>): GameState {
+  const base = createInitialGameState();
+  return {
+    ...base,
+    ...parsed,
       animals: { ...INITIAL_ANIMALS, ...(parsed.animals ?? {}) },
       animalActive: { ...INITIAL_ANIMAL_ACTIVE, ...(parsed.animalActive ?? {}) },
-      marketStocks: { ...createInitialMarketStocks(), ...(parsed.marketStocks ?? {}) },
       shelfSlots:
         Array.isArray(parsed.shelfSlots) && parsed.shelfSlots.length === MAX_SHELF_SLOTS
           ? parsed.shelfSlots
@@ -2606,11 +4178,339 @@ export function loadGameState(): GameState {
           ? parsed.autoRestockItemLimits
           : {},
       techExp: typeof parsed.techExp === 'number' ? parsed.techExp : 0,
+      goalStage: typeof parsed.goalStage === 'number' ? parsed.goalStage : 0,
+      monthlyPolicy:
+        parsed.monthlyPolicy === 'aggressive' ||
+        parsed.monthlyPolicy === 'alchemy' ||
+        parsed.monthlyPolicy === 'saving'
+          ? parsed.monthlyPolicy
+          : 'none',
+      todayPurchaseCost: typeof parsed.todayPurchaseCost === 'number' ? parsed.todayPurchaseCost : 0,
+      todayItemSales:
+        parsed.todayItemSales && typeof parsed.todayItemSales === 'object'
+          ? parsed.todayItemSales
+          : {},
+      monthlySalesGold: typeof parsed.monthlySalesGold === 'number' ? parsed.monthlySalesGold : 0,
+      monthlyMaintenanceCost:
+        typeof parsed.monthlyMaintenanceCost === 'number' ? parsed.monthlyMaintenanceCost : 0,
+      monthlyPurchaseCost:
+        typeof parsed.monthlyPurchaseCost === 'number' ? parsed.monthlyPurchaseCost : 0,
+      monthlySoldQty: typeof parsed.monthlySoldQty === 'number' ? parsed.monthlySoldQty : 0,
+      monthlyVisitors: typeof parsed.monthlyVisitors === 'number' ? parsed.monthlyVisitors : 0,
+      monthlyBuyers: typeof parsed.monthlyBuyers === 'number' ? parsed.monthlyBuyers : 0,
+      monthlyDaysCount: typeof parsed.monthlyDaysCount === 'number' ? parsed.monthlyDaysCount : 0,
+      monthlyBestDaySales:
+        typeof parsed.monthlyBestDaySales === 'number' ? parsed.monthlyBestDaySales : 0,
+      monthlyBestDayLabel:
+        typeof parsed.monthlyBestDayLabel === 'string' ? parsed.monthlyBestDayLabel : '',
+      monthlyItemSales:
+        parsed.monthlyItemSales && typeof parsed.monthlyItemSales === 'object'
+          ? parsed.monthlyItemSales
+          : {},
+      pendingMonthlyReport: parsed.pendingMonthlyReport ?? null,
+      lastMonthlyReport: parsed.lastMonthlyReport ?? null,
+      firuExp: typeof parsed.firuExp === 'number' ? parsed.firuExp : 0,
+      sioExp: typeof parsed.sioExp === 'number' ? parsed.sioExp : 0,
+      firuWeaponId: typeof parsed.firuWeaponId === 'number' ? parsed.firuWeaponId : null,
+      sioWeaponId: typeof parsed.sioWeaponId === 'number' ? parsed.sioWeaponId : null,
+      firuTrainingAtk: typeof parsed.firuTrainingAtk === 'number' ? parsed.firuTrainingAtk : 0,
+      sioTrainingAtk: typeof parsed.sioTrainingAtk === 'number' ? parsed.sioTrainingAtk : 0,
+      defeatedBossAreaIds: Array.isArray(parsed.defeatedBossAreaIds)
+        ? parsed.defeatedBossAreaIds
+        : [],
+      autoProcessSlots: typeof parsed.autoProcessSlots === 'number' ? Math.max(1, Math.min(MAX_AUTO_PROCESS_SLOTS, parsed.autoProcessSlots)) : 1,
+      autoProcessItemIds: Array.isArray(parsed.autoProcessItemIds) ? parsed.autoProcessItemIds : [],
+      autoProcessItemCounts: (() => {
+        const clean: Record<number, AutoProcessCount> = {};
+        if (parsed.autoProcessItemCounts && typeof parsed.autoProcessItemCounts === 'object') {
+          for (const [k, v] of Object.entries(parsed.autoProcessItemCounts)) {
+            if (v === 1 || v === 3 || v === 5 || v === 10 || v === 20 || v === 'max') {
+              clean[Number(k)] = v;
+            }
+          }
+        }
+        return clean;
+      })(),
+      todaySynthesized: typeof parsed.todaySynthesized === 'number' ? parsed.todaySynthesized : 0,
+      soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : base.soundEnabled,
+      bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : base.bgmEnabled,
+      bgmVolume:
+        typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)
+          ? Math.min(1, Math.max(0, parsed.bgmVolume))
+          : base.bgmVolume,
+      marketStocks: (() => {
+        const merged = { ...createInitialMarketStocks(), ...(parsed.marketStocks ?? {}) };
+        const stage = typeof parsed.goalStage === 'number' ? parsed.goalStage : 0;
+        const cap = getMarketDailyStockCap(stage);
+        for (const gm of getGoalMarketItems(stage)) {
+          if (merged[gm.itemId] === undefined) {
+            merged[gm.itemId] = cap;
+          }
+        }
+        const defeated = Array.isArray(parsed.defeatedBossAreaIds) ? parsed.defeatedBossAreaIds : [];
+        for (const bm of getBossUnlockedMarketItems(defeated)) {
+          if (merged[bm.itemId] === undefined) {
+            merged[bm.itemId] = cap;
+          }
+        }
+        if (merged[3001] === undefined) merged[3001] = cap;
+        if (merged[3002] === undefined) merged[3002] = cap;
+        return merged;
+      })(),
+      inventoryBatches: reconcileInventoryBatches(
+        parsed.inventoryBatches && typeof parsed.inventoryBatches === 'object'
+          ? parsed.inventoryBatches
+          : undefined,
+        parsed.inventory && typeof parsed.inventory === 'object' ? parsed.inventory : base.inventory
+      ),
+      synthesizedItemIds: Array.isArray(parsed.synthesizedItemIds)
+        ? parsed.synthesizedItemIds.filter((id): id is number => typeof id === 'number')
+        : (parsed.totalSynthesized ?? 0) > 0
+          ? (Array.isArray(parsed.discoveredItemIds) ? parsed.discoveredItemIds : []).filter((id) =>
+              PROCESSED_OUTPUT_IDS.has(id)
+            )
+          : [],
       isRunning: false,
     };
+}
+
+export function loadGameState(): GameState {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return createInitialGameState();
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    return hydrateGameState(parsed);
   } catch {
     return createInitialGameState();
   }
+}
+
+export type SaveSlotId = 1 | 2 | 3;
+export const SAVE_SLOT_IDS: SaveSlotId[] = [1, 2, 3];
+
+export interface SaveSlotSummary {
+  slot: SaveSlotId;
+  savedAt: string;
+  dateLabel: string;
+  level: number;
+  gold: number;
+  debt: number;
+  debtPaidOff: boolean;
+  shelfCount: number;
+  goalStage: number;
+}
+
+interface SaveSlotPayload {
+  savedAt: string;
+  state: GameState;
+}
+
+function getSlotStorageKey(slot: SaveSlotId): string {
+  return `${SAVE_STORAGE_KEY}_slot_${slot}`;
+}
+
+function formatSavedTimestamp(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function buildSlotSummary(slot: SaveSlotId, payload: SaveSlotPayload): SaveSlotSummary {
+  const s = hydrateGameState(payload.state);
+  return {
+    slot,
+    savedAt: payload.savedAt,
+    dateLabel: `${s.year}年目 ${s.month}月 ${s.day}日`,
+    level: s.level,
+    gold: s.gold,
+    debt: s.debt,
+    debtPaidOff: s.debtPaidOff,
+    shelfCount: s.shelfCount,
+    goalStage: s.goalStage ?? 0,
+  };
+}
+
+export function getSaveSlotSummaries(): Array<SaveSlotSummary | null> {
+  return SAVE_SLOT_IDS.map((slot) => {
+    try {
+      const raw = window.localStorage.getItem(getSlotStorageKey(slot));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<SaveSlotPayload>;
+      if (!parsed || !parsed.state || typeof parsed.state !== 'object') return null;
+      return buildSlotSummary(slot, {
+        savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '保存済み',
+        state: parsed.state as GameState,
+      });
+    } catch {
+      return null;
+    }
+  });
+}
+
+export function saveToSlot(slot: SaveSlotId, state: GameState): SaveSlotSummary | null {
+  try {
+    const payload: SaveSlotPayload = {
+      savedAt: formatSavedTimestamp(new Date()),
+      state,
+    };
+    window.localStorage.setItem(getSlotStorageKey(slot), JSON.stringify(payload));
+    return buildSlotSummary(slot, payload);
+  } catch {
+    return null;
+  }
+}
+
+export function loadFromSaveSlot(slot: SaveSlotId): GameState | null {
+  try {
+    const raw = window.localStorage.getItem(getSlotStorageKey(slot));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SaveSlotPayload>;
+    if (!parsed || !parsed.state || typeof parsed.state !== 'object') return null;
+    const hydrated = hydrateGameState(parsed.state as Partial<GameState>);
+    return {
+      ...hydrated,
+      isRunning: false,
+      townMessage: `📂 セーブスロット${slot}（${hydrated.year}年目 ${hydrated.month}月 ${hydrated.day}日）を読み込みました！`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function deleteSaveSlot(slot: SaveSlotId): void {
+  try {
+    window.localStorage.removeItem(getSlotStorageKey(slot));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function resetAllGameData(): GameState {
+  try {
+    window.localStorage.removeItem(SAVE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  const fresh = createInitialGameState();
+  return {
+    ...fresh,
+    townMessage: '🔄 ゲームを最初からリセットしました！今日も一緒に頑張りましょう！',
+  };
+}
+
+/**
+ * Mid-game Test Play state preset (accessible from Settings).
+ * Ready to test: month-end batch goal meeting (Day 29), forest boss fight (all 10 drops found),
+ * weapon equipping, exclusive EXP items, 6-rank boss-locked processing, and after-closing auto-process!
+ */
+export function createMidGameTestState(): GameState {
+  const base = createInitialGameState();
+  const forestKeys = getAreaAllDropKeys('forest');
+  const capeKeys = getAreaAllDropKeys('cape');
+  const plainsKeys = getAreaAllDropKeys('plains');
+  const discoveredDropKeys = [
+    ...capeKeys,
+    ...plainsKeys,
+    ...forestKeys,
+    'firu_4_0', 'firu_4_1', 'sio_4_0',
+  ];
+  const inventory: Record<number, number> = {
+    380: 35, 400: 40, 450: 30, 90: 25, 95: 20, 110: 22, 200: 18, 410: 16, 760: 12,
+    480: 15, 640: 10, 600: 14, 1010: 8, 1050: 6, 1060: 5, 240: 10,
+    3001: 4, 3006: 2, 3009: 2, 3015: 1, 3018: 1, 3023: 1,
+    3101: 3, 3102: 2, 3103: 1,
+  };
+  const marketStocks = { ...createInitialMarketStocks() };
+  const cap = getMarketDailyStockCap(3);
+  for (const m of SPEC_MARKET_ITEMS) marketStocks[m.itemId] = cap;
+  for (const gm of getGoalMarketItems(3)) marketStocks[gm.itemId] = cap;
+  for (const bm of getBossUnlockedMarketItems(['cape', 'plains'])) marketStocks[bm.itemId] = cap;
+
+  return {
+    ...base,
+    year: 1,
+    month: 4,
+    day: 29,
+    timeMinutes: OPEN_DAY_MINUTES,
+    gold: 38000,
+    bankDeposit: 15000,
+    debt: 52000,
+    debtPaidOff: false,
+    investment: 12000,
+    hp: 165,
+    maxHp: 165,
+    fame: 95,
+    tech: 58,
+    popularity: 48,
+    hinpu: 55,
+    dirt: 4,
+    level: 16,
+    exp: 55,
+    shelfCount: 7,
+    shelfSlots: [410, 760, 3009, 3014, 200, 95, 400, null, null, null],
+    maxInventory: 450,
+    maxItemTypes: 28,
+    autoRestockLimit: 20,
+    autoProcessSlots: 2,
+    autoProcessItemIds: [380, 400],
+    firuLv: 19,
+    firuExp: 45,
+    firuWeaponId: 3014,
+    firuTrainingAtk: 10,
+    sioLv: 34,
+    sioExp: 30,
+    sioWeaponId: 3016,
+    sioTrainingAtk: 8,
+    unlockedAreaIds: ['cape', 'plains', 'forest', 'mountain'],
+    defeatedBossAreaIds: ['cape', 'plains'],
+    discoveredDropKeys,
+    discoveredItemIds: Array.from(new Set([...Object.keys(inventory).map(Number), 3014, 3016])),
+    synthesizedItemIds: [381, 405, 3009],
+    inventory,
+    soldCounts: {
+      380: 260, 400: 240, 450: 215, 90: 210, 95: 185, 110: 150, 200: 180, 410: 95, 760: 75,
+      3001: 18, 3009: 12, 3014: 6,
+    },
+    marketStocks,
+    goalStage: 3,
+    monthlyPolicy: 'alchemy',
+    totalSoldCount: 2800,
+    totalEarnedGold: 185000,
+    totalSynthesized: 140,
+    morningGold: 38000,
+    monthlySalesGold: 68000,
+    monthlyMaintenanceCost: 4800,
+    monthlyPurchaseCost: 31500,
+    monthlySoldQty: 920,
+    monthlyVisitors: 780,
+    monthlyBuyers: 520,
+    monthlyDaysCount: 28,
+    monthlyBestDaySales: 3850,
+    monthlyBestDayLabel: '1年目 4月 21日',
+    monthlyItemSales: {
+      410: { qty: 142, gold: 9650 },
+      760: { qty: 118, gold: 9120 },
+      3009: { qty: 26, gold: 5840 },
+      200: { qty: 94, gold: 4520 },
+    },
+    dailyHistory: [
+      { dateLabel: '1年目 4月 22日', salesGold: 2120, netProfit: 1620, visitors: 28 },
+      { dateLabel: '1年目 4月 23日', salesGold: 2680, netProfit: 2140, visitors: 32 },
+      { dateLabel: '1年目 4月 24日', salesGold: 1940, netProfit: 1420, visitors: 25 },
+      { dateLabel: '1年目 4月 25日', salesGold: 3120, netProfit: 2540, visitors: 36 },
+      { dateLabel: '1年目 4月 26日', salesGold: 3480, netProfit: 2880, visitors: 39 },
+      { dateLabel: '1年目 4月 27日', salesGold: 2950, netProfit: 2380, visitors: 34 },
+      { dateLabel: '1年目 4月 28日', salesGold: 3620, netProfit: 3040, visitors: 42 },
+    ],
+    dailyRecords: {
+      bestSalesGold: 3850,
+      bestNetProfit: 3040,
+      worstNetDeficit: -120,
+      bestVisitors: 42,
+    },
+    townMessage: '🧪 テストプレイ（物語中盤）を読み込みました！メロウの森のボス戦・武器装備・自動加工・月末会議をお試しください！',
+    processMessageLine1: 'Rank 1〜3の加工が解放済み！（Rank 4以降はボス撃破で解放）',
+    processMessageLine2: '閉店後の自動加工枠 2/5枠（登録済み：イシュワルド水・小麦粉）',
+  };
 }
 
 export function saveGameState(state: GameState): void {

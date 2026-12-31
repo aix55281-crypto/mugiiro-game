@@ -12,7 +12,301 @@ import {
   PendingOffer,
   ShelfArrangeMode,
 } from '../game/gameEngine';
-import { SPEC_ITEM_MAP, SPEC_MARKET_ITEMS } from '../game/specCatalog';
+import {
+  formatExpiryStatus,
+  getBatchBreakdownText,
+  getItemExpiryInfo,
+  getLotBreakdown,
+  getShortestDaysLeft,
+  isItemDiscountedExpiring,
+} from '../game/expiration';
+import { SPEC_ITEM_MAP, SPEC_MARKET_ITEMS, SpecItemDef } from '../game/specCatalog';
+import {
+  evaluateGoalProgress,
+  getGoalMarketItems,
+} from '../game/monthlyGoals';
+import { playSfx } from '../game/sfx';
+import {
+  ADV_EXP_ITEM_MAP,
+  getBossUnlockedMarketItems,
+  getItemRank,
+  RANK_LABELS,
+  WEAPON_MAP,
+} from '../game/adventureCatalog';
+
+export function formatItemDescription(desc: string): string {
+  const trimmed = desc.trim();
+  if (!trimmed) return '';
+  return /[。！？…」』]$/.test(trimmed) ? trimmed : `${trimmed}。`;
+}
+
+type TriviaPack = {
+  long: string;   // descLen <= 28 (~42-46 chars)
+  medium: string; // descLen 29-48 (~28-33 chars)
+  short: string;  // descLen >= 49 (~14-16 chars)
+};
+
+function pickTrivia(descLen: number, pack: TriviaPack): string {
+  if (descLen <= 28) return pack.long;
+  if (descLen <= 48) return pack.medium;
+  return pack.short;
+}
+
+export function getItemWorldTrivia(def: SpecItemDef): string {
+  const n = def.name;
+  const len = formatItemDescription(def.description).length;
+
+  if (def.id === NEWSPAPER_ITEM_ID || n.includes('新聞')) {
+    return pickTrivia(len, {
+      long: '港町のカフェや広場で朝の話題づくりに欠かせず、商人から学生まで毎日目を通す街名物の日刊紙として愛される。',
+      medium: '港町のカフェや広場で朝の話題づくりに欠かせない人気の紙面として愛される。',
+      short: '毎朝カフェや広場で読まれる街の名物。',
+    });
+  }
+  if (n.includes('チケット') || n.includes('クジ') || n.includes('くじ')) {
+    return pickTrivia(len, {
+      long: '抽選日には広場の掲示板前に人だかりができ、一攫千金を夢見る街の人や旅人が胸を高鳴らせて結果を待つ。',
+      medium: '抽選日には広場の掲示板前に人だかりができ、街中が笑顔で賑わう名物。',
+      short: '抽選日に広場の前が賑わう街の名物。',
+    });
+  }
+  if (n.includes('ラヴピース')) {
+    return pickTrivia(len, {
+      long: 'アステリアの商人の間では幸運の証として珍重され、大切に飾りながら商売繁盛を願う人も多い特別な一品。',
+      medium: 'アステリアの商人の間で幸運の証として珍重され、大切に飾られている品。',
+      short: '商人の間で幸運の証とされる名品。',
+    });
+  }
+  if (def.category === '武器') {
+    if (n.includes('剣') || n.includes('刀') || n.includes('ブレード') || n.includes('サーベル')) {
+      return pickTrivia(len, {
+        long: '街道や平原へ挑む冒険者が真っ先に手に取る頼もしい一振りで、鍛冶屋でこまめに手入れされて長く使われる。',
+        medium: '街道や平原へ挑む冒険者が真っ先に手に取る頼もしい一振りとして評判。',
+        short: '冒険者が命を預ける頼もしい一振り。',
+      });
+    }
+    if (n.includes('杖') || n.includes('ワンド') || n.includes('ロッド')) {
+      return pickTrivia(len, {
+        long: '魔力を扱う職人たちが細部まで丹念に仕立てた品で、魔導士や旅の学者の心強い相棒として広く愛用される。',
+        medium: '魔導士や旅の学者に愛用され、長い道中を支えてくれる心強い装備品。',
+        short: '魔導士や学者に愛用される心強い相棒。',
+      });
+    }
+    if (n.includes('弓') || n.includes('槍') || n.includes('斧') || n.includes('ハンマー')) {
+      return pickTrivia(len, {
+        long: '森や山岳の強敵と渡り合う熟練の冒険者に好まれ、一撃の重みや間合いの広さが頼りにされている実戦武器。',
+        medium: '森や山岳の強敵と渡り合う熟練の冒険者に好まれる頼もしい実戦装備。',
+        short: '強敵に挑む冒険者が頼りにする武器。',
+      });
+    }
+    return pickTrivia(len, {
+      long: '魔物の潜む街道や森へ挑む冒険者たちが、命を預けて振るう頼もしい装備品として街中でも広く知られている。',
+      medium: '魔物の潜む道へ挑む冒険者たちが命を預けて振るう頼もしい定番の装備。',
+      short: '冒険者が命を預けて振るう定番装備。',
+    });
+  }
+  if (n.includes('指南') || n.includes('秘伝') || n.includes('教本') || n.includes('訓練')) {
+    return pickTrivia(len, {
+      long: '熟練冒険者の手技や戦いの心得がわかりやすく記されており、経験を重ねる人々から大切に読み継がれている。',
+      medium: '熟練冒険者の手技や戦いの心得がわかりやすく記されており重宝される。',
+      short: '熟練の戦いの心得が記された貴重な品。',
+    });
+  }
+  if (n.includes('ハーブ') || n.includes('薬草') || n.includes('草')) {
+    return pickTrivia(len, {
+      long: 'お茶に浮かべたり煎じて飲んだりと、街の家庭や旅人の間で昔から親しまれており、とても身近に重宝されている。',
+      medium: 'お茶に浮かべたり煎じて飲んだりと、街の家庭や旅人にも重宝されている。',
+      short: 'お茶や煎じ薬で親しまれる自然素材。',
+    });
+  }
+  if (
+    n.includes('毒消') ||
+    n.includes('目薬') ||
+    n.includes('傷薬') ||
+    n.includes('飲み薬') ||
+    n.includes('秘薬') ||
+    n.includes('エリクサー') ||
+    n.includes('ノド飴') ||
+    n.includes('安眠薬') ||
+    n.includes('消毒') ||
+    n.includes('ポーション')
+  ) {
+    return pickTrivia(len, {
+      long: 'ギルドへ出かける冒険者や忙しい職人たちが懐に忍ばせる定番品で、いざという時に頼られるおなじみの存在。',
+      medium: '冒険者や忙しい職人が懐に忍ばせる、いざという時のおなじみ常備品。',
+      short: '冒険者や職人が懐に忍ばせる常備品。',
+    });
+  }
+  if (
+    n.includes('水') ||
+    n.includes('酒') ||
+    n.includes('ドリンク') ||
+    n.includes('ワイン') ||
+    n.includes('エール') ||
+    n.includes('茶')
+  ) {
+    return pickTrivia(len, {
+      long: '酒場の常連から長旅の旅人まで喉を潤す一杯として愛され、夕暮れの賑やかな店先には欠かせない存在である。',
+      medium: '酒場の常連から旅人まで、喉を潤す一杯として街中で広く愛されている。',
+      short: '常連や旅人に愛される人気の一杯。',
+    });
+  }
+  if (
+    n.includes('パン') ||
+    n.includes('ロール') ||
+    n.includes('焼き飯') ||
+    n.includes('おむすび') ||
+    n.includes('焼き菓子') ||
+    n.includes('ケーキ') ||
+    n.includes('菓子') ||
+    n.includes('クッキー') ||
+    n.includes('パイ') ||
+    n.includes('豆')
+  ) {
+    return pickTrivia(len, {
+      long: '城下町の朝食やおやつの時間によく並び、香ばしい匂いで子供から大人まで思わず笑顔になるおなじみの味。',
+      medium: '城下町の朝食やおやつの時間に並び、世代を問わず愛される庶民の味。',
+      short: '朝食やおやつの時間で愛される味。',
+    });
+  }
+  if (n.includes('塩') || n.includes('砂糖') || n.includes('小麦粉') || n.includes('米') || n.includes('粉')) {
+    return pickTrivia(len, {
+      long: 'パン屋や宿屋の厨房で毎朝のように使われており、家庭の台所でも決して切らすことのできない大切な基本食材。',
+      medium: 'パン屋や宿屋の厨房でも毎朝のように使われる、暮らしに必須の食材。',
+      short: '街の厨房や台所に欠かせない食材。',
+    });
+  }
+  if (
+    n.includes('卵') ||
+    n.includes('ミルク') ||
+    n.includes('牛乳') ||
+    n.includes('ヨーグルト') ||
+    n.includes('チーズ')
+  ) {
+    return pickTrivia(len, {
+      long: '宿屋の朝食や菓子職人の仕込みに毎朝欠かさず求められ、新鮮なうちに買っていく常連客も多い牧場の恵み。',
+      medium: '宿屋の朝食や菓子職人の仕込みに毎朝欠かせない、人気の牧場の恵み。',
+      short: '宿屋や菓子職人に人気の牧場の恵み。',
+    });
+  }
+  if (
+    n.includes('リンゴ') ||
+    n.includes('蜜柑') ||
+    n.includes('オレンジ') ||
+    n.includes('レモン') ||
+    n.includes('トマト') ||
+    n.includes('レタス') ||
+    n.includes('苺') ||
+    n.includes('果実') ||
+    n.includes('ジャム') ||
+    n.includes('茸') ||
+    n.includes('実')
+  ) {
+    return pickTrivia(len, {
+      long: '店頭に並ぶとすぐ人だかりができる季節の恵みで、そのままでもお菓子作りの彩りとしても大変喜ばれている。',
+      medium: '店頭に並ぶとすぐ人だかりができ、料理やお菓子にも喜ばれる季節の恵み。',
+      short: '市場で人だかりができる季節の恵み。',
+    });
+  }
+  if (n.includes('蝋燭') || n.includes('ランプ') || n.includes('明かり')) {
+    return pickTrivia(len, {
+      long: '夕暮れどきの窓辺や夜更かしの書斎で温かな明かりを灯す必需品で、雨の夜にもよく使われて重宝される。',
+      medium: '夕暮れの窓辺や書斎で温かな明かりを灯す、暮らしの大切な必需品。',
+      short: '夕暮れの窓辺や書斎を照らす必需品。',
+    });
+  }
+  if (
+    n.includes('便箋') ||
+    n.includes('メモ') ||
+    n.includes('日記') ||
+    n.includes('本') ||
+    n.includes('放浪記') ||
+    n.includes('手紙') ||
+    n.includes('フィルム')
+  ) {
+    return pickTrivia(len, {
+      long: '旅の思い出を書き留めたり遠くへ便りを送る人々に愛用され、学生や旅の詩人たちからの人気も根強くある。',
+      medium: '旅人や学生たちに根強く愛用されており、趣があると評判の人気の品物。',
+      short: '旅人や学生に愛される趣のある品。',
+    });
+  }
+  if (n.includes('煙草') || n.includes('葉巻')) {
+    return pickTrivia(len, {
+      long: '仕事を終えた職人や船乗りたちが、港の潮風にあたりながら一服楽しむおなじみの嗜好品として人気が高い。',
+      medium: '仕事終わりの職人や船乗りが潮風の中で楽しむ、街で人気の嗜好品。',
+      short: '職人や船乗りが楽しむ人気の嗜好品。',
+    });
+  }
+  if (n.includes('花') || n.includes('香水') || n.includes('香り')) {
+    return pickTrivia(len, {
+      long: '大切な人への贈り物やお部屋にやさしい香りを添えるお洒落な品として、街中で広く評判を集めている一品。',
+      medium: '大切な人への贈り物や部屋飾りとして街中で広く評判の人気アイテム。',
+      short: '贈り物や部屋飾りに喜ばれる人気品。',
+    });
+  }
+  if (
+    n.includes('砂') ||
+    n.includes('貝') ||
+    n.includes('石') ||
+    n.includes('ガラス') ||
+    n.includes('コイン') ||
+    n.includes('冠') ||
+    n.includes('欠片')
+  ) {
+    return pickTrivia(len, {
+      long: '旅の記念やお守りとして観光客に大変人気があり、光にかざして眺めるコレクターにも長く愛される土産品。',
+      medium: '旅の記念やお守りとして観光客に大変人気がある、定番のお土産アイテム。',
+      short: '旅の記念やお守りに人気の土産品。',
+    });
+  }
+  if (n.includes('毛') || n.includes('コート') || n.includes('服') || n.includes('皿') || n.includes('杖')) {
+    return pickTrivia(len, {
+      long: 'アステリアの街角で長く使われる定番の日用品で、丈夫で使い勝手が良く新生活でもよく選ばれている一品。',
+      medium: '丈夫で使い勝手が良く、街の暮らしで長く愛用されている定番の日用品。',
+      short: '街の暮らしで長く愛される日用品。',
+    });
+  }
+  if (n.includes('種') || n.includes('苗') || n.includes('笛')) {
+    return pickTrivia(len, {
+      long: '噂好きの旅人やコレクターの間で密かに話題を集めており、思いがけない場面で役立つと語られる珍しい品。',
+      medium: '旅人やコレクターの間で密かに話題を集めている、とても珍しい品物。',
+      short: '旅人やコレクターに話題の珍しい品。',
+    });
+  }
+  if (def.category === '薬品') {
+    return pickTrivia(len, {
+      long: '街の薬師や旅人たちが、いざという時の備えとして大切に扱っている信頼の厚いおなじみの常備の薬品類。',
+      medium: '街の薬師や旅人がいざという時の備えに大切に持つ、定番の常備品。',
+      short: '薬師や旅人が備えに持つ定番の薬品。',
+    });
+  }
+  if (def.category === '食品') {
+    return pickTrivia(len, {
+      long: 'イシュワルドの食卓や旅の携帯食として日々の暮らしを支えており、親しみやすい味で長く愛され続けている。',
+      medium: 'イシュワルドの食卓や旅の携帯食として日々の暮らしを支える一品。',
+      short: '食卓や旅のお供に愛される食材品。',
+    });
+  }
+  if (def.category === '生活用品') {
+    return pickTrivia(len, {
+      long: 'アステリアの街角で暮らす人々の日常をちょっと便利にしてくれ、一家にあると安心と評判のおなじみ定番品。',
+      medium: 'アステリアの街角で日々の暮らしを支える、一家にひとつあると安心な品。',
+      short: '街の日々の暮らしを支える定番の品。',
+    });
+  }
+  if (def.category === '名産品') {
+    return pickTrivia(len, {
+      long: 'この土地ならではの風情がぎゅっと詰まっており、遠方からの旅人へのお土産として特に喜ばれている逸品。',
+      medium: 'この土地ならではの風情がぎゅっと詰まり、旅人にも喜ばれる逸品。',
+      short: '旅人のお土産に喜ばれる名産品。',
+    });
+  }
+  return pickTrivia(len, {
+    long: 'アステリアの街で密かに噂を集めているちょっぴり珍しい掘り出し物で、興味を持つお客さんが店先で眺める。',
+    medium: '街で密かに噂を集めるちょっぴり珍しい掘り出し物として人気がある。',
+    short: '街で話題のちょっぴり珍しい品物。',
+  });
+}
 
 export type PanelModalId =
   | 'market'
@@ -65,6 +359,7 @@ interface ShopPanelProps {
   onAutoReplaceSoldOut: (mode: ShelfArrangeMode) => void;
   onClearAllShelves: () => void;
   onToggleItemAutoRestock: (itemId: number) => void;
+  onOpenGoalInfo: () => void;
 }
 
 const DOCK_COMMANDS: Array<{ id: PanelModalId; icon: string; label: string }> = [
@@ -78,6 +373,122 @@ const DOCK_COMMANDS: Array<{ id: PanelModalId; icon: string; label: string }> = 
 
 type TicoMood = keyof typeof ASSET_PATHS.ticoExpressions;
 type RuveruMood = keyof typeof ASSET_PATHS.ruveruExpressions;
+
+interface ShopAtmosphere {
+  key: 'morning' | 'day' | 'evening' | 'night' | 'late_night';
+  icon: string;
+  label: string;
+  bgFilter: string;
+  spriteFilter: string;
+  windowTint: string;
+  windowBlend: 'screen' | 'multiply';
+  beamBackground: string;
+  beamClipPath: string;
+  ambientWash: string;
+  vignette: string;
+  lanternOpacity: number;
+}
+
+function getShopAtmosphere(timeMinutes: number): ShopAtmosphere {
+  if (timeMinutes < 600) {
+    return {
+      key: 'morning',
+      icon: '🌅',
+      label: '朝',
+      bgFilter: 'brightness(1.03) saturate(1.03) contrast(1.01)',
+      spriteFilter: 'brightness(1.02)',
+      windowTint:
+        'linear-gradient(115deg, rgba(210, 240, 255, 0.34) 0%, rgba(255, 246, 205, 0.24) 65%, transparent 100%)',
+      windowBlend: 'screen',
+      beamBackground:
+        'linear-gradient(122deg, rgba(255, 250, 224, 0.44) 0%, rgba(220, 244, 255, 0.22) 48%, rgba(255, 245, 200, 0) 86%)',
+      beamClipPath: 'polygon(0% 14%, 14% 14%, 86% 100%, 14% 100%, 0% 62%)',
+      ambientWash:
+        'radial-gradient(ellipse at 18% 35%, rgba(225, 245, 255, 0.14) 0%, transparent 62%)',
+      vignette:
+        'radial-gradient(ellipse at 48% 45%, transparent 48%, rgba(26, 14, 6, 0.36) 100%)',
+      lanternOpacity: 0.22,
+    };
+  }
+  if (timeMinutes < 930) {
+    return {
+      key: 'day',
+      icon: '☀️',
+      label: '昼',
+      bgFilter: 'brightness(1.05) saturate(1.06)',
+      spriteFilter: 'brightness(1.03)',
+      windowTint:
+        'linear-gradient(115deg, rgba(255, 252, 228, 0.36) 0%, rgba(255, 244, 196, 0.20) 65%, transparent 100%)',
+      windowBlend: 'screen',
+      beamBackground:
+        'linear-gradient(116deg, rgba(255, 248, 210, 0.46) 0%, rgba(255, 242, 184, 0.20) 52%, rgba(255, 240, 180, 0) 85%)',
+      beamClipPath: 'polygon(0% 14%, 15% 14%, 72% 100%, 8% 100%, 0% 62%)',
+      ambientWash:
+        'radial-gradient(ellipse at 24% 30%, rgba(255, 246, 206, 0.14) 0%, transparent 64%)',
+      vignette:
+        'radial-gradient(ellipse at 50% 45%, transparent 50%, rgba(26, 10, 3, 0.34) 100%)',
+      lanternOpacity: 0.18,
+    };
+  }
+  if (timeMinutes < 1080) {
+    return {
+      key: 'evening',
+      icon: '🌇',
+      label: '夕方',
+      bgFilter: 'brightness(0.88) sepia(0.28) saturate(1.30) hue-rotate(-10deg)',
+      spriteFilter: 'brightness(0.95) sepia(0.16) saturate(1.12)',
+      windowTint:
+        'linear-gradient(115deg, rgba(255, 118, 48, 0.56) 0%, rgba(255, 168, 76, 0.32) 68%, transparent 100%)',
+      windowBlend: 'screen',
+      beamBackground:
+        'linear-gradient(128deg, rgba(255, 146, 62, 0.56) 0%, rgba(255, 108, 52, 0.28) 50%, rgba(255, 120, 48, 0) 90%)',
+      beamClipPath: 'polygon(0% 15%, 14% 15%, 96% 100%, 22% 100%, 0% 62%)',
+      ambientWash:
+        'linear-gradient(125deg, rgba(255, 122, 48, 0.22) 0%, rgba(168, 62, 34, 0.14) 60%, rgba(56, 20, 36, 0.24) 100%)',
+      vignette:
+        'radial-gradient(ellipse at 45% 45%, transparent 40%, rgba(42, 12, 8, 0.54) 100%)',
+      lanternOpacity: 0.62,
+    };
+  }
+  if (timeMinutes < 1260) {
+    return {
+      key: 'night',
+      icon: '🌙',
+      label: '夜',
+      bgFilter: 'brightness(0.56) contrast(1.08) saturate(0.84) hue-rotate(-18deg)',
+      spriteFilter: 'brightness(0.76) saturate(0.90)',
+      windowTint:
+        'linear-gradient(115deg, rgba(16, 32, 82, 0.80) 0%, rgba(36, 64, 130, 0.48) 70%, transparent 100%)',
+      windowBlend: 'multiply',
+      beamBackground:
+        'linear-gradient(124deg, rgba(138, 184, 255, 0.28) 0%, rgba(110, 156, 235, 0.12) 48%, rgba(90, 135, 220, 0) 84%)',
+      beamClipPath: 'polygon(0% 15%, 14% 15%, 80% 100%, 14% 100%, 0% 62%)',
+      ambientWash:
+        'linear-gradient(135deg, rgba(18, 32, 78, 0.34) 0%, rgba(14, 20, 48, 0.24) 65%, rgba(28, 14, 8, 0.22) 100%)',
+      vignette:
+        'radial-gradient(ellipse at 52% 40%, transparent 32%, rgba(8, 10, 26, 0.68) 100%)',
+      lanternOpacity: 0.95,
+    };
+  }
+  return {
+    key: 'late_night',
+    icon: '✨',
+    label: '深夜',
+    bgFilter: 'brightness(0.46) contrast(1.12) saturate(0.76) hue-rotate(-22deg)',
+    spriteFilter: 'brightness(0.70) saturate(0.84)',
+    windowTint:
+      'linear-gradient(115deg, rgba(8, 16, 48, 0.88) 0%, rgba(24, 46, 104, 0.56) 70%, transparent 100%)',
+    windowBlend: 'multiply',
+    beamBackground:
+      'linear-gradient(126deg, rgba(164, 206, 255, 0.32) 0%, rgba(120, 166, 245, 0.14) 50%, rgba(90, 135, 220, 0) 86%)',
+    beamClipPath: 'polygon(0% 15%, 14% 15%, 84% 100%, 16% 100%, 0% 62%)',
+    ambientWash:
+      'linear-gradient(135deg, rgba(10, 18, 52, 0.44) 0%, rgba(10, 14, 38, 0.32) 65%, rgba(22, 10, 6, 0.26) 100%)',
+    vignette:
+      'radial-gradient(ellipse at 52% 38%, transparent 26%, rgba(4, 6, 18, 0.76) 100%)',
+    lanternOpacity: 1,
+  };
+}
 
 interface ShopDialogue {
   tico: string;
@@ -332,7 +743,21 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
 
   // 7. Special market days
   if (state.timeMinutes < 1140) {
-    if (state.day === 8 || state.day === 18 || state.day === 28) {
+    if (state.day === 3 || state.day === 13 || state.day === 23) {
+      lines.push({
+        tico: '今日は名産市！きらきらしたお土産いっぱい見に行きたいな〜！',
+        ticoMood: 'happy',
+        ruveru: '名産市限定の商品が並ぶ日ですね！19:00までに市場へ仕入れに行きましょう！',
+        ruveruMood: 'surprised',
+      });
+    } else if (state.day === 5 || state.day === 15 || state.day === 25) {
+      lines.push({
+        tico: '今日は武器市だー！かっこいい剣を並べて冒険者屋さんになろう！',
+        ticoMood: 'happy',
+        ruveru: '武器は武器市の日しか買えませんよ！装備強化用にもしっかり確保しましょう！',
+        ruveruMood: 'surprised',
+      });
+    } else if (state.day === 8 || state.day === 18 || state.day === 28) {
       lines.push({
         tico: '今日は薬草市の日！草餅でも作って食べようか！',
         ticoMood: 'happy',
@@ -358,9 +783,9 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
       ruveruMood: 'normal',
     },
     {
-      tico: '棚の商品を1回タップすると説明が出て、2回タップすると倉庫が開くんだ〜',
+      tico: '棚の商品をタップすると下の情報パネルに詳細が出て、もう1回タップすると倉庫が開くんだ〜',
       ticoMood: 'normal',
-      ruveru: 'よく覚えていましたね！説明欄からは「使う」や「加工」もすぐ呼べますよ。',
+      ruveru: 'よく覚えていましたね！詳細欄からは「使う」や「加工」もすぐ呼べますよ。',
       ruveruMood: 'happy',
     },
     {
@@ -491,9 +916,15 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onAutoReplaceSoldOut,
   onClearAllShelves,
   onToggleItemAutoRestock,
+  onOpenGoalInfo,
 }) => {
-  const [showItemInspector, setShowItemInspector] = useState(false);
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
+  const [ambientSpeaker, setAmbientSpeaker] = useState<'tico' | 'ruveru'>('tico');
+  const [inspectorPage, setInspectorPage] = useState<1 | 2>(1);
+  const toggleInspectorPage = () => {
+    playSfx('tab', state.soundEnabled);
+    setInspectorPage((p) => (p === 1 ? 2 : 1));
+  };
   const [arrangeModeIdx, setArrangeModeIdx] = useState(0);
   const ARRANGE_MODES: Array<{ mode: ShelfArrangeMode; label: string; tip: string }> = [
     { mode: 'soldout', label: '🔄 入替:売切', tip: '売切・空き棚だけ補充（押すたびに 在庫多 → 高価格 → 売れ筋 へ切替）' },
@@ -503,17 +934,22 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   ];
   const currentArrange = ARRANGE_MODES[arrangeModeIdx % ARRANGE_MODES.length];
 
-  // Automatically close item description and show live log when progression starts
-  useEffect(() => {
-    if (state.isRunning) {
-      setShowItemInspector(false);
-    }
-  }, [state.isRunning]);
-
   const selectedSlotId = state.shelfSlots[state.selectedShelfIndex] ?? null;
   const selectedDef = selectedSlotId !== null ? getEffectiveItemDef(state, selectedSlotId) : null;
   const selectedSold = selectedSlotId !== null ? (state.soldCounts[selectedSlotId] ?? 0) : 0;
+  const selectedStock = selectedSlotId !== null ? (state.inventory[selectedSlotId] ?? 0) : 0;
+  const selectedRank = selectedDef ? getItemRank(selectedDef) : 1;
+  const selectedExpiryInfo = selectedDef !== null ? getItemExpiryInfo(selectedDef.id) : null;
+  const selectedWeapon = selectedDef ? (WEAPON_MAP[selectedDef.id] ?? null) : null;
+  const selectedExpItem = selectedDef ? (ADV_EXP_ITEM_MAP[selectedDef.id] ?? null) : null;
+  const selectedUseEffect = selectedDef ? getItemUseEffect(selectedDef) : null;
+  const selectedWorldTrivia = selectedDef ? getItemWorldTrivia(selectedDef) : '';
   const usedInventory = getUsedInventory(state);
+
+  // Reset discard confirm when switching shelf slot
+  useEffect(() => {
+    setConfirmDiscardShelf(false);
+  }, [state.selectedShelfIndex]);
 
   const dialogues = useMemo(
     () => buildShopDialogues(state, usedInventory),
@@ -583,20 +1019,26 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const pool = dialoguesRef.current;
-      if (pool.length === 0) return;
-      setCurrentDialogue((prev) => {
-        const candidates = pool.filter((d) => d.ruveru !== prev.ruveru);
-        const list = candidates.length > 0 ? candidates : pool;
-        return list[Math.floor(Math.random() * list.length)] ?? prev;
+      setAmbientSpeaker((prevSpeaker) => {
+        if (prevSpeaker === 'tico') {
+          return 'ruveru';
+        }
+        const pool = dialoguesRef.current;
+        if (pool.length > 0) {
+          setCurrentDialogue((prev) => {
+            const candidates = pool.filter((d) => d.ruveru !== prev.ruveru);
+            const list = candidates.length > 0 ? candidates : pool;
+            return list[Math.floor(Math.random() * list.length)] ?? prev;
+          });
+        }
+        return 'tico';
       });
-    }, 6500);
+    }, 3600);
     return () => window.clearInterval(timer);
   }, []);
 
-  const timePhase = getTimePhase(state.timeMinutes);
-  const isEvening = state.timeMinutes >= 960 && state.timeMinutes < 1080;
-  const isNight = timePhase === 'night';
+  const atmosphere = getShopAtmosphere(state.timeMinutes);
+  const goalEval = evaluateGoalProgress(state);
 
   const customerPosClass = !visit
     ? 'translate-x-[170%] opacity-0'
@@ -619,13 +1061,19 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       <header className="h-[46px] shrink-0 px-2.5 bg-gradient-to-b from-[#542a14] via-[#3e1d0b] to-[#2c1306] border-b-[2.5px] border-[#1c0a03] shadow-[inset_0_1px_0_rgba(255,214,148,0.28),0_2px_6px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2 text-[#fdf3df] tabular-nums">
         {/* Left Group: Calendar & Clock Inset Plaque */}
         <div className="flex items-center gap-1.5 shrink-0" data-testid="town-date">
-          <div className="h-[32px] w-[164px] px-2.5 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center justify-between gap-1.5 leading-none">
+          <div className="h-[32px] w-[178px] px-2.5 rounded-[6px] bg-[#1a0b04]/92 border border-[#9a6736]/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.75)] flex items-center justify-between gap-1.5 leading-none">
             <span className="flex-1 text-[13px] font-bold text-[#f3e1c0] whitespace-nowrap tabular-nums">
               {formatDateJa(state.year, state.month, state.day)}
             </span>
             <span className="w-[1px] h-3.5 bg-amber-200/25 shrink-0" aria-hidden="true" />
-            <span className="w-[48px] text-center font-mono text-[14px] font-extrabold text-[#ffd86b] tracking-normal tabular-nums whitespace-nowrap shrink-0">
-              {formatTimeJa(state.timeMinutes)}
+            <span
+              className="flex items-center justify-center gap-1 font-mono text-[14px] font-extrabold text-[#ffd86b] tracking-normal tabular-nums whitespace-nowrap shrink-0"
+              title={`時間帯: ${atmosphere.label}`}
+            >
+              <span className="text-[12.5px] leading-none" aria-hidden="true">
+                {atmosphere.icon}
+              </span>
+              <span>{formatTimeJa(state.timeMinutes)}</span>
             </span>
           </div>
         </div>
@@ -745,79 +1193,121 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
         </div>
       </header>
 
-      {/* 2. HERO CENTER STAGE: LEFT COUNTER + RIGHT BUILT-IN PIXEL SHELF */}
-      <div className="relative flex-1 min-h-0 overflow-hidden bg-[#3a2012] grid grid-cols-[46%_54%]">
-        {/* Layer 0: Shop Background (Back shelves & walls) */}
-        <img
-          src={ASSET_PATHS.shopCounter}
-          alt="むぎいろ堂の店内"
-          referrerPolicy="no-referrer"
-          className="pixel-art absolute inset-0 w-full h-full object-cover object-center block select-none pointer-events-none transition-[filter] duration-1000 z-0"
-          style={{
-            filter: isNight
-              ? 'brightness(0.55) saturate(0.85) hue-rotate(-12deg)'
-              : isEvening
-                ? 'sepia(0.22) saturate(1.15) brightness(0.92)'
-                : 'none',
-          }}
-          draggable={false}
-        />
+      {/* 2. HERO CENTER STAGE: TOP (COMPACT SHOP + WIDE SHELF) & BOTTOM (UNIFIED COMMENT + INFO WINDOW) */}
+      <div className="relative flex-1 min-h-0 overflow-hidden bg-[#2b1509] p-[3px] flex flex-col gap-[3px]">
+        {/* 2A. UPPER ROW: Compact Framed Shop Scene (Left 36fr) + Expanded Wooden Display Shelf (Right 64fr) */}
+        <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,36fr)_minmax(0,64fr)] gap-[4px]">
+          {/* LEFT: Compact Framed Cozy Counter Scene */}
+          <div
+            className="relative h-full min-w-0 rounded-[6px] border-[3px] border-[#6b3b19] shadow-[0_0_0_1.5px_#220d03,inset_0_0_10px_rgba(0,0,0,0.55)] overflow-hidden bg-[#3a2012] cursor-pointer"
+            data-testid="shop-counter-scene"
+            title={state.isRunning ? 'タップで停止' : 'タップで進行'}
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('button')) return;
+              onToggleProceed();
+            }}
+          >
+            {/* Layer 0: Shop Background (Back shelves & walls) */}
+            <img
+              src={ASSET_PATHS.shopCounter}
+              alt="むぎいろ堂の店内"
+              referrerPolicy="no-referrer"
+              className="pixel-art absolute inset-0 w-full h-full object-cover object-[18%_center] block select-none pointer-events-none transition-[filter] duration-1000 z-0"
+              style={{ filter: atmosphere.bgFilter }}
+              draggable={false}
+            />
 
-        {/* Layer 5: Ruveru & Tico standing BEHIND the counter & register (same coordinate space as background) */}
-        <img
-          src={ASSET_PATHS.spriteRuveru}
-          alt="ルヴェル"
-          referrerPolicy="no-referrer"
-          className="pixel-art absolute left-[19%] bottom-[22%] w-[74px] h-auto object-contain select-none pointer-events-none z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)]"
-          draggable={false}
-        />
-        <img
-          src={ASSET_PATHS.spriteMugi}
-          alt="店主ティコ"
-          referrerPolicy="no-referrer"
-          className={`pixel-art absolute left-[28%] bottom-[22%] w-[108px] h-auto object-contain select-none pointer-events-none z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)] ${
-            visit?.phase === 'bought' ? 'animate-mugi-happy' : ''
-          }`}
-          draggable={false}
-        />
+            {/* Layer 5: Ruveru & Tico standing BEHIND the counter & register */}
+            <img
+              src={ASSET_PATHS.spriteRuveru}
+              alt="ルヴェル"
+              referrerPolicy="no-referrer"
+              className="pixel-art absolute left-[24%] bottom-[31%] w-[60px] h-auto object-contain select-none pointer-events-none transition-[filter] duration-1000 z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)]"
+              style={{ filter: atmosphere.spriteFilter }}
+              draggable={false}
+            />
+            <img
+              src={ASSET_PATHS.spriteMugi}
+              alt="店主ティコ"
+              referrerPolicy="no-referrer"
+              className={`pixel-art absolute left-[45%] bottom-[31%] w-[86px] h-auto object-contain select-none pointer-events-none transition-[filter] duration-1000 z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)] ${
+                visit?.phase === 'bought' ? 'animate-mugi-happy' : ''
+              }`}
+              style={{ filter: atmosphere.spriteFilter }}
+              draggable={false}
+            />
 
-        {/* Layer 8: Counter & Cash Register Foreground Overlay (clips lower bodies naturally behind the counter!) */}
-        <img
-          src={ASSET_PATHS.shopCounterFg}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          className="pixel-art absolute inset-0 w-full h-full object-cover object-center block select-none pointer-events-none transition-[filter] duration-1000 z-[8]"
-          style={{
-            filter: isNight
-              ? 'brightness(0.55) saturate(0.85) hue-rotate(-12deg)'
-              : isEvening
-                ? 'sepia(0.22) saturate(1.15) brightness(0.92)'
-                : 'none',
-          }}
-          draggable={false}
-        />
+            {/* Layer 8: Counter & Cash Register Foreground Overlay (clips lower bodies naturally behind the counter!) */}
+            <img
+              src={ASSET_PATHS.shopCounterFg}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pixel-art absolute inset-0 w-full h-full object-cover object-[18%_center] block select-none pointer-events-none transition-[filter] duration-1000 z-[8]"
+              style={{ filter: atmosphere.bgFilter }}
+              draggable={false}
+            />
 
-        <div
-          className="absolute inset-0 bg-[radial-gradient(ellipse_at_45%_40%,transparent_42%,rgba(26,10,3,0.46)_100%)] pointer-events-none z-[9]"
-          aria-hidden="true"
-        />
+            {/* Layer 8.5: Window exterior sky tint overlay */}
+            <div
+              className="absolute left-0 top-[14%] w-[15%] h-[50%] pointer-events-none transition-all duration-1000 z-[9]"
+              style={{
+                background: atmosphere.windowTint,
+                mixBlendMode: atmosphere.windowBlend,
+                filter: 'blur(2px)',
+              }}
+              aria-hidden="true"
+            />
 
-        {/* LEFT HALF: Cozy Counter Scene + Live Information Ticker Window */}
-        <div
-          className="relative z-10 h-full min-w-0 flex flex-col justify-between overflow-hidden cursor-pointer"
-          data-testid="shop-counter-scene"
-          title={state.isRunning ? 'タップで停止' : 'タップで進行'}
-          onClick={(e) => {
-            if ((e.target as HTMLElement).closest('button')) return;
-            if (!state.isRunning) {
-              setShowItemInspector(false);
-            }
-            onToggleProceed();
-          }}
-        >
-          {/* Upper Shop Floor (Mugi & Customers) */}
-          <div className="relative flex-1 min-h-0 overflow-hidden">
+            {/* Layer 9: Slanted sunbeam / moonbeam through the left window */}
+            <div
+              className="absolute inset-0 pointer-events-none animate-window-beam transition-all duration-1000 z-[9]"
+              style={{
+                clipPath: atmosphere.beamClipPath,
+                background: atmosphere.beamBackground,
+                mixBlendMode: 'screen',
+                filter: 'blur(3px)',
+              }}
+              aria-hidden="true"
+            />
+
+            {/* Layer 9: Interior ambient color wash */}
+            <div
+              className="absolute inset-0 pointer-events-none transition-all duration-1000 z-[9]"
+              style={{ background: atmosphere.ambientWash }}
+              aria-hidden="true"
+            />
+
+            {/* Layer 9: Two ceiling lanterns warm flickering glow */}
+            <div
+              className="absolute left-[45%] top-[17%] w-[125px] h-[125px] rounded-full pointer-events-none animate-lantern-flicker transition-opacity duration-1000 z-[9]"
+              style={{
+                opacity: atmosphere.lanternOpacity,
+                mixBlendMode: 'screen',
+                background:
+                  'radial-gradient(circle, rgba(255, 224, 140, 0.85) 0%, rgba(255, 166, 62, 0.42) 38%, rgba(255, 120, 30, 0) 72%)',
+              }}
+              aria-hidden="true"
+            />
+            <div
+              className="absolute left-[60%] top-[25%] w-[135px] h-[135px] rounded-full pointer-events-none animate-lantern-flicker transition-opacity duration-1000 z-[9]"
+              style={{
+                opacity: atmosphere.lanternOpacity,
+                animationDelay: '1.4s',
+                mixBlendMode: 'screen',
+                background:
+                  'radial-gradient(circle, rgba(255, 224, 140, 0.85) 0%, rgba(255, 166, 62, 0.42) 38%, rgba(255, 120, 30, 0) 72%)',
+              }}
+              aria-hidden="true"
+            />
+
+            {/* Layer 9.5: Time-of-day vignette */}
+            <div
+              className="absolute inset-0 pointer-events-none transition-all duration-1000 z-[9]"
+              style={{ background: atmosphere.vignette }}
+              aria-hidden="true"
+            />
+
             {/* Clickable hotspot over Ruveru sprite to open Special/Ruveru settings */}
             <button
               type="button"
@@ -827,15 +1317,28 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               }}
               title="ルヴェルの設定・自動仕入れ画面を開く"
               aria-label="ルヴェルの設定画面を開く"
-              className="absolute left-[41%] bottom-[24%] w-[74px] h-[96px] z-20 cursor-pointer bg-transparent border-0 p-0 rounded-md hover:bg-amber-200/10 focus-visible:outline-2 focus-visible:outline-amber-300"
+              className="absolute left-[23%] bottom-[38%] w-[62px] h-[78px] z-20 cursor-pointer bg-transparent border-0 p-0 rounded-md hover:bg-amber-200/10 focus-visible:outline-2 focus-visible:outline-amber-300"
             />
+
+            {/* Clickable hotspot over Tico sprite to open Processing (Alchemy) screen */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenPanel('process');
+              }}
+              title="ティコの加工画面を開く"
+              aria-label="ティコの加工画面を開く"
+              className="absolute left-[44%] bottom-[38%] w-[82px] h-[82px] z-20 cursor-pointer bg-transparent border-0 p-0 rounded-md hover:bg-amber-200/10 focus-visible:outline-2 focus-visible:outline-amber-300"
+            />
+
             {/* Active Expedition Status Badges if explorers are out */}
             {activeStatusTags.length > 0 && (
-              <div className="absolute top-2 left-2 z-20 flex flex-col gap-1">
+              <div className="absolute top-1.5 left-1.5 z-20 flex flex-col gap-1 max-w-[92%]">
                 {activeStatusTags.map((tag) => (
                   <span
                     key={tag}
-                    className="px-2 py-0.5 rounded bg-[#241006]/85 border border-amber-300/60 text-amber-200 text-[12px] font-bold shadow"
+                    className="px-1.5 py-0.5 rounded bg-[#241006]/85 border border-amber-300/60 text-amber-200 text-[11px] font-bold shadow truncate"
                   >
                     🧭 {tag}
                   </span>
@@ -843,9 +1346,38 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               </div>
             )}
 
-            {/* Animated Visiting Customer (in front of counter) */}
+            {/* Clickable Goal Progress Badge (opens goal info view; meetings happen only at month-end) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenGoalInfo();
+              }}
+              title={
+                goalEval.allCompleted
+                  ? '全目標達成済み！タップで経営目標情報を確認'
+                  : goalEval.isCleared
+                    ? '目標達成済み！毎月末（30日終了時）の経営会議でまとめて発表・報酬受取！'
+                    : `目標「${goalEval.currentGoal?.title}」の進捗を確認（月末会議で達成発表）`
+              }
+              className={`absolute bottom-1.5 left-1.5 z-20 px-2 py-0.5 rounded-full border text-[11px] font-extrabold shadow-md cursor-pointer flex items-center gap-1 transition-all hover:brightness-110 active:translate-y-[1px] max-w-[82%] ${
+                goalEval.isCleared
+                  ? 'bg-gradient-to-r from-[#fef08a] to-[#f59e0b] border-[#fffbeb] text-[#3b1c0a]'
+                  : 'bg-[#241006]/88 border-[#d6a449]/75 text-[#fde68a]'
+              }`}
+            >
+              <span className="truncate">
+                {goalEval.allCompleted
+                  ? '👑 全目標達成'
+                  : goalEval.isCleared
+                    ? '🎯 達成済(月末発表)'
+                    : `🎯 目標${goalEval.stageNumber}: ${goalEval.overallPct}%`}
+              </span>
+            </button>
+
+            {/* Animated Visiting Customer (in front of counter on sunlit wooden floor) */}
             <div
-              className={`absolute right-[8%] bottom-[2%] w-[32%] max-w-[126px] transition-all duration-700 ease-out pointer-events-none z-10 ${customerPosClass}`}
+              className={`absolute right-[6%] bottom-[3%] w-[34%] max-w-[108px] transition-all duration-700 ease-out pointer-events-none z-10 ${customerPosClass}`}
             >
               <img
                 src={ASSET_PATHS.spriteCustomer}
@@ -861,10 +1393,63 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               />
             </div>
 
+            {/* Ambient RPG Speech Bubbles above Tico & Ruveru (hidden while a customer is visiting or negotiating) */}
+            {!visit && !pendingOffer && (
+              <div
+                key={`${ambientSpeaker}-${ambientSpeaker === 'tico' ? currentDialogue.tico.slice(0, 10) : currentDialogue.ruveru.slice(0, 10)}`}
+                data-testid="mugi-comment"
+                className={`animate-bubble-pop pointer-events-none absolute z-20 max-w-[88%] ${
+                  activeStatusTags.length > 0 ? 'top-[22%]' : 'top-[7%]'
+                } ${ambientSpeaker === 'tico' ? 'right-[3%]' : 'left-[3%]'}`}
+              >
+                <div
+                  className={`relative px-2 py-1.5 rounded-[10px] border-2 shadow-lg flex items-start gap-1.5 leading-snug ${
+                    ambientSpeaker === 'tico'
+                      ? 'bg-[#fcf5ff]/95 border-[#6e3a7c] text-[#3a1647]'
+                      : 'bg-[#f2f7ff]/95 border-[#1e4b85] text-[#142742]'
+                  }`}
+                >
+                  <img
+                    src={
+                      ambientSpeaker === 'tico'
+                        ? ASSET_PATHS.ticoExpressions[currentDialogue.ticoMood]
+                        : ASSET_PATHS.ruveruExpressions[currentDialogue.ruveruMood]
+                    }
+                    alt={ambientSpeaker === 'tico' ? 'ティコ' : 'ルヴェル'}
+                    className={`pixel-art w-7 h-7 rounded-[4px] border object-contain shrink-0 bg-white/80 ${
+                      ambientSpeaker === 'tico' ? 'border-[#6e3a7c]/60' : 'border-[#1e4b85]/60'
+                    }`}
+                    draggable={false}
+                  />
+                  <div className="min-w-0">
+                    <div
+                      className={`text-[10px] font-black leading-none mb-0.5 ${
+                        ambientSpeaker === 'tico' ? 'text-[#6a2182]' : 'text-[#1e4b85]'
+                      }`}
+                    >
+                      {ambientSpeaker === 'tico' ? 'ティコ' : 'ルヴェル'}
+                    </div>
+                    <p className="m-0 text-[12px] font-bold leading-snug">
+                      {ambientSpeaker === 'tico' ? currentDialogue.tico : currentDialogue.ruveru}
+                    </p>
+                  </div>
+                  {/* Speech bubble pointer triangle */}
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -bottom-[7px] w-3 h-3 rotate-45 border-r-2 border-b-2 ${
+                      ambientSpeaker === 'tico'
+                        ? 'right-[28%] bg-[#fcf5ff] border-[#6e3a7c]'
+                        : 'left-[28%] bg-[#f2f7ff] border-[#1e4b85]'
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Mugi Dynamic Dialogue Bubble */}
             {visit?.mugiLine && (
               <div
-                className="parchment-box absolute top-[8%] left-[4%] z-20 max-w-[74%] px-3 py-1.5 rounded-[10px] text-[15px] font-bold text-[#2c1509] leading-tight shadow-lg"
+                className="parchment-box absolute top-[12%] left-[4%] z-20 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
                 role="status"
               >
                 {visit.mugiLine}
@@ -874,10 +1459,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             {/* Customer Dynamic Dialogue Bubble */}
             {visit?.customerLine && (
               <div
-                className="parchment-box absolute top-[26%] right-[4%] z-20 max-w-[74%] px-3 py-1.5 rounded-[10px] text-[15px] font-bold text-[#2c1509] leading-tight shadow-lg"
+                className="parchment-box absolute top-[28%] right-[4%] z-20 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
                 role="status"
               >
-                <span className="text-[12px] text-[#7c3d0c] mr-1">
+                <span className="text-[11px] text-[#7c3d0c] mr-1">
                   {visit.isWealthy ? `富裕${visit.customerType}` : visit.customerType}
                 </span>
                 {visit.customerLine}
@@ -888,7 +1473,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             {visit?.phase === 'bought' && visit.earnedGold && (
               <div
                 key={visit.id}
-                className="animate-gold-float absolute left-[38%] top-[16%] z-30 px-3 py-0.5 rounded-full bg-amber-300/95 border-2 border-[#4a2410] text-[19px] font-extrabold text-[#2c1509] tabular-nums shadow-md pointer-events-none"
+                className="animate-gold-float absolute left-[30%] top-[18%] z-30 px-2.5 py-0.5 rounded-full bg-amber-300/95 border-2 border-[#4a2410] text-[17px] font-extrabold text-[#2c1509] tabular-nums shadow-md pointer-events-none"
               >
                 +{visit.earnedGold.toLocaleString()} G
               </div>
@@ -896,8 +1481,8 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
             {/* Manual Price Negotiation Overlay */}
             {pendingOffer && (
-              <div className="parchment-box absolute inset-x-2 bottom-2 z-30 p-2 rounded-[8px] flex flex-col gap-1.5 shadow-xl">
-                <div className="flex items-center justify-between text-[14.5px] font-bold text-[#2c1509]">
+              <div className="parchment-box absolute inset-x-1.5 bottom-1.5 z-30 p-2 rounded-[8px] flex flex-col gap-1.5 shadow-xl">
+                <div className="flex items-center justify-between gap-1 text-[13px] font-bold text-[#2c1509]">
                   <span className="truncate">
                     {pendingOffer.cart.length === 1
                       ? `${pendingOffer.cart[0].itemName}×${pendingOffer.cart[0].qty}`
@@ -907,11 +1492,11 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     提示 {pendingOffer.offerTotal.toLocaleString()}G ({pendingOffer.stage}/4)
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1">
                   <button
                     type="button"
                     onClick={onAcceptOffer}
-                    className="parchment-pill-btn is-active py-1 px-1 text-[14px] font-bold cursor-pointer"
+                    className="parchment-pill-btn is-active py-1 px-1 text-[13px] font-bold cursor-pointer"
                   >
                     売る
                   </button>
@@ -919,14 +1504,14 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     type="button"
                     disabled={pendingOffer.stage >= 4}
                     onClick={onNegotiateOffer}
-                    className="parchment-pill-btn py-1 px-1 text-[13px] font-bold cursor-pointer disabled:opacity-50"
+                    className="parchment-pill-btn py-1 px-1 text-[11.5px] font-bold cursor-pointer disabled:opacity-50"
                   >
                     交渉(HP-{getNegotiationHpCost(pendingOffer.totalQty, pendingOffer.offerTotal)})
                   </button>
                   <button
                     type="button"
                     onClick={onDeclineOffer}
-                    className="parchment-pill-btn py-1 px-1 text-[14px] font-bold text-[#8c1d18] cursor-pointer"
+                    className="parchment-pill-btn py-1 px-1 text-[13px] font-bold text-[#8c1d18] cursor-pointer"
                   >
                     断る
                   </button>
@@ -935,423 +1520,620 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             )}
           </div>
 
-          {/* Bottom-Left: Tico & Ruveru Dynamic Expression Comedy Dialogue Box */}
-          <div
-            className="parchment-box relative z-20 mx-1.5 mb-1 px-2 py-1.5 rounded-[7px] h-[172px] shrink-0 flex items-stretch gap-1.5 text-left shadow-lg overflow-hidden"
-            aria-label="ティコとルヴェルの掛け合い"
-            data-testid="mugi-comment"
-          >
-            <div className="flex flex-col items-center justify-center gap-1 shrink-0">
-              <div className="pixel-frame w-[76px] h-[76px] rounded-[6px] overflow-hidden bg-gradient-to-b from-[#3b2048] to-[#1e1026] flex items-end justify-center p-0.5">
-                <img
-                  src={ASSET_PATHS.ticoExpressions[currentDialogue.ticoMood]}
-                  alt="店主ティコ"
-                  className="pixel-art w-full h-full object-contain block select-none"
-                  draggable={false}
-                />
-              </div>
-              <span className="px-1.5 py-[2px] rounded bg-[#4a1c5c] text-[#fdf3df] text-[11px] font-bold leading-none whitespace-nowrap">
-                店主 ティコ
-              </span>
-            </div>
-
-            <div className="flex-1 min-w-0 h-full flex flex-col gap-1.5">
-              <div className="flex-1 rounded-[5px] bg-white/65 border border-[#6e3a7c]/30 px-2.5 py-1 text-[14.5px] font-bold leading-snug text-[#3a1647] flex items-center overflow-y-auto">
-                <p className="m-0">
-                  <span className="text-[#6a2182] mr-1">ティコ:</span>
-                  {currentDialogue.tico}
-                </p>
-              </div>
-              <div className="flex-1 rounded-[5px] bg-[#1e3a5f]/12 border border-[#1e3a5f]/35 px-2.5 py-1 text-[14.5px] font-extrabold leading-snug text-[#142742] flex items-center overflow-y-auto">
-                <p className="m-0">
-                  <span className="text-[#1e4b85] mr-1">ルヴェル:</span>
-                  {currentDialogue.ruveru}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenPanel('special');
-              }}
-              title="ルヴェルの設定・自動仕入れ画面を開く"
-              aria-label="ルヴェルの設定画面を開く"
-              className="flex flex-col items-center justify-center gap-1 shrink-0 cursor-pointer bg-transparent border-0 p-0 hover:brightness-110 transition-all"
-            >
-              <div className="pixel-frame w-[76px] h-[76px] rounded-[6px] overflow-hidden bg-gradient-to-b from-[#1e3050] to-[#101a2e] flex items-end justify-center p-0.5">
-                <img
-                  src={ASSET_PATHS.ruveruExpressions[currentDialogue.ruveruMood]}
-                  alt="ルヴェル"
-                  className="pixel-art w-full h-full object-contain block select-none"
-                  draggable={false}
-                />
-              </div>
-              <span className="px-1.5 py-[2px] rounded bg-[#1d3b66] text-[#fdf3df] text-[11px] font-bold leading-none whitespace-nowrap">
-                ルヴェル
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* RIGHT HALF: Pixel-Art Wooden Display Shelf + Bottom Panel (Live Log / Item Inspector) */}
-        <div className="relative z-10 h-full min-w-0 p-1 pl-1 flex flex-col gap-1">
-          <div className="wood-shelf-cabinet flex-1 min-h-0 flex flex-col">
+          {/* RIGHT: Expanded Pixel-Art Wooden Display Shelf (64% width) */}
+          <div className="wood-shelf-cabinet h-full min-w-0 min-h-0 flex flex-col">
             <div className="wood-shelf-body flex-1 min-h-0">
               <div
-                className="grid grid-cols-2 grid-rows-5 grid-flow-col h-full p-[4px] gap-x-[10px] gap-y-[4px]"
+                className="grid grid-cols-2 grid-rows-5 grid-flow-col h-full p-[2px] gap-x-[8px] gap-y-[2px]"
                 role="listbox"
                 aria-label="商品棚"
               >
-              {state.shelfSlots.map((itemId, slotIdx) => {
-                const isUnlocked = slotIdx < state.shelfCount;
-                const isSelected = slotIdx === state.selectedShelfIndex;
+                {state.shelfSlots.map((itemId, slotIdx) => {
+                  const isUnlocked = slotIdx < state.shelfCount;
+                  const isSelected = slotIdx === state.selectedShelfIndex;
 
-                if (!isUnlocked) {
+                  if (!isUnlocked) {
+                    return (
+                      <button
+                        key={slotIdx}
+                        type="button"
+                        onClick={() => onOpenPanel('outing')}
+                        className="wood-shelf-slot is-locked w-full h-full px-2 flex items-center justify-center text-[14.5px] font-bold text-amber-100/85 cursor-pointer hover:brightness-110"
+                      >
+                        <span className="px-2.5 py-0.5 rounded bg-[#231005]/75 border border-[#754723]/60 truncate">
+                          🔒 棚{slotIdx + 1}（大工）
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  if (itemId === null || !SPEC_ITEM_MAP[itemId]) {
+                    return (
+                      <button
+                        key={slotIdx}
+                        type="button"
+                        onClick={() => {
+                          if (state.selectedShelfIndex === slotIdx) {
+                            onOpenWarehouseForSlot(slotIdx);
+                          } else {
+                            onSelectShelf(slotIdx);
+                          }
+                        }}
+                        className={`wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center text-[13.5px] font-bold text-amber-100 cursor-pointer ${
+                          isSelected ? 'is-selected' : ''
+                        }`}
+                      >
+                        <span className="px-2.5 py-0.5 rounded bg-[#2a1306]/72 border border-amber-200/40">
+                          ＋ 棚{slotIdx + 1}に並べる
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+                  const stock = state.inventory[itemId] ?? 0;
+                  const sold = state.soldCounts[itemId] ?? 0;
+                  const isOutOfStock = stock === 0;
+                  const saleEffect = shelfSales.find((s) => s.itemId === itemId) ?? null;
+                  const shelfDaysLeft = !isOutOfStock
+                    ? getShortestDaysLeft(state.inventoryBatches, itemId, stock)
+                    : null;
+                  const shelfExp = !isOutOfStock ? formatExpiryStatus(itemId, shelfDaysLeft) : null;
+                  const shelfLots = !isOutOfStock
+                    ? getLotBreakdown(state.inventoryBatches, itemId, stock)
+                    : null;
+                  const isShelfDiscounted =
+                    !isOutOfStock && isItemDiscountedExpiring(state.inventoryBatches, itemId, stock);
+                  const showExpiryBadge = shelfExp !== null && shelfExp.tone !== 'none';
+                  const displayPrice = isShelfDiscounted
+                    ? Math.max(1, Math.round(def.price * 0.85))
+                    : def.price;
+                  const shelfBadgeText =
+                    shelfExp && shelfLots
+                      ? shelfExp.tone === 'today'
+                        ? `当日`
+                        : isShelfDiscounted
+                          ? shelfLots.hasMultipleLots
+                            ? `見切${shelfLots.urgentQty}`
+                            : '見切'
+                          : shelfLots.hasMultipleLots && shelfLots.soonQty > 0
+                            ? `残2×${shelfLots.soonQty}`
+                            : shelfExp.shortText
+                      : '';
+
                   return (
                     <button
                       key={slotIdx}
                       type="button"
-                      onClick={() => onOpenPanel('outing')}
-                      className="wood-shelf-slot is-locked w-full h-full px-1.5 flex items-center justify-center text-[14.5px] font-bold text-amber-100/85 cursor-pointer hover:brightness-110"
-                    >
-                      <span className="px-2 py-0.5 rounded bg-[#231005]/75 border border-[#754723]/60 truncate">
-                        🔒 棚{slotIdx + 1}（大工）
-                      </span>
-                    </button>
-                  );
-                }
-
-                if (itemId === null || !SPEC_ITEM_MAP[itemId]) {
-                  return (
-                    <button
-                      key={slotIdx}
-                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
                       onClick={() => {
-                        if (showItemInspector && state.selectedShelfIndex === slotIdx) {
+                        if (state.selectedShelfIndex === slotIdx) {
                           onOpenWarehouseForSlot(slotIdx);
                         } else {
                           onSelectShelf(slotIdx);
-                          setShowItemInspector(true);
                         }
                       }}
-                      className={`wood-shelf-slot is-empty w-full h-full px-1.5 flex items-center justify-center text-[13px] font-bold text-amber-100 cursor-pointer ${
+                      className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 ${
                         isSelected ? 'is-selected' : ''
-                      }`}
+                      } ${saleEffect ? 'animate-shelf-sold-flash z-20' : ''}`}
                     >
-                      <span className="px-2 py-0.5 rounded bg-[#2a1306]/72 border border-amber-200/40">
-                        ＋ 棚{slotIdx + 1}に並べる
-                      </span>
-                    </button>
-                  );
-                }
-
-                const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
-                const stock = state.inventory[itemId] ?? 0;
-                const sold = state.soldCounts[itemId] ?? 0;
-                const isOutOfStock = stock === 0;
-                const saleEffect = shelfSales.find((s) => s.itemId === itemId) ?? null;
-
-                return (
-                  <button
-                    key={slotIdx}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onClick={() => {
-                      if (showItemInspector && state.selectedShelfIndex === slotIdx) {
-                        onOpenWarehouseForSlot(slotIdx);
-                      } else {
-                        onSelectShelf(slotIdx);
-                        setShowItemInspector(true);
-                      }
-                    }}
-                    className={`wood-shelf-slot w-full h-full px-1.5 pt-0.5 pb-1.5 flex items-end justify-center gap-1.5 text-left cursor-pointer min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                      isSelected ? 'is-selected' : ''
-                    } ${saleEffect ? 'animate-shelf-sold-flash z-20' : ''}`}
-                  >
-                    {/* Floating -N個 +XXG badge when this shelf sells */}
-                    {saleEffect && (
-                      <span
-                        key={saleEffect.effectId}
-                        className="animate-shelf-badge-float pointer-events-none absolute -top-2.5 right-1 z-30 px-1.5 py-0.5 rounded-full bg-amber-300 border border-[#3d1c0b] text-[#2c1509] text-[11px] font-extrabold tabular-nums leading-none shadow-md whitespace-nowrap"
-                        aria-hidden="true"
-                      >
-                        -{saleEffect.qty}個 +{saleEffect.subtotal.toLocaleString()}G
-                      </span>
-                    )}
-
-                    {/* Item Sprite seated on the 3D wooden shelf deck */}
-                    <div className="relative w-[52px] h-[52px] flex items-center justify-center shrink-0">
-                      <span
-                        className="absolute bottom-[1px] w-10 h-[5px] rounded-full bg-black/65 blur-[1px]"
-                        aria-hidden="true"
-                      />
-                      <img
-                        src={def.icon}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className={`pixel-art w-[48px] h-[48px] object-contain select-none shelf-item-shadow relative z-10 ${
-                          isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
-                        }`}
-                        draggable={false}
-                      />
-                      {/* Ghost copy gently lifting & fading off the shelf on sale */}
+                      {/* Floating -N個 +XXG badge when this shelf sells */}
                       {saleEffect && (
+                        <span
+                          key={saleEffect.effectId}
+                          className="animate-shelf-badge-float pointer-events-none absolute -top-2.5 right-1 z-30 px-1.5 py-0.5 rounded-full bg-amber-300 border border-[#3d1c0b] text-[#2c1509] text-[11px] font-extrabold tabular-nums leading-none shadow-md whitespace-nowrap"
+                          aria-hidden="true"
+                        >
+                          -{saleEffect.qty}個 +{saleEffect.subtotal.toLocaleString()}G
+                        </span>
+                      )}
+
+                      {/* Item Sprite seated on the 3D wooden shelf deck */}
+                      <div className="relative w-[52px] h-[52px] flex items-center justify-center shrink-0">
+                        <span
+                          className="absolute bottom-[1px] w-10 h-[5px] rounded-full bg-black/65 blur-[1px]"
+                          aria-hidden="true"
+                        />
                         <img
-                          key={`ghost-${saleEffect.effectId}`}
                           src={def.icon}
                           alt=""
                           referrerPolicy="no-referrer"
-                          className="pixel-art animate-shelf-item-lift pointer-events-none w-[48px] h-[48px] object-contain select-none absolute inset-0 m-auto z-30"
-                          aria-hidden="true"
+                          className={`item-pixel w-[48px] h-[48px] object-contain select-none shelf-item-shadow relative z-10 ${
+                            isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
+                          }`}
                           draggable={false}
                         />
-                      )}
-                      {isSelected && (
-                        <span
-                          className="absolute -top-0.5 -left-1 text-[13px] leading-none text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] z-20"
-                          aria-hidden="true"
-                        >
-                          ▶
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Large Readable Stylish Price Plaque (no overflow) */}
-                    <div className="wood-price-tag flex-1 min-w-0 h-[88%] px-2 py-1 flex flex-col justify-center gap-1 overflow-hidden self-center">
-                      <div className="flex items-center justify-between gap-1 min-w-0">
-                        <span className="text-[17.5px] font-black tracking-tight leading-none truncate text-[#241005]">
-                          {def.name}
-                        </span>
-                        <span className="text-[16.5px] font-black tabular-nums leading-none text-[#8f3f06] shrink-0">
-                          {def.price}G
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1 text-[13.5px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
-                        {isOutOfStock ? (
-                          <span className="bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[12px] font-extrabold leading-none">
-                            売切
-                          </span>
-                        ) : (
-                          <span>在庫{stock}</span>
+                        {/* Ghost copy gently lifting & fading off the shelf on sale */}
+                        {saleEffect && (
+                          <img
+                            key={`ghost-${saleEffect.effectId}`}
+                            src={def.icon}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="item-pixel animate-shelf-item-lift pointer-events-none w-[48px] h-[48px] object-contain select-none absolute inset-0 m-auto z-30"
+                            aria-hidden="true"
+                            draggable={false}
+                          />
                         )}
-                        <span>販売{sold}</span>
-                        <span className="text-[#8a4510]">需要{def.demand}</span>
+                        {isSelected && (
+                          <span
+                            className="absolute -top-0.5 -left-1 text-[13px] leading-none text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] z-20"
+                            aria-hidden="true"
+                          >
+                            ▶
+                          </span>
+                        )}
+                        {showExpiryBadge && shelfExp && (
+                          <span
+                            className={`absolute -top-1 -right-1.5 px-1 py-[1px] rounded-[3px] text-[9.5px] font-black leading-none text-white shadow-sm border border-white/60 z-20 whitespace-nowrap ${
+                              shelfExp.tone === 'today' || shelfExp.tone === 'urgent'
+                                ? 'bg-[#dc2626]'
+                                : shelfExp.tone === 'soon'
+                                  ? 'bg-[#ea580c]'
+                                  : 'bg-[#2563eb]'
+                            }`}
+                            title={getBatchBreakdownText(state.inventoryBatches, itemId, stock) || shelfExp.text}
+                          >
+                            {shelfBadgeText}
+                          </span>
+                        )}
                       </div>
-                    </div>
-                  </button>
-                );
-              })}
+
+                      {/* Spacious Readable Price Plaque */}
+                      <div className="wood-price-tag flex-1 min-w-0 h-[92%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <span className="text-[17px] font-black tracking-tight leading-none truncate text-[#241005]">
+                            {def.name}
+                          </span>
+                          <span className={`text-[16.5px] font-black tabular-nums leading-none shrink-0 ${isShelfDiscounted ? 'text-[#b91c1c]' : 'text-[#8f3f06]'}`}>
+                            {displayPrice}G
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[13px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                          {isOutOfStock ? (
+                            <span className="bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[12px] font-extrabold leading-none">
+                              売切
+                            </span>
+                          ) : (
+                            <span>在庫{stock}</span>
+                          )}
+                          <span>販売{sold}</span>
+                          <span className="text-[#8a4510]">需要{def.demand}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
+        </div>
 
-          {/* Bottom-Right Dynamic Panel: Item Inspector (on shelf tap) OR Live Activity Log (default & when running) */}
-          {showItemInspector ? (
-            <div
-              className="parchment-box rounded-[7px] px-3 py-1.5 h-[116px] shrink-0 flex flex-col justify-start gap-1 text-[#2c1509] overflow-hidden"
-              data-testid="item-description"
-            >
-              {selectedDef ? (
-                <>
-                  <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[15.5px] font-extrabold leading-none truncate">
-                        {selectedDef.name}
+        {/* 2B. UNIFIED FULL-WIDTH BOTTOM WINDOW: Ornate Item Inspector (63%) + Live Shop Log (37%) */}
+        <div
+          className="rpg-info-window relative z-20 px-3.5 py-2 h-[222px] shrink-0 grid grid-cols-[minmax(0,63fr)_minmax(0,37fr)] gap-3 text-left overflow-hidden"
+          aria-label="商品情報とログウィンドウ"
+        >
+          {/* Decorative Brass Corner Ornaments */}
+          <span className="rpg-info-corner top-[5px] left-[5px]" aria-hidden="true" />
+          <span className="rpg-info-corner top-[5px] right-[5px]" aria-hidden="true" />
+          <span className="rpg-info-corner bottom-[5px] left-[5px]" aria-hidden="true" />
+          <span className="rpg-info-corner bottom-[5px] right-[5px]" aria-hidden="true" />
+
+          {/* Left Side (63%): Always-visible Selected Shelf Item Detail Panel (Sample C: Encyclopedia Card) */}
+          <div
+            className="min-w-0 h-full flex flex-col justify-between overflow-hidden"
+            data-testid="item-description"
+          >
+            {selectedDef ? (
+              <div className="h-full flex flex-col justify-between gap-1.5 min-w-0 overflow-hidden">
+                {/* Clickable Upper Info Area toggles 1/2 ⇄ 2/2 */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={toggleInspectorPage}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleInspectorPage();
+                    }
+                  }}
+                  title="タップで 1/2・2/2 ページ切替"
+                  className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 rounded-[7px] hover:bg-[#f6e8cc]/35 transition-colors cursor-pointer overflow-hidden text-[#2c1509]"
+                >
+                  {/* Header: 46px Icon Pedestal + Title/Price & Category/Expiry/Processable Row + Page Toggle Pill */}
+                  <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+                    <div className="rpg-item-pedestal relative w-[46px] h-[46px] shrink-0 flex items-center justify-center p-0.5">
+                      <img
+                        src={selectedDef.icon}
+                        alt={selectedDef.name}
+                        className={`item-pixel w-[36px] h-[36px] object-contain select-none shelf-item-shadow ${
+                          selectedStock === 0 ? 'opacity-40 grayscale-[55%]' : ''
+                        }`}
+                        draggable={false}
+                      />
+                      <span className="absolute -top-1 -left-1 px-1 py-[1px] rounded bg-[#4a2410] border border-[#e2aa3b] text-[#fde68a] text-[9.5px] font-black leading-none shadow">
+                        R{selectedRank}
                       </span>
-                      <span className="text-[15px] font-extrabold text-[#7c3d0c] tabular-nums shrink-0 leading-none">
-                        {selectedDef.price}G
-                      </span>
-                      <span className="text-[13.5px] font-bold text-[#6e4526] shrink-0 leading-none">
-                        [{selectedDef.category}/{selectedDef.tier}]
-                      </span>
-                      {getItemUseEffect(selectedDef) && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-700/90 text-white text-[11.5px] font-bold leading-none shrink-0">
-                          使用可
+                      {selectedStock === 0 && (
+                        <span className="absolute -bottom-1 px-1 py-[1px] rounded bg-[#a8241c] text-white text-[8.5px] font-black leading-none shadow">
+                          売切
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {getItemUseEffect(selectedDef) && (state.inventory[selectedDef.id] ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onUseItem(selectedDef.id)}
-                          title={getItemUseEffect(selectedDef)?.description}
-                          className="parchment-pill-btn is-active px-2 py-1 text-[12.5px] font-bold leading-none text-[#14532d] cursor-pointer"
-                        >
-                          使う
-                        </button>
-                      )}
-                      {selectedDef.processingOutputId !== null && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenProcessForItem(selectedDef.id)}
-                          className="parchment-pill-btn is-active px-2 py-1 text-[12.5px] font-bold leading-none cursor-pointer"
-                        >
-                          ⚗️ 加工
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
-                        className="parchment-pill-btn px-2 py-1 text-[12.5px] font-bold leading-none cursor-pointer"
-                      >
-                        入替
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFromShelf(state.selectedShelfIndex)}
-                        className="parchment-pill-btn px-2 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer"
-                      >
-                        外す
-                      </button>
-                      {(state.inventory[selectedDef.id] ?? 0) > 0 && !confirmDiscardShelf && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDiscardShelf(true)}
-                          className="parchment-pill-btn px-2 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer"
-                          title="在庫を捨てる"
-                        >
-                          捨てる
-                        </button>
-                      )}
-                      {confirmDiscardShelf && (state.inventory[selectedDef.id] ?? 0) > 0 && (
-                        <div className="flex items-center gap-1 bg-[#fff1f0] border border-[#c2410c] rounded px-1.5 py-0.5">
-                          <span className="text-[11px] font-bold text-[#7f1d1d]">捨:</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDiscardItem(selectedDef.id, 1);
-                              if ((state.inventory[selectedDef.id] ?? 0) <= 1) setConfirmDiscardShelf(false);
-                            }}
-                            className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-bold text-[#8c1d18] cursor-pointer leading-none"
-                          >
-                            1個
-                          </button>
-                          {(state.inventory[selectedDef.id] ?? 0) >= 10 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onDiscardItem(selectedDef.id, 10);
-                                if ((state.inventory[selectedDef.id] ?? 0) <= 10) setConfirmDiscardShelf(false);
-                              }}
-                              className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-bold text-[#8c1d18] cursor-pointer leading-none"
-                            >
-                              10個
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDiscardItem(selectedDef.id, 'all');
-                              setConfirmDiscardShelf(false);
-                            }}
-                            className="parchment-pill-btn px-1.5 py-0.5 text-[11px] font-extrabold text-[#8c1d18] cursor-pointer leading-none"
-                          >
-                            全部
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDiscardShelf(false)}
-                            className="parchment-pill-btn px-1 py-0.5 text-[11px] font-bold cursor-pointer leading-none"
-                          >
-                            戻
-                          </button>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmDiscardShelf(false);
-                          setShowItemInspector(false);
-                        }}
-                        className="parchment-pill-btn px-1.5 py-1 text-[12.5px] font-bold leading-none cursor-pointer"
-                        title="ログ表示へ戻す"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </div>
 
-                  {/* Fixed Single-Line Detailed Status Row + Per-Item Auto-Restock Toggle */}
-                  <div className="flex items-center justify-between gap-2 text-[13px] font-bold leading-tight text-[#5a3316] whitespace-nowrap overflow-hidden shrink-0">
-                    <div className="flex items-center gap-2 min-w-0 truncate">
-                      <span>需要:<strong className="text-[#8a4510]">{selectedDef.demand}</strong></span>
-                      <span>販売:<strong className="text-[#2c1509] tabular-nums">{selectedSold}個</strong></span>
-                      <span>
-                        薬{selectedDef.attrs.medicine}/食{selectedDef.attrs.food}/生{selectedDef.attrs.life}/名{selectedDef.attrs.specialty}
-                      </span>
-                      {selectedDef.processingOutputId !== null ? (
-                        <span className="truncate">
-                          →<strong className="text-[#2c1509]">{SPEC_ITEM_MAP[selectedDef.processingOutputId]?.name ?? '—'}</strong>
+                    <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
+                      <div className="flex items-baseline justify-between gap-2 min-w-0">
+                        <span className="text-[21px] font-black leading-none truncate text-[#241005]">
+                          {selectedDef.name}
                         </span>
-                      ) : (
-                        <span className="text-[#7c5333]">加工不可</span>
-                      )}
-                    </div>
-                    {(SPEC_MARKET_ITEMS.some((m) => m.itemId === selectedDef.id) ||
-                      (state.newspaperSubscribed && selectedDef.id === NEWSPAPER_ITEM_ID)) &&
-                      (() => {
-                        const itemLimit =
-                          (state.autoRestockItems?.[selectedDef.id] ?? true) === false
-                            ? 0
-                            : (state.autoRestockItemLimits?.[selectedDef.id] ?? state.autoRestockLimit);
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => onToggleItemAutoRestock(selectedDef.id)}
-                            title="タップで毎朝の自動仕入れ上限数を切り替え (OFF / 20 / 50 / 100 / 200)"
-                            className={`parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold leading-none cursor-pointer shrink-0 ${
-                              itemLimit > 0 ? 'is-active' : 'opacity-70'
+                        <span className="flex items-baseline gap-0.5 shrink-0 tabular-nums">
+                          <span className="text-[22px] font-black leading-none text-[#8f3f06]">
+                            {selectedDef.price.toLocaleString()}
+                          </span>
+                          <span className="text-[13px] font-extrabold text-[#7c3d0c]">G</span>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
+                        <span className="px-2 py-[2.5px] rounded-[5px] bg-[#efe0c1] border-[1.5px] border-[#9d7138] text-[#4a2410] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0">
+                          {selectedDef.category} / {selectedDef.tier}
+                        </span>
+
+                        {inspectorPage === 1 ? (
+                          <span
+                            className={`px-2 py-[2.5px] rounded-[5px] border-[1.5px] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 ${
+                              selectedExpiryInfo?.kind === 'none'
+                                ? 'bg-[#ece7dc] border-[#a89a84] text-[#5c4f3d]'
+                                : selectedExpiryInfo?.maxDays === 1
+                                  ? 'bg-[#fee2e2] border-[#dc2626] text-[#991b1b]'
+                                  : selectedExpiryInfo?.kind === 'use_by'
+                                    ? 'bg-[#dbeafe] border-[#2563eb] text-[#1e3a8a]'
+                                    : 'bg-[#e0f2fe] border-[#0284c7] text-[#075985]'
                             }`}
                           >
-                            自動仕入上限:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
-                          </button>
-                        );
-                      })()}
+                            {selectedExpiryInfo?.kind === 'none'
+                              ? '⏳ 期限なし'
+                              : selectedExpiryInfo?.maxDays === 1
+                                ? '⏳ 当日限り'
+                                : selectedExpiryInfo?.kind === 'use_by'
+                                  ? `⏳ 消費期限 ${selectedExpiryInfo.maxDays}日`
+                                  : `⏳ 賞味期限 ${selectedExpiryInfo?.maxDays}日`}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#fef3c7] border-[1.5px] border-[#d97706] text-[#78350f] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0 tabular-nums">
+                            在庫額 {(selectedStock * selectedDef.price).toLocaleString()}G
+                          </span>
+                        )}
+
+                        {selectedDef.processingOutputId !== null ? (
+                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#eef2ff] border-[1.5px] border-[#4f46e5] text-[#312e81] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0">
+                            ⚗ 加工可
+                          </span>
+                        ) : (
+                          <span className="px-2 py-[2.5px] rounded-[5px] bg-[#f1f5f9] border-[1.5px] border-[#94a3b8] text-[#64748b] text-[11.5px] font-black leading-none whitespace-nowrap shrink-0">
+                            ✕ 加工不可
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <span
+                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 ${
+                        inspectorPage === 2
+                          ? 'bg-gradient-to-b from-[#274a78] to-[#173052] border-[#d8a952] text-[#fef08a]'
+                          : 'bg-gradient-to-b from-[#fff9e8] to-[#edd29b] border-[#9c6a27] text-[#3f1d09]'
+                      }`}
+                    >
+                      {inspectorPage === 1 ? '📖 1/2 ステータス ▶' : '◀ 2/2 説明'}
+                    </span>
                   </div>
 
-                  <div className="text-[13.5px] font-bold leading-snug line-clamp-2 text-[#4a2410]">
-                    {selectedDef.description}
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center justify-between gap-2 text-[14.5px] font-bold h-full">
-                  <span className="truncate">空き棚です。商品を並べて販売しましょう！</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {state.selectedShelfIndex < state.shelfCount && (
+                  {inspectorPage === 1 ? (
+                    /* Page 1: Item description + world trivia (no hints, no icon) at large 18.5px up to 3 lines */
+                    <div className="rpg-lore-card flex-1 min-h-0 px-3 py-1.5 flex items-center overflow-hidden">
+                      <p className="m-0 text-[18.5px] font-bold leading-[1.36] text-[#241005] line-clamp-3">
+                        {formatItemDescription(selectedDef.description)}
+                        <span className="text-[#5c3314]">{selectedWorldTrivia}</span>
+                      </p>
+                    </div>
+                  ) : (
+                    /* Page 2: 4 Big KPI Tiles (basic expiration only, no today's sales) + 4 Equal Attribute Pills */
+                    <div className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 overflow-hidden">
+                      <div className="flex-1 min-h-0 grid grid-cols-[0.85fr_1fr_1fr_1.35fr] gap-1.5 tabular-nums">
+                        <div className="rounded-[7px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0">
+                          <span className="text-[11px] font-black text-[#6e4526] leading-none">需要</span>
+                          <span className="text-[19px] font-black text-[#9a3412] leading-tight">
+                            {selectedDef.demand}
+                          </span>
+                        </div>
+
+                        <div className="rounded-[7px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0">
+                          <span className="text-[11px] font-black text-[#6e4526] leading-none">累計販売</span>
+                          <span className="text-[19px] font-black text-[#241005] leading-tight">
+                            {selectedSold}
+                            <span className="text-[12.5px] font-black ml-[1px]">個</span>
+                          </span>
+                        </div>
+
+                        <div
+                          className={`rounded-[7px] border-[1.5px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0 ${
+                            selectedExpiryInfo?.kind === 'none'
+                              ? 'bg-[#f5f2eb] border-[#a89a84]'
+                              : selectedExpiryInfo?.maxDays === 1
+                                ? 'bg-[#fef2f2] border-[#dc2626]'
+                                : selectedExpiryInfo?.kind === 'use_by'
+                                  ? 'bg-[#eff6ff] border-[#3b82f6]'
+                                  : 'bg-[#f0f9ff] border-[#0284c7]'
+                          }`}
+                        >
+                          <span
+                            className={`text-[11px] font-black leading-none ${
+                              selectedExpiryInfo?.kind === 'none'
+                                ? 'text-[#5c4f3d]'
+                                : selectedExpiryInfo?.maxDays === 1
+                                  ? 'text-[#991b1b]'
+                                  : selectedExpiryInfo?.kind === 'use_by'
+                                    ? 'text-[#1e40af]'
+                                    : 'text-[#075985]'
+                            }`}
+                          >
+                            {selectedExpiryInfo?.kind === 'best_before' ? '賞味期限' : '消費期限'}
+                          </span>
+                          {selectedExpiryInfo?.kind === 'none' ? (
+                            <span className="text-[16px] font-black text-[#5c4f3d] leading-tight whitespace-nowrap">
+                              期限なし
+                            </span>
+                          ) : selectedExpiryInfo?.maxDays === 1 ? (
+                            <span className="text-[16.5px] font-black text-[#b91c1c] leading-tight whitespace-nowrap">
+                              当日限り
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[19px] font-black leading-tight whitespace-nowrap ${
+                                selectedExpiryInfo?.kind === 'use_by' ? 'text-[#1d4ed8]' : 'text-[#0369a1]'
+                              }`}
+                            >
+                              {selectedExpiryInfo?.maxDays}
+                              <span className="text-[12.5px] font-black ml-[1px]">日</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          className={`rounded-[7px] border-[1.5px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0 ${
+                            selectedWeapon
+                              ? 'bg-[#fff1f2] border-[#e11d48]'
+                              : selectedExpItem
+                                ? 'bg-[#eef2ff] border-[#4f46e5]'
+                                : selectedUseEffect
+                                  ? 'bg-[#ecfdf5] border-[#10b981]'
+                                  : 'bg-[#f8efe0] border-[#c69a58]'
+                          }`}
+                        >
+                          <span
+                            className={`text-[11px] font-black leading-none ${
+                              selectedWeapon
+                                ? 'text-[#9f1239]'
+                                : selectedExpItem
+                                  ? 'text-[#3730a3]'
+                                  : selectedUseEffect
+                                    ? 'text-[#065f46]'
+                                    : 'text-[#6e4526]'
+                            }`}
+                          >
+                            {selectedWeapon ? '武器効果' : selectedExpItem ? '訓練効果' : '使用効果'}
+                          </span>
+                          {selectedWeapon ? (
+                            <span className="text-[13.5px] font-black text-[#881337] leading-tight truncate max-w-full">
+                              ⚔ ATK+{selectedWeapon.atk} 勝+{selectedWeapon.winBonus}%
+                            </span>
+                          ) : selectedExpItem ? (
+                            <span className="text-[13.5px] font-black text-[#312e81] leading-tight truncate max-w-full">
+                              📘 EXP+{selectedExpItem.advExpGain} ATK+{selectedExpItem.advAtkGain}
+                            </span>
+                          ) : selectedUseEffect ? (
+                            <span className="text-[13.5px] font-black text-[#065f46] leading-tight truncate max-w-full">
+                              ✨ {selectedUseEffect.description}
+                            </span>
+                          ) : (
+                            <span className="text-[14.5px] font-black text-[#7c5333] leading-tight">
+                              なし
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 shrink-0 tabular-nums">
+                        <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#fef2f2] border-[1.5px] border-[#ef4444] text-[#991b1b] text-[13.5px] font-black leading-none">
+                          <span>💊</span>
+                          <span>薬</span>
+                          <span className="text-[15px]">{selectedDef.attrs.medicine}</span>
+                        </span>
+                        <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#fff7ed] border-[1.5px] border-[#ea580c] text-[#9a3412] text-[13.5px] font-black leading-none">
+                          <span>🍎</span>
+                          <span>食</span>
+                          <span className="text-[15px]">{selectedDef.attrs.food}</span>
+                        </span>
+                        <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#eff6ff] border-[1.5px] border-[#3b82f6] text-[#1e40af] text-[13.5px] font-black leading-none">
+                          <span>🏠</span>
+                          <span>生</span>
+                          <span className="text-[15px]">{selectedDef.attrs.life}</span>
+                        </span>
+                        <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#f5f3ff] border-[1.5px] border-[#8b5cf6] text-[#5b21b6] text-[13.5px] font-black leading-none">
+                          <span>💎</span>
+                          <span>名</span>
+                          <span className="text-[15px]">{selectedDef.attrs.specialty}</span>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Action Buttons + Per-Item Auto-Restock */}
+                <div
+                  className="flex items-center justify-between gap-1.5 shrink-0 min-w-0 flex-nowrap"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                    {selectedUseEffect && selectedStock > 0 && (
                       <button
                         type="button"
-                        onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
-                        className="parchment-pill-btn is-active px-3 py-1 text-[13px] font-bold cursor-pointer"
+                        onClick={() => onUseItem(selectedDef.id)}
+                        title={selectedUseEffect.description}
+                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none text-[#14532d] cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        商品を並べる
+                        ✨ 使う
+                      </button>
+                    )}
+                    {selectedDef.processingOutputId !== null && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenProcessForItem(selectedDef.id)}
+                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        ⚗ 加工
                       </button>
                     )}
                     <button
                       type="button"
-                      onClick={() => setShowItemInspector(false)}
-                      className="parchment-pill-btn px-2 py-1 text-[13px] font-bold cursor-pointer"
+                      onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
+                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      ×
+                      📦 入替
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFromShelf(state.selectedShelfIndex)}
+                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      外す
+                    </button>
+                    {selectedStock > 0 && !confirmDiscardShelf && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDiscardShelf(true)}
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0"
+                        title="在庫を捨てる"
+                      >
+                        🗑 捨てる
+                      </button>
+                    )}
+                    {confirmDiscardShelf && selectedStock > 0 && (
+                      <div className="flex items-center gap-1 bg-[#fff1f0] border border-[#c2410c] rounded px-1.5 py-0.5 shrink-0">
+                        <span className="text-[10.5px] font-bold text-[#7f1d1d] whitespace-nowrap">捨てる:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDiscardItem(selectedDef.id, 1);
+                            if (selectedStock <= 1) setConfirmDiscardShelf(false);
+                          }}
+                          className="parchment-pill-btn px-1.5 py-0.5 text-[10.5px] font-bold text-[#8c1d18] cursor-pointer leading-none whitespace-nowrap"
+                        >
+                          1個
+                        </button>
+                        {selectedStock >= 10 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDiscardItem(selectedDef.id, 10);
+                              if (selectedStock <= 10) setConfirmDiscardShelf(false);
+                            }}
+                            className="parchment-pill-btn px-1.5 py-0.5 text-[10.5px] font-bold text-[#8c1d18] cursor-pointer leading-none whitespace-nowrap"
+                          >
+                            10個
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDiscardItem(selectedDef.id, 'all');
+                            setConfirmDiscardShelf(false);
+                          }}
+                          className="parchment-pill-btn px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#8c1d18] cursor-pointer leading-none whitespace-nowrap"
+                        >
+                          全部
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDiscardShelf(false)}
+                          className="parchment-pill-btn px-1.5 py-0.5 text-[10.5px] font-bold cursor-pointer leading-none whitespace-nowrap"
+                        >
+                          戻
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {(SPEC_MARKET_ITEMS.some((m) => m.itemId === selectedDef.id) ||
+                    getGoalMarketItems(state.goalStage ?? 0).some((m) => m.itemId === selectedDef.id) ||
+                    getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).some((m) => m.itemId === selectedDef.id) ||
+                    (state.newspaperSubscribed && selectedDef.id === NEWSPAPER_ITEM_ID)) &&
+                    (() => {
+                      const itemLimit =
+                        (state.autoRestockItems?.[selectedDef.id] ?? true) === false
+                          ? 0
+                          : (state.autoRestockItemLimits?.[selectedDef.id] ?? state.autoRestockLimit);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onToggleItemAutoRestock(selectedDef.id)}
+                          title="毎朝の自動仕入れ上限数 (タップで OFF / 20 / 50 / 100 / 200 を切替)"
+                          className={`parchment-pill-btn px-2.5 py-1 text-[12px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+                            itemLimit > 0 ? 'is-active' : 'opacity-75'
+                          }`}
+                        >
+                          自動:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
+                        </button>
+                      );
+                    })()}
+                </div>
+              </div>
+            ) : (
+              <div className="h-full rounded-[7px] bg-[#f5e5c6]/70 border-2 border-dashed border-[#b8925c] px-4 flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <div className="text-[16.5px] font-black text-[#3b1c0a]">
+                    棚{state.selectedShelfIndex + 1} は空いています
+                  </div>
+                  <div className="text-[13px] font-bold text-[#6e4526]">
+                    倉庫から商品を並べて、たくさんのお客さんに販売しましょう！
                   </div>
                 </div>
-              )}
+                {state.selectedShelfIndex < state.shelfCount && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
+                    className="parchment-pill-btn is-active px-4 py-2 text-[14px] font-black cursor-pointer shrink-0"
+                  >
+                    📦 倉庫から商品を並べる
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right Side (37%): Always-visible Live Shop Log */}
+          <div
+            className="rpg-info-divider min-w-0 h-full pl-3 flex flex-col gap-1 overflow-hidden"
+            data-testid="town-message"
+          >
+            <div className="flex items-center justify-between gap-2 shrink-0 px-0.5">
+              <span className="text-[12px] font-black text-[#5c3018] whitespace-nowrap">
+                📋 お店の記録
+              </span>
+              <span className="px-2 py-[2px] rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold tabular-nums whitespace-nowrap">
+                本日 来店 {state.todayVisitors}人 / 購入 {state.todayBuyers}人
+              </span>
             </div>
-          ) : (
-            <div
-              className="rounded-[7px] bg-[#210f05]/92 border-2 border-[#a87544]/80 px-3 py-1.5 h-[116px] shrink-0 text-[#fdf3df] shadow-lg flex flex-col justify-start overflow-y-auto"
-              data-testid="town-message"
-            >
+            <div className="rpg-lore-card flex-1 min-h-0 px-2 py-1 text-[#2c1509] overflow-y-auto">
               <div className="flex flex-col gap-1">
-                {activityLog.slice(0, 8).map((entry, idx) => (
+                {activityLog.slice(0, 10).map((entry, idx) => (
                   <div
                     key={`${idx}-${entry.slice(0, 12)}`}
-                    className={`text-[13.5px] font-bold leading-snug ${
-                      idx === 0 ? 'text-[#fff7e2]' : 'text-amber-100/75'
+                    className={`text-[12.5px] leading-snug ${
+                      idx === 0
+                        ? 'font-extrabold text-[#241005] bg-[#ffeab3]/65 rounded px-1.5 py-0.5 border border-[#d6a449]/60'
+                        : 'font-bold text-[#6e4526]/90 px-1'
                     }`}
                   >
                     {idx === 0 ? '▶ ' : '・ '}
@@ -1360,7 +2142,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 ))}
               </div>
             </div>
-          )}
+          </div>
         </div>
       </div>
 
@@ -1371,12 +2153,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       >
         <button
           type="button"
-          onClick={() => {
-            if (!state.isRunning) {
-              setShowItemInspector(false);
-            }
-            onToggleProceed();
-          }}
+          onClick={onToggleProceed}
           aria-pressed={state.isRunning}
           className={`h-[42px] px-5 rounded-[8px] border-2 font-extrabold text-[16.5px] whitespace-nowrap cursor-pointer transition-all shadow-md shrink-0 ${
             state.isRunning

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ASSET_PATHS, ExpeditionReturnReport, GameState } from '../game/gameData';
 import { getAreaQuantityBonus, getExpeditionCost, getExpeditionDays } from '../game/gameEngine';
+import { playSfx } from '../game/sfx';
 import { SPEC_EXPLORATION_TABLES, SPEC_ITEM_MAP } from '../game/specCatalog';
 
 export type ExpeditionInstruction =
@@ -25,10 +26,133 @@ type ReportDialogueLine = {
 
 function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine[] {
   const isFiru = report.explorer === 'firu';
+  const mode = report.mode ?? 'explore';
   const lvNoteFiru = report.lvUp > 0 ? `おかげで腕も上がってLv+${report.lvUp}になったよ！` : '';
   const lvNoteSio = report.lvUp > 0 ? `いい鍛錬になった（Lv+${report.lvUp}）。` : '';
   const discNoteFiru = report.newlyDiscovered ? 'しかも初めて見る新発見だよ！' : '';
   const discNoteSio = report.newlyDiscovered ? 'これまで見かけなかった新発見の品だ。' : '';
+
+  // Training mode report
+  if (mode === 'train') {
+    const expTxt = report.expGained ? `EXP+${report.expGained}` : '';
+    const atkTxt = report.trainingAtkGain ? `ATK+${report.trainingAtkGain}` : '';
+    const gains = [expTxt, atkTxt].filter(Boolean).join('・') || 'いい汗かいた';
+    return isFiru
+      ? [
+          {
+            speaker: 'explorer',
+            expExpr: 'happy',
+            text: `ただいまーっ！「${report.areaName}」を終えて戻ってきたよ！成果は${gains}！${lvNoteFiru}`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'happy',
+            text: `おかえりフィル！どんどん強くなってるね！次の魔物やボスもきっと大丈夫だよ！`,
+          },
+        ]
+      : [
+          {
+            speaker: 'explorer',
+            expExpr: 'normal',
+            text: `戻ったぞ。「${report.areaName}」を完了した。成果は${gains}だ。${lvNoteSio}`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'happy',
+            text: `お疲れさまですシオさん！強くなった姿、すごく頼もしいです！`,
+          },
+        ];
+  }
+
+  // Boss battle mode report
+  if (mode === 'boss') {
+    const bossName = report.monsterName ?? 'エリアの主';
+    const unlockParts: string[] = [];
+    if (report.unlockedRank) unlockParts.push(`R${report.unlockedRank}加工`);
+    if (report.unlockedMarketNames && report.unlockedMarketNames.length > 0) {
+      unlockParts.push(`市場新武器（${report.unlockedMarketNames.join('・')}）`);
+    }
+    const unlockNote = unlockParts.length > 0 ? `しかも${unlockParts.join('と')}が解放されたよ！` : '';
+
+    if (report.battleWon) {
+      return isFiru
+        ? [
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `やったーっ！！「${report.areaName}」のボス「${bossName}」を倒したよ！${lvNoteFiru}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `ええっ、本当に討伐したの！？すごいよフィル！！${unlockNote}`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'blush',
+              text: report.bonusItemName
+                ? `戦利品で「${report.bonusItemName}×${report.bonusQty ?? 1}」も持ち帰ったよ！次のエリアも任せてね！`
+                : `これでアステリアの街も大盛り上がりだね！またいつでも呼んでよ！`,
+            },
+          ]
+        : [
+            {
+              speaker: 'explorer',
+              expExpr: 'happy',
+              text: `戻ったぞ。激戦の末、「${report.areaName}」の主「${bossName}」を討ち果たした。${lvNoteSio}`,
+            },
+            {
+              speaker: 'tico',
+              ticoExpr: 'surprised',
+              text: `さすがシオさん！街の英雄ですね！！${unlockNote}`,
+            },
+            {
+              speaker: 'explorer',
+              expExpr: 'normal',
+              text: report.bonusItemName
+                ? `討伐報酬として「${report.bonusItemName}×${report.bonusQty ?? 1}」を持ち帰った。役立ててくれ。`
+                : `次の難所にも備えておこう。武器や訓練でさらに力を高めてくれ。`,
+            },
+          ];
+    }
+
+    return isFiru
+      ? [
+          {
+            speaker: 'explorer',
+            expExpr: 'sweat',
+            text: `うぅ…「${report.areaName}」のボス「${bossName}」は強かったよ…今は負けて撤退しちゃった。`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'sad',
+            text: `無事で本当によかったよフィル！武器を装備したり訓練や経験値アイテムで鍛えてから再挑戦しよう！`,
+          },
+        ]
+      : [
+          {
+            speaker: 'explorer',
+            expExpr: 'tired',
+            text: `すまない、ティコ。「${report.areaName}」の主「${bossName}」は手強かった。一度体制を立て直そう。`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'sad',
+            text: `無理しないでくださいねシオさん！しっかり休んで、装備を整えてからリベンジしましょう！`,
+          },
+        ];
+  }
+
+  // Explore monster battle summary snippet
+  const injuryNote =
+    report.injured !== 'none'
+      ? `しかも${report.injured === 'heavy' ? '重傷' : '軽傷'}を負って治療費${(report.medicalCost ?? 0).toLocaleString()}G（休養${report.injuryDays ?? 1}日）になったよ…`
+      : '';
+  const monsterNote = report.monsterName
+    ? report.battleWon
+      ? `途中で「${report.monsterName}」と戦って勝利！${report.bonusItemName ? `「${report.bonusItemName}×${report.bonusQty ?? 1}」もゲット！` : ''}`
+      : `「${report.monsterName}」に敗北して撤退したよ…${injuryNote}`
+    : injuryNote;
 
   if (report.succeeded && report.foundItemName) {
     // 0個（倉庫の種類枠がいっぱいで持ち帰れなかった）
@@ -78,8 +202,8 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             },
             {
               speaker: 'explorer',
-              expExpr: 'normal',
-              text: `${lvNoteFiru}次はもっとたくさん見つけてみせるよ！どこへ行こうか？`,
+              expExpr: report.battleWon ? 'happy' : 'normal',
+              text: `${monsterNote} ${lvNoteFiru}次はもっとたくさん見つけてみせるよ！どこへ行こうか？`.trim(),
             },
           ]
         : [
@@ -97,8 +221,8 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             },
             {
               speaker: 'explorer',
-              expExpr: 'normal',
-              text: `${lvNoteSio}土地勘がつくにつれ持ち帰り数も増やせるはずだ。次の指示を頼む。`,
+              expExpr: report.battleWon ? 'happy' : 'normal',
+              text: `${monsterNote} ${lvNoteSio}次の指示を頼む。`.trim(),
             },
           ];
     }
@@ -119,8 +243,8 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             },
             {
               speaker: 'explorer',
-              expExpr: 'normal',
-              text: `${lvNoteFiru}まだまだ元気だよ！このまま同じ探索を続ける？それとも他のアイテムを狙う？`,
+              expExpr: report.battleWon ? 'happy' : 'normal',
+              text: `${monsterNote} ${lvNoteFiru}このまま同じ探索を続ける？それとも他のアイテムを狙う？`.trim(),
             },
           ]
         : [
@@ -136,8 +260,8 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             },
             {
               speaker: 'explorer',
-              expExpr: 'normal',
-              text: `${lvNoteSio}次の指示を聞こう。同じ場所へ向かうか、別の品を狙うか選んでくれ。`,
+              expExpr: report.battleWon ? 'happy' : 'normal',
+              text: `${monsterNote} ${lvNoteSio}次の指示を聞こう。同じ場所へ向かうか、別の品を狙うか選んでくれ。`.trim(),
             },
           ];
     }
@@ -159,7 +283,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             {
               speaker: 'explorer',
               expExpr: 'happy',
-              text: `${lvNoteFiru}この調子でどんどん稼いじゃおう！次はどうする？`,
+              text: `${monsterNote} ${lvNoteFiru}この調子でどんどん稼いじゃおう！次はどうする？`.trim(),
             },
           ]
         : [
@@ -176,7 +300,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
             {
               speaker: 'explorer',
               expExpr: 'normal',
-              text: `${lvNoteSio}まだ余力はある。次の探索先を指示してくれ。`,
+              text: `${monsterNote} ${lvNoteSio}まだ余力はある。次の探索先を指示してくれ。`.trim(),
             },
           ];
     }
@@ -197,7 +321,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
           {
             speaker: 'explorer',
             expExpr: 'blush',
-            text: `えへへ、褒められちゃった！${lvNoteFiru}よし、次もバッチリ任せてよ！`,
+            text: `${monsterNote} えへへ、褒められちゃった！${lvNoteFiru}よし、次もバッチリ任せてよ！`.trim(),
           },
         ]
       : [
@@ -214,7 +338,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
           {
             speaker: 'explorer',
             expExpr: 'happy',
-            text: `${lvNoteSio}店の繁盛が楽しみだな。次はどう動くか決めてくれ。`,
+            text: `${monsterNote} ${lvNoteSio}店の繁盛が楽しみだな。次はどう動くか決めてくれ。`.trim(),
           },
         ];
   }
@@ -237,7 +361,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
           {
             speaker: 'explorer',
             expExpr: 'tired',
-            text: `すまない、ティコ。「${report.areaName}」で少し深追いして重傷を負ってしまった…3日ほど休養をもらう。`,
+            text: `すまない、ティコ。「${report.areaName}」で少し深追いして重傷を負ってしまった…休養をもらう。`,
           },
           {
             speaker: 'tico',
@@ -252,7 +376,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
         {
           speaker: 'explorer',
           expExpr: 'sigh',
-          text: `ただいまー…ごめん、今回は「${report.areaName}」で目ぼしいものを見つけられなかったよ…`,
+          text: `ただいまー…ごめん、今回は「${report.areaName}」で目ぼしいものを見つけられなかったよ… ${monsterNote}`.trim(),
         },
         {
           speaker: 'tico',
@@ -264,7 +388,7 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
         {
           speaker: 'explorer',
           expExpr: 'sad',
-          text: `戻ったぞ。だがすまない、今回は「${report.areaName}」で成果を挙げられなかった。`,
+          text: `戻ったぞ。だがすまない、今回は「${report.areaName}」で成果を挙げられなかった。 ${monsterNote}`.trim(),
         },
         {
           speaker: 'tico',
@@ -304,7 +428,14 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
     setPickedDropKey(report.targetDropKey);
     setPlacedOnShelf(false);
     setClosingLine(null);
-  }, [report.id, report.areaId, report.targetDropKey]);
+    if (report.injured !== 'none') {
+      playSfx('injury', state.soundEnabled);
+    } else if (report.mode === 'boss' && report.battleWon) {
+      playSfx('alchemy_ok', state.soundEnabled);
+    } else if (report.mode === 'train') {
+      playSfx('exp_item', state.soundEnabled);
+    }
+  }, [report.id, report.areaId, report.targetDropKey, report.injured, report.mode, report.battleWon, state.soundEnabled]);
 
   const isAtOrders = closingLine === null && lineIndex >= lines.length - 1;
   const currentLine = closingLine ?? lines[Math.min(lineIndex, lines.length - 1)];
@@ -324,10 +455,12 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
     : ASSET_PATHS.sioExpressions[expExpr as keyof typeof ASSET_PATHS.sioExpressions] ??
       ASSET_PATHS.sioExpressions.normal;
 
+  const reportMode = report.mode ?? 'explore';
+  const isExploreMode = reportMode === 'explore';
   const reportArea = areas.find((a) => a.id === report.areaId) ?? areas[0];
   const repeatCost = getExpeditionCost(report.explorer, reportArea.areaNumber);
   const pickedArea = areas.find((a) => a.id === pickedAreaId) ?? areas[0];
-  const pickedAreaDays = getExpeditionDays(explorerLv, pickedArea.areaNumber);
+  const pickedAreaDays = getExpeditionDays(explorerLv, pickedArea.areaNumber, state.goalStage ?? 0);
   const pickedCost = getExpeditionCost(report.explorer, pickedArea.areaNumber);
   const foundItemDef = report.foundItemId ? SPEC_ITEM_MAP[report.foundItemId] : null;
   const hasEmptyShelf = state.shelfSlots.slice(0, state.shelfCount).some((s) => s === null);
@@ -406,43 +539,89 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
       {/* Top Badge */}
       <div className="flex justify-center">
         <div className="px-4 py-1 rounded-full bg-gradient-to-b from-[#2b3768] to-[#171f40] border-2 border-[#e2be68] text-[#fde68a] text-[14px] font-extrabold tracking-wide shadow-lg">
-          🧭 探索帰還報告 — {explorerName}（Lv{explorerLv}）
+          {reportMode === 'train'
+            ? `🏋️ 訓練完了報告 — ${explorerName}（Lv${explorerLv}）`
+            : reportMode === 'boss'
+              ? `👑 ボス討伐報告 — ${explorerName}（Lv${explorerLv}）`
+              : `🧭 探索帰還報告 — ${explorerName}（Lv${explorerLv}）`}
         </div>
       </div>
 
       {/* Center Result Card + Instruction Panel */}
       <div className="flex-1 flex flex-col items-center justify-center gap-2.5 my-2 min-h-0">
         {/* Loot / Result Summary Pill */}
-        <div className="w-full max-w-[540px] rounded-[10px] bg-gradient-to-r from-[#24160c]/95 via-[#321e10]/95 to-[#24160c]/95 border-2 border-[#d4a459] px-4 py-2 flex items-center justify-between gap-3 text-[#fef3c7] shadow-lg">
+        <div className="w-full max-w-[600px] rounded-[10px] bg-gradient-to-r from-[#24160c]/95 via-[#321e10]/95 to-[#24160c]/95 border-2 border-[#d4a459] px-4 py-2.5 flex items-center justify-between gap-3 text-[#fef3c7] shadow-lg">
           <div className="flex items-center gap-2.5 min-w-0">
             {foundItemDef ? (
               <img
                 src={foundItemDef.icon}
                 alt=""
-                className="pixel-art w-9 h-9 object-contain shrink-0 bg-black/25 rounded p-0.5"
+                className="pixel-art w-10 h-10 object-contain shrink-0 bg-black/25 rounded p-0.5"
               />
             ) : (
-              <span className="text-[24px] leading-none shrink-0">
-                {report.injured !== 'none' ? '🩹' : '🧭'}
+              <span className="text-[26px] leading-none shrink-0">
+                {reportMode === 'train'
+                  ? '🏋️'
+                  : reportMode === 'boss'
+                    ? report.battleWon
+                      ? '👑'
+                      : '🩹'
+                    : report.injured !== 'none'
+                      ? '🩹'
+                      : '🧭'}
               </span>
             )}
-            <div className="min-w-0">
-              <div className="text-[15px] font-extrabold truncate">
-                {report.succeeded && report.foundItemName
-                  ? `${report.foundItemName} × ${report.qty} を持ち帰った！`
-                  : report.injured === 'heavy'
-                    ? `「${report.areaName}」で重傷（休養が必要）`
-                    : `「${report.areaName}」から帰還（成果なし）`}
+            <div className="min-w-0 flex flex-col gap-0.5">
+              <div className="text-[15.5px] font-extrabold truncate">
+                {reportMode === 'train'
+                  ? `「${report.areaName}」を完了！（${report.expGained ? `EXP+${report.expGained}` : ''}${report.trainingAtkGain ? ` / ATK+${report.trainingAtkGain}` : ''}）`
+                  : reportMode === 'boss'
+                    ? report.battleWon
+                      ? `🎉 「${report.monsterName ?? 'ボス'}」討伐成功！`
+                      : `「${report.monsterName ?? 'ボス'}」に敗北・撤退`
+                    : report.succeeded && report.foundItemName
+                      ? `${report.foundItemName} × ${report.qty} を持ち帰った！`
+                      : report.injured === 'heavy'
+                        ? `「${report.areaName}」で重傷（休養が必要）`
+                        : `「${report.areaName}」から帰還（成果なし）`}
               </div>
-              <div className="text-[12px] font-bold text-[#fde68a]/85 truncate">
-                探索地: {report.areaName}
-                {report.newlyDiscovered ? ' ・ ✨新発見！' : ''}
-                {report.lvUp > 0 ? ` ・ ⬆Lv+${report.lvUp}` : ''}
+              <div className="text-[12.5px] font-bold text-[#fde68a]/90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>場所: {report.areaName}</span>
+                {report.newlyDiscovered && <span className="text-amber-300">✨新発見！</span>}
+                {report.lvUp > 0 && <span className="text-emerald-300">⬆Lv+{report.lvUp}</span>}
+                {report.expGained && reportMode !== 'train' ? <span className="text-sky-200">EXP+{report.expGained}</span> : null}
+                {report.monsterName && reportMode === 'explore' && (
+                  <span className={report.battleWon ? 'text-emerald-300' : 'text-rose-300'}>
+                    ⚔ {report.monsterName}に{report.battleWon ? '勝利' : '敗退'}
+                  </span>
+                )}
+                {report.injured !== 'none' && (
+                  <span className="px-1.5 py-0.2 rounded bg-rose-900/90 border border-rose-400 text-rose-100 tabular-nums">
+                    🩹 {report.injured === 'heavy' ? '重傷' : '軽傷'}
+                    {report.medicalCost ? ` / 治療-${report.medicalCost.toLocaleString()}G` : ''}
+                    {report.injuryDays ? ` / 休養${report.injuryDays}日` : ''}
+                  </span>
+                )}
+                {report.bonusItemName && (
+                  <span className="text-yellow-300">
+                    🎁 戦利品: {report.bonusItemName}×{report.bonusQty ?? 1}
+                  </span>
+                )}
+                {report.unlockedRank && (
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/30 border border-amber-300 text-amber-100">
+                    🔓 R{report.unlockedRank}加工解禁！
+                  </span>
+                )}
+                {report.unlockedMarketNames && report.unlockedMarketNames.length > 0 && (
+                  <span className="text-amber-200">
+                    🛒 新武器: {report.unlockedMarketNames.join('・')}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {report.succeeded && report.foundItemId !== null && hasEmptyShelf && !alreadyOnShelf && !placedOnShelf && (
+          {isExploreMode && report.succeeded && report.foundItemId !== null && hasEmptyShelf && !alreadyOnShelf && !placedOnShelf && (
             <button
               type="button"
               onClick={() => {
@@ -463,43 +642,45 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
 
         {/* Center Instruction Menu (appears after dialogue finishes) */}
         {isAtOrders && (
-          <div className="w-full max-w-[540px] rounded-[12px] bg-gradient-to-b from-[#1f2952]/95 to-[#121836]/95 border-[2.5px] border-[#e2be68] shadow-[0_14px_38px_rgba(0,0,0,0.75)] px-4 py-3.5 flex flex-col gap-2.5">
+          <div className="w-full max-w-[600px] rounded-[12px] bg-gradient-to-b from-[#1f2952]/95 to-[#121836]/95 border-[2.5px] border-[#e2be68] shadow-[0_14px_38px_rgba(0,0,0,0.75)] px-4 py-3.5 flex flex-col gap-2.5">
             {!showCustomPicker ? (
               <>
                 <div className="text-center text-[15.5px] font-extrabold text-[#fde68a]">
                   {explorerName}への次の指示を選んでください
                 </div>
                 <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    disabled={injuryDays > 0 || state.gold < repeatCost}
-                    onClick={() => handleOrder({ type: 'repeat' })}
-                    className="py-2.5 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
-                  >
-                    <span>🔁 もう一度「{report.areaName}」の探索を頼む</span>
-                    <span className="text-[12px] text-[#fef3c7] tabular-nums">
-                      {injuryDays > 0
-                        ? `休養中(あと${injuryDays}日)`
-                        : state.gold < repeatCost
-                          ? `資金不足(${repeatCost.toLocaleString()}G)`
-                          : `依頼料 ${repeatCost.toLocaleString()}G`}
-                    </span>
-                  </button>
+                  {isExploreMode && (
+                    <button
+                      type="button"
+                      disabled={injuryDays > 0 || state.gold < repeatCost}
+                      onClick={() => handleOrder({ type: 'repeat' })}
+                      className="py-2.5 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
+                    >
+                      <span>🔁 もう一度「{report.areaName}」の探索を頼む</span>
+                      <span className="text-[12px] text-[#fef3c7] tabular-nums">
+                        {injuryDays > 0
+                          ? `休養中(あと${injuryDays}日)`
+                          : state.gold < repeatCost
+                            ? `資金不足(${repeatCost.toLocaleString()}G)`
+                            : `依頼料 ${repeatCost.toLocaleString()}G`}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={injuryDays > 0}
                     onClick={() => setShowCustomPicker(true)}
                     className="py-2.5 px-4 rounded-[8px] border-2 border-[#93c5fd] bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] text-[#eff6ff] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
                   >
-                    <span>🎯 別のアイテム・探索地を指定して回収する</span>
-                    <span className="text-[12px] text-[#dbeafe]">エリア＆狙い変更</span>
+                    <span>🎯 探索地・アイテムを指定して出発させる</span>
+                    <span className="text-[12px] text-[#dbeafe]">エリア＆狙い選択</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleOrder({ type: 'rest' })}
                     className="py-2 px-4 rounded-[8px] border-2 border-[#cbd5e1]/70 bg-gradient-to-b from-[#334155] to-[#1e293b] text-[#f8fafc] text-[14.5px] font-extrabold shadow cursor-pointer hover:brightness-110 flex items-center justify-between"
                   >
-                    <span>☕ 今回は休ませる（待機にする）</span>
+                    <span>☕ 今回は休ませる（待機にして報告を閉じる）</span>
                     <span className="text-[12px] text-[#cbd5e1]">あとで指示可能</span>
                   </button>
                 </div>

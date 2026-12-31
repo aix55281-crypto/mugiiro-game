@@ -14,14 +14,47 @@ const ReportBGM = (() => {
   const SEMI = {C:0,"C#":1,D:2,"D#":3,E:4,F:5,"F#":6,G:7,"G#":8,A:9,"A#":10,B:11};
   const freq = (n, oct) => 440 * Math.pow(2, (SEMI[n] + (oct - 4) * 12 - 9) / 12);
   const api = { list: P.map(p => p.name), volume: 0.5, play, stop, setVolume };
-  let ctx, master, bus, noise, timer;
+  let ctx, master, compNode, bus, noise, timer;
+  let sessionId = 0;
+  let resumeBound = false;
+  const RESUME_EVENTS = ["pointerdown", "click", "keydown"];
+
+  function scaledVolume(v) {
+    const clamped = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5;
+    return clamped <= 0.001 ? 0 : Math.pow(clamped, 1.8) * 0.9;
+  }
+
+  const STOP_KEY = "__mugiiroStopReportBgm";
+  if (typeof globalThis[STOP_KEY] === "function") {
+    try { globalThis[STOP_KEY](); } catch {}
+  }
+
+  function removeResumeListeners() {
+    if (!resumeBound || typeof window === "undefined") return;
+    RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, handleResumeGesture, true));
+    resumeBound = false;
+  }
+
+  function handleResumeGesture() {
+    if (!ctx || !master) { removeResumeListeners(); return; }
+    if (ctx.state === "running") { removeResumeListeners(); return; }
+    ctx.resume().then(() => {
+      if (ctx && ctx.state === "running") removeResumeListeners();
+    }).catch(() => {});
+  }
+
+  function bindResumeListeners() {
+    if (resumeBound || typeof window === "undefined") return;
+    RESUME_EVENTS.forEach(ev => window.addEventListener(ev, handleResumeGesture, true));
+    resumeBound = true;
+  }
 
   // 音源ファイルなしで残響と打楽器を作るための下ごしらえ
   function setup() {
     master = ctx.createGain();
-    master.gain.value = api.volume;
-    const comp = ctx.createDynamicsCompressor(); // 重ねた音の音割れ防止
-    master.connect(comp); comp.connect(ctx.destination);
+    master.gain.value = scaledVolume(api.volume);
+    compNode = ctx.createDynamicsCompressor(); // 重ねた音の音割れ防止
+    master.connect(compNode); compNode.connect(ctx.destination);
     bus = ctx.createGain();
     bus.connect(master);
     const rev = ctx.createConvolver(), wet = ctx.createGain();
@@ -117,13 +150,14 @@ const ReportBGM = (() => {
 
   function play(n) {
     stop();
+    sessionId += 1;
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
-    ctx.resume(); // ブラウザはユーザー操作後でないと音が出ないため
     setup(); // 毎回作り直して、前の曲の残響を持ち越さない
     const p = P[n], mel = p.m.split(" "), len = 30 / p.bpm;
     let i = 0, next = ctx.currentTime + 0.05;
     // setIntervalの揺れを避けるため、少し先の音を予約する
     const tick = () => {
+      if (!ctx || !master || ctx.state !== "running") return;
       if (next < ctx.currentTime) next = ctx.currentTime; // 裏タブ復帰時の音の連打防止
       while (next < ctx.currentTime + 0.2) {
         step(p, mel, i, next, len);
@@ -131,23 +165,69 @@ const ReportBGM = (() => {
         i = (i + 1) % mel.length;
       }
     };
-    tick();
     timer = setInterval(tick, 50);
+    ctx.resume().then(() => {
+      if (ctx && ctx.state === "running" && master) {
+        removeResumeListeners();
+        tick();
+      }
+    }).catch(() => {
+      if (master) bindResumeListeners();
+    }); // ブラウザはユーザー操作後でないと音が出ないため
+    if (ctx.state !== "running") {
+      bindResumeListeners();
+    } else {
+      tick();
+    }
   }
 
   function stop() {
+    sessionId += 1;
+    const mySession = sessionId;
+    removeResumeListeners();
     clearInterval(timer);
-    if (!master) return;
-    const old = master; master = null;
-    old.gain.setTargetAtTime(0, ctx.currentTime, 0.08); // ブツ切り音を防ぐ
-    setTimeout(() => old.disconnect(), 500);
+    timer = undefined;
+    const old = master;
+    const oldBus = bus;
+    const oldComp = compNode;
+    master = null;
+    bus = null;
+    compNode = null;
+    if (!ctx) return;
+    if (!old) {
+      if (ctx.state === "running") ctx.suspend().catch(() => {});
+      return;
+    }
+    const now = ctx.currentTime;
+    old.gain.cancelScheduledValues(now);
+    old.gain.setValueAtTime(old.gain.value, now);
+    old.gain.linearRampToValueAtTime(0, now + 0.04); // ブツ切り音を防ぐ
+    setTimeout(() => {
+      try { oldBus?.disconnect(); } catch {}
+      try { old.disconnect(); } catch {}
+      try { oldComp?.disconnect(); } catch {}
+      if (sessionId === mySession && !master && ctx && ctx.state === "running") {
+        ctx.suspend().catch(() => {});
+      }
+    }, 60);
   }
 
   function setVolume(v) {
-    api.volume = v;
-    if (master) master.gain.value = v;
+    const clamped = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5;
+    api.volume = clamped;
+    if (master && ctx) {
+      const now = ctx.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setValueAtTime(master.gain.value, now);
+      master.gain.linearRampToValueAtTime(scaledVolume(clamped), now + 0.03);
+    }
   }
+  globalThis[STOP_KEY] = stop;
   return api;
 })();
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => ReportBGM.stop());
+}
 
 export { ReportBGM };

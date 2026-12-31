@@ -3,30 +3,41 @@ import { AlchemyPanel } from './components/AlchemyPanel';
 import { EventChoiceModal } from './components/EventChoiceModal';
 import { ExpeditionInstruction, ExpeditionReportModal } from './components/ExpeditionReportModal';
 import { LevelUpModal } from './components/LevelUpModal';
+import { MonthlyMeetingModal } from './components/MonthlyMeetingModal';
 import { CustomerVisit, PanelModalId, ShelfSaleEffect, ShopPanel } from './components/ShopPanel';
 import { ActiveExploration, BottomViewMode, TownPanel } from './components/TownPanel';
 import {
   AnimalId,
   AnimalProductionMode,
-  createInitialGameState,
+  AutoProcessCount,
   ExplorerId,
   GameState,
+  MonthlyPolicyId,
   ProcessBatchSize,
   RuveruTask,
 } from './game/gameData';
+import type { TrainingCourseId } from './game/adventureCatalog';
 import {
   advanceClockTick,
   attemptOfferNegotiation,
   autoReplaceSoldOutShelves,
   buyAnimal,
+  buyAllFromMarket,
   buyFromMarket,
   buyLotteryTicket,
   cancelExploration,
   cleanShopDirt,
   clearAllShelves,
+  completeMonthlyMeeting,
+  createMidGameTestState,
+  deleteSaveSlot,
   depositToBank,
   discardInventoryItem,
+  dispatchBossChallenge,
   dispatchExploration,
+  dispatchTraining,
+  equipExplorerWeapon,
+  expandAutoProcessSlots,
   expandInventory,
   expandItemTypes,
   expandShelf,
@@ -35,28 +46,37 @@ import {
   getTimePhase,
   inheritToLovePiece,
   investInTown,
+  loadFromSaveSlot,
   loadGameState,
   PendingOffer,
   performProcessing,
   placeItemOnShelf,
   removeItemFromShelf,
   repayDebt,
+  resetAllGameData,
   restAtShop,
   rollNightOrDayRandomEvent,
   runExploration,
   saveGameState,
+  SaveSlotId,
+  saveToSlot,
+  setAllAutoProcessCounts,
+  setAutoProcessItemCount,
+  setAutoProcessSlot,
   setRuveruTask,
   ShelfArrangeMode,
-  simulateCustomerTick,
+  simulateCustomerWave,
   toggleAnimalActive,
+  toggleAutoProcessItem,
   toggleItemAutoRestock,
   toggleNewspaper,
+  useAdventurerExpItem,
   useInventoryItem,
   withdrawFromBank,
 } from './game/gameEngine';
 import { SPEC_EXPLORATION_TABLES } from './game/specCatalog';
 import { playSfx } from './game/sfx';
-import { syncBgm } from './game/bgm';
+import { ensureBgmStarted, syncBgm } from './game/bgm';
 import { ReportBGM } from './game/reportBgm';
 import { detectSpecialEvent, InteractiveEvent } from './game/eventChoices';
 
@@ -76,6 +96,7 @@ export default function App() {
   const [game, setGame] = useState<GameState>(() => loadGameState());
   const [activityLog, setActivityLog] = useState<string[]>(() => [loadGameState().townMessage]);
   const [activePanel, setActivePanel] = useState<PanelModalId | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'settings' | 'info' | 'encyclopedia'>('settings');
   const activePanelRef = useRef<PanelModalId | null>(null);
   activePanelRef.current = activePanel;
   const [targetShelfSlot, setTargetShelfSlot] = useState<number>(0);
@@ -101,11 +122,18 @@ export default function App() {
       : null;
   const activeLevelUpRef = useRef(activeLevelUp);
   activeLevelUpRef.current = activeLevelUp;
+  const activeMonthlyReport =
+    activePanel === null && !hasUnseenDailyReport && pendingOffer === null && activeLevelUp === null
+      ? (game.pendingMonthlyReport ?? null)
+      : null;
+  const activeMonthlyReportRef = useRef(activeMonthlyReport);
+  activeMonthlyReportRef.current = activeMonthlyReport;
   const activeExpeditionReport =
     activePanel === null &&
     !hasUnseenDailyReport &&
     pendingOffer === null &&
     activeLevelUp === null &&
+    activeMonthlyReport === null &&
     activeEvent === null
       ? (game.pendingExpeditionReports?.[0] ?? null)
       : null;
@@ -121,13 +149,32 @@ export default function App() {
   const visitIdRef = useRef(0);
   const saleEffectIdRef = useRef(0);
   const visitActiveRef = useRef(false);
-  const soundRef = useRef(game.soundEnabled);
-  soundRef.current = game.soundEnabled;
+  const soundRef = useRef(game.soundEnabled ?? true);
+  soundRef.current = game.soundEnabled ?? true;
 
   const isNightBgm = getTimePhase(game.timeMinutes) === 'night';
   const isReportOpen = activePanel === 'daily_report';
   const isLevelUpOpen = activeLevelUp !== null;
-  const reportBgmTrack: 0 | 1 | null = isLevelUpOpen ? 1 : isReportOpen ? 0 : null;
+  const isMonthlyMeetingOpen = activeMonthlyReport !== null;
+  const reportBgmTrack: 0 | 1 | null =
+    isLevelUpOpen || (isMonthlyMeetingOpen && activeMonthlyReport?.goalCleared)
+      ? 1
+      : isReportOpen || isMonthlyMeetingOpen
+        ? 0
+        : null;
+
+  const bgmStateRef = useRef({
+    enabled: game.bgmEnabled ?? true,
+    volume: game.bgmVolume ?? 0.5,
+    isNight: isNightBgm,
+    reportTrack: reportBgmTrack,
+  });
+  bgmStateRef.current = {
+    enabled: game.bgmEnabled ?? true,
+    volume: game.bgmVolume ?? 0.5,
+    isNight: isNightBgm,
+    reportTrack: reportBgmTrack,
+  };
 
   useEffect(() => {
     return () => {
@@ -140,16 +187,11 @@ export default function App() {
   }, [game.bgmEnabled, game.bgmVolume, isNightBgm, reportBgmTrack]);
 
   useEffect(() => {
-    const effectiveVol = (game.bgmEnabled ?? true) ? (game.bgmVolume ?? 0.5) : 0;
-    ReportBGM.setVolume(effectiveVol);
-  }, [game.bgmEnabled, game.bgmVolume]);
-
-  useEffect(() => {
     if (reportBgmTrack === null || !(game.bgmEnabled ?? true)) {
       ReportBGM.stop();
       return;
     }
-    ReportBGM.setVolume(game.bgmVolume ?? 0.5);
+    ReportBGM.setVolume(bgmStateRef.current.volume);
     ReportBGM.play(reportBgmTrack);
     return () => {
       ReportBGM.stop();
@@ -258,10 +300,11 @@ export default function App() {
       if (
         pendingOfferRef.current ||
         activeLevelUpRef.current ||
+        activeMonthlyReportRef.current ||
         activeEventRef.current ||
         activeExpeditionReportRef.current
       ) {
-        return; // Pause clock while negotiating, leveling up, in a choice event, or reviewing expedition return
+        return; // Pause clock while negotiating, leveling up, in meeting, in a choice event, or reviewing expedition return
       }
       const openPanel = activePanelRef.current;
       if (openPanel && openPanel !== 'animals_scene' && openPanel !== 'cave_scene') {
@@ -290,30 +333,40 @@ export default function App() {
       }, 0);
 
       // Customers ONLY visit during open hours (10:00 - 17:59)
+      // Always simulate customer wave even if the counter animation is still running so foot traffic stays bustling
       if (
-        !visitActiveRef.current &&
         !activeLevelUpRef.current &&
         !activeEventRef.current &&
-        !activeExpeditionReportRef.current
+        !activeExpeditionReportRef.current &&
+        !pendingOfferRef.current
       ) {
-        let outcomeRef: ReturnType<typeof simulateCustomerTick> | null = null;
+        let waveRef: ReturnType<typeof simulateCustomerWave> | null = null;
         setGame((prev) => {
           if (getTimePhase(prev.timeMinutes) !== 'open') return prev;
-          const outcome = simulateCustomerTick(prev);
-          outcomeRef = outcome;
-          return outcome.nextState;
+          const wave = simulateCustomerWave(prev);
+          waveRef = wave;
+          return wave.nextState;
         });
 
         window.setTimeout(() => {
-          const outcome = outcomeRef;
-          if (!outcome || !outcome.arrived || currentPhase !== 'open') return;
-          visitActiveRef.current = true;
-          const vid = ++visitIdRef.current;
+          const wave = waveRef;
+          if (!wave || currentPhase !== 'open') return;
+
+          if (wave.allSoldItems.length > 0) {
+            triggerShelfSaleEffects(wave.allSoldItems);
+          }
+
+          const outcome = wave.featuredOutcome;
+          if (!outcome) return;
+
           const pace = game.speed === 2 ? 0.58 : 1;
 
-          // Manual negotiation pause
-          if (outcome.pendingOffer) {
-            setPendingOffer(outcome.pendingOffer);
+          // Manual negotiation pause (always show immediately)
+          if (wave.pendingOffer) {
+            clearVisitTimers();
+            visitActiveRef.current = true;
+            const vid = ++visitIdRef.current;
+            setPendingOffer(wave.pendingOffer);
             setVisit({
               id: vid,
               phase: 'talking',
@@ -327,6 +380,10 @@ export default function App() {
             return;
           }
 
+          if (visitActiveRef.current) return;
+          visitActiveRef.current = true;
+          const vid = ++visitIdRef.current;
+
           setVisit({
             id: vid,
             phase: 'entering',
@@ -339,9 +396,6 @@ export default function App() {
           });
 
           const t1 = window.setTimeout(() => {
-            if (outcome.bought && outcome.soldItems && outcome.soldItems.length > 0) {
-              triggerShelfSaleEffects(outcome.soldItems);
-            }
             setVisit((curr) =>
               curr && curr.id === vid
                 ? {
@@ -357,7 +411,7 @@ export default function App() {
                   }
                 : curr
             );
-          }, Math.round(520 * pace));
+          }, Math.round(280 * pace));
 
           const t2 = window.setTimeout(() => {
             setVisit((curr) =>
@@ -365,12 +419,12 @@ export default function App() {
                 ? { ...curr, phase: 'leaving', mugiLine: 'またお越しください！', customerLine: null, earnedGold: null }
                 : curr
             );
-          }, Math.round(1900 * pace));
+          }, Math.round(920 * pace));
 
           const t3 = window.setTimeout(() => {
             setVisit((curr) => (curr && curr.id === vid ? null : curr));
             visitActiveRef.current = false;
-          }, Math.round(2550 * pace));
+          }, Math.round(1250 * pace));
 
           visitTimersRef.current = [t1, t2, t3];
         }, 0);
@@ -395,6 +449,7 @@ export default function App() {
   }, [hasUnseenDailyReport, activePanel, clearReturnTimer]);
 
   const closeOverlayPanel = useCallback(() => {
+    playSfx('close', soundRef.current);
     if (activePanelRef.current === 'daily_report' && game.lastDailyReport) {
       setDismissedReportDate(game.lastDailyReport.dateLabel);
     }
@@ -402,10 +457,7 @@ export default function App() {
   }, [game.lastDailyReport]);
 
   // Trigger interactive dialogue & Yes/No choice events on special days / milestones
-  const prevFeverForEventRef = useRef(game.feverDays);
   useEffect(() => {
-    const newlyFever = prevFeverForEventRef.current === 0 && game.feverDays > 0;
-    prevFeverForEventRef.current = game.feverDays;
     if (
       activePanel !== null ||
       hasUnseenDailyReport ||
@@ -416,9 +468,7 @@ export default function App() {
     ) {
       return;
     }
-    const evt = detectSpecialEvent(game, seenEventKeysRef.current, {
-      newlyFever,
-    });
+    const evt = detectSpecialEvent(game, seenEventKeysRef.current);
     if (evt) {
       seenEventKeysRef.current.add(evt.id);
       playSfx('action', soundRef.current);
@@ -433,7 +483,6 @@ export default function App() {
     game.bankDeposit,
     game.debt,
     game.debtPaidOff,
-    game.feverDays,
     game.hasLotteryTicket,
     game.newspaperSubscribed,
     game.isRunning,
@@ -531,15 +580,19 @@ export default function App() {
 
   const handleToggleProceed = useCallback(() => {
     playSfx('action', soundRef.current);
+    ensureBgmStarted();
     setGame((prev) => ({ ...prev, isRunning: !prev.isRunning }));
   }, []);
 
   const handleOpenPanel = useCallback(
     (panel: PanelModalId) => {
-      playSfx('cursor', soundRef.current);
+      playSfx(activePanelRef.current === panel ? 'close' : 'open', soundRef.current);
       clearReturnTimer();
       setAmbientLabel(null);
       setActiveExploration(null);
+      if (panel === 'settings') {
+        setSettingsInitialTab('settings');
+      }
       setActivePanel((prev) => (prev === panel ? null : panel));
     },
     [clearReturnTimer]
@@ -603,6 +656,14 @@ export default function App() {
     setGame((prev) => buyFromMarket(prev, itemId, qty));
   }, []);
 
+  const handleBuyAllFromMarket = useCallback((itemIds: number[], qtyPerItem: number | 'max') => {
+    setGame((prev) => {
+      const next = buyAllFromMarket(prev, itemIds, qtyPerItem);
+      playSfx(next.gold < prev.gold ? 'coin' : 'error', soundRef.current);
+      return next;
+    });
+  }, []);
+
   const handleRest = useCallback(() => {
     playSfx('action', soundRef.current);
     setGame((prev) => restAtShop(prev));
@@ -646,12 +707,12 @@ export default function App() {
   }, []);
 
   const handleCleanDirt = useCallback(() => {
-    playSfx('action', soundRef.current);
+    playSfx('clean', soundRef.current);
     setGame((prev) => cleanShopDirt(prev));
   }, []);
 
   const handleBuyAnimal = useCallback((animalId: AnimalId) => {
-    playSfx('coin', soundRef.current);
+    playSfx('animal', soundRef.current);
     setGame((prev) => buyAnimal(prev, animalId));
   }, []);
 
@@ -662,7 +723,7 @@ export default function App() {
         SPEC_EXPLORATION_TABLES[explorer].find((a) => a.id === areaId) ??
         SPEC_EXPLORATION_TABLES[explorer][0];
       const name = explorer === 'firu' ? 'フィル' : 'シオ';
-      playSfx('action', soundRef.current);
+      playSfx('explore_depart', soundRef.current);
 
       setGame((prev) => dispatchExploration(prev, explorer, areaId, targetDropKey));
 
@@ -809,7 +870,7 @@ export default function App() {
   }, []);
 
   const handleToggleAnimalActive = useCallback((animalId: AnimalId) => {
-    playSfx('cursor', soundRef.current);
+    playSfx('animal', soundRef.current);
     setGame((prev) => toggleAnimalActive(prev, animalId));
   }, []);
 
@@ -898,28 +959,196 @@ export default function App() {
   }, []);
 
   const handleToggleSound = useCallback(() => {
-    setGame((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }));
+    const next = !soundRef.current;
+    soundRef.current = next;
+    if (next) {
+      playSfx('action', true);
+    }
+    setGame((prev) => ({ ...prev, soundEnabled: next }));
   }, []);
 
   const handleToggleBgm = useCallback(() => {
     playSfx('cursor', soundRef.current);
-    setGame((prev) => ({ ...prev, bgmEnabled: !prev.bgmEnabled }));
+    const cur = bgmStateRef.current;
+    const nextEnabled = !cur.enabled;
+    const vol = Number.isFinite(cur.volume) ? Math.min(1, Math.max(0, cur.volume)) : 0.5;
+    bgmStateRef.current = { ...cur, enabled: nextEnabled, volume: vol };
+    // Apply synchronously inside the click gesture so AudioContext resumes/stops immediately
+    if (nextEnabled) {
+      if (cur.reportTrack !== null) {
+        syncBgm(false, vol, cur.isNight, true);
+        ReportBGM.setVolume(vol);
+        ReportBGM.play(cur.reportTrack);
+      } else {
+        ReportBGM.stop();
+        syncBgm(true, vol, cur.isNight, false);
+      }
+    } else {
+      syncBgm(false, vol, cur.isNight, true);
+      ReportBGM.stop();
+    }
+    setGame((prev) => ({ ...prev, bgmEnabled: nextEnabled }));
   }, []);
 
   const handleChangeBgmVolume = useCallback((volume: number) => {
-    const clamped = Math.min(1, Math.max(0, Math.round(volume * 100) / 100));
+    const clamped = Number.isFinite(volume)
+      ? Math.min(1, Math.max(0, Math.round(volume * 100) / 100))
+      : 0.5;
+    const cur = bgmStateRef.current;
+    bgmStateRef.current = { ...cur, volume: clamped };
+    // Apply synchronously with zero lag while dragging the slider
+    syncBgm(cur.enabled, clamped, cur.isNight, cur.reportTrack !== null);
+    ReportBGM.setVolume(cur.enabled ? clamped : 0);
     setGame((prev) => ({ ...prev, bgmVolume: clamped }));
   }, []);
 
-  const handleResetGame = useCallback(() => {
-    const fresh = createInitialGameState();
+  const handleOpenGoalInfo = useCallback(() => {
+    playSfx('cursor', soundRef.current);
+    clearReturnTimer();
+    setAmbientLabel(null);
+    setActiveExploration(null);
+    setSettingsInitialTab('info');
+    setActivePanel('settings');
+  }, [clearReturnTimer]);
+
+  const handleCompleteMonthlyMeeting = useCallback((policy: MonthlyPolicyId) => {
+    playSfx('alchemy_ok', soundRef.current);
+    setGame((prev) => completeMonthlyMeeting(prev, policy));
+  }, []);
+
+  const handleEquipWeapon = useCallback((explorer: ExplorerId, weaponId: number | null) => {
+    playSfx('equip', soundRef.current);
+    setGame((prev) => equipExplorerWeapon(prev, explorer, weaponId));
+  }, []);
+
+  const handleUseAdvExpItem = useCallback((explorer: ExplorerId, itemId: number) => {
+    playSfx('exp_item', soundRef.current);
+    setGame((prev) => useAdventurerExpItem(prev, explorer, itemId));
+  }, []);
+
+  const handleTrainExplorer = useCallback(
+    (explorer: ExplorerId, courseId: TrainingCourseId) => {
+      playSfx('exp_item', soundRef.current);
+      setGame((prev) => dispatchTraining(prev, explorer, courseId));
+    },
+    []
+  );
+
+  const handleChallengeBoss = useCallback(
+    (explorer: ExplorerId, areaId: string) => {
+      playSfx('boss_depart', soundRef.current);
+      setGame((prev) => dispatchBossChallenge(prev, explorer, areaId));
+    },
+    []
+  );
+
+  const handleExpandAutoProcessSlots = useCallback(() => {
+    playSfx('alchemy_ok', soundRef.current);
+    setGame((prev) => expandAutoProcessSlots(prev));
+  }, []);
+
+  const handleToggleAutoProcessItem = useCallback((itemId: number) => {
+    playSfx('cursor', soundRef.current);
+    setGame((prev) => toggleAutoProcessItem(prev, itemId));
+  }, []);
+
+  const handleSetAutoProcessSlot = useCallback((slotIndex: number, itemId: number | null) => {
+    playSfx(itemId === null ? 'close' : 'action', soundRef.current);
+    setGame((prev) => setAutoProcessSlot(prev, slotIndex, itemId));
+  }, []);
+
+  const handleSetAutoProcessItemCount = useCallback((itemId: number, count: AutoProcessCount) => {
+    playSfx('tab', soundRef.current);
+    setGame((prev) => setAutoProcessItemCount(prev, itemId, count));
+  }, []);
+
+  const handleSetAllAutoProcessCounts = useCallback((count: AutoProcessCount) => {
+    playSfx('action', soundRef.current);
+    setGame((prev) => setAllAutoProcessCounts(prev, count));
+  }, []);
+
+  const handleStartTestPlay = useCallback(() => {
+    playSfx('alchemy_ok', soundRef.current);
+    const mid = createMidGameTestState();
     seenEventKeysRef.current.clear();
     pendingOpenPanelAfterEventRef.current = null;
+    setDismissedReportDate(mid.lastDailyReport?.dateLabel ?? null);
+    setActiveEvent(null);
+    setPendingOffer(null);
+    setActivePanel(null);
+    saveGameState(mid);
+    setGame(mid);
+  }, []);
+
+  const handleSaveSlot = useCallback((slot: SaveSlotId) => {
+    const summary = saveToSlot(slot, game);
+    if (summary) {
+      playSfx('alchemy_ok', soundRef.current);
+      setGame((prev) => ({
+        ...prev,
+        townMessage: `💾 セーブスロット${slot}に保存しました！（${summary.dateLabel} / Lv${summary.level} / ${summary.gold.toLocaleString()}G）`,
+      }));
+    } else {
+      playSfx('error', soundRef.current);
+      setGame((prev) => ({
+        ...prev,
+        townMessage: `セーブスロット${slot}への保存に失敗しました。`,
+      }));
+    }
+  }, [game]);
+
+  const handleLoadSlot = useCallback((slot: SaveSlotId) => {
+    const loaded = loadFromSaveSlot(slot);
+    if (!loaded) {
+      playSfx('error', soundRef.current);
+      return;
+    }
+    playSfx('open', soundRef.current);
+    clearReturnTimer();
+    clearVisitTimers();
+    visitActiveRef.current = false;
+    setVisit(null);
+    setAmbientLabel(null);
+    setActiveExploration(null);
+    seenEventKeysRef.current.clear();
+    pendingOpenPanelAfterEventRef.current = null;
+    setDismissedReportDate(loaded.lastDailyReport?.dateLabel ?? null);
+    setActiveEvent(null);
+    setPendingOffer(null);
+    setActivePanel(null);
+    setActivityLog([loaded.townMessage]);
+    saveGameState(loaded);
+    setGame(loaded);
+  }, [clearReturnTimer, clearVisitTimers]);
+
+  const handleDeleteSlot = useCallback((slot: SaveSlotId) => {
+    deleteSaveSlot(slot);
+    playSfx('close', soundRef.current);
+    setGame((prev) => ({
+      ...prev,
+      townMessage: `🗑 セーブスロット${slot}のデータを削除しました。`,
+    }));
+  }, []);
+
+  const handleResetGame = useCallback(() => {
+    playSfx('close', soundRef.current);
+    clearReturnTimer();
+    clearVisitTimers();
+    visitActiveRef.current = false;
+    setVisit(null);
+    setAmbientLabel(null);
+    setActiveExploration(null);
+    seenEventKeysRef.current.clear();
+    pendingOpenPanelAfterEventRef.current = null;
+    const fresh = resetAllGameData();
     setDismissedReportDate(null);
     setActiveEvent(null);
+    setPendingOffer(null);
+    setActivePanel(null);
+    setActivityLog([fresh.townMessage]);
     saveGameState(fresh);
     setGame(fresh);
-  }, []);
+  }, [clearReturnTimer, clearVisitTimers]);
 
   return (
     <main
@@ -966,17 +1195,18 @@ export default function App() {
               onAutoReplaceSoldOut={handleAutoReplaceSoldOut}
               onClearAllShelves={handleClearAllShelves}
               onToggleItemAutoRestock={handleToggleItemAutoRestock}
+              onOpenGoalInfo={handleOpenGoalInfo}
             />
           </div>
 
-          {/* On-Demand Overlay Panels: Large, Readable Window (86% x 80%) */}
+          {/* On-Demand Overlay Panels: Spacious Window (97% x 96%) */}
           {activePanel !== null && (
             <div
-              className="absolute inset-0 z-40 bg-black/55 flex items-center justify-center p-4"
+              className="absolute inset-0 z-40 bg-black/58 flex items-center justify-center p-1.5"
               onClick={closeOverlayPanel}
             >
               <div
-                className="w-[88%] h-[82%] min-h-0"
+                className="w-[97%] h-[96%] min-h-0"
                 onClick={(e) => e.stopPropagation()}
               >
                 {activePanel === 'process' ? (
@@ -987,6 +1217,10 @@ export default function App() {
                     onChangeBatchSize={handleChangeBatchSize}
                     onConfirmProcess={handleConfirmProcess}
                     onCycleNext={handleCycleProcessNext}
+                    onToggleAutoProcess={handleToggleAutoProcessItem}
+                    onSetAutoProcessSlot={handleSetAutoProcessSlot}
+                    onSetAutoProcessCount={handleSetAutoProcessItemCount}
+                    onSetAllAutoProcessCounts={handleSetAllAutoProcessCounts}
                   />
                 ) : (
                   <TownPanel
@@ -995,10 +1229,12 @@ export default function App() {
                     targetShelfSlot={targetShelfSlot}
                     ambientLabel={ambientLabel}
                     activeExploration={activeExploration}
+                    initialSettingsTab={settingsInitialTab}
                     onToggleProceed={handleToggleProceed}
                     onCancelExploration={handleCancelExploration}
                     onChangeView={handleChangeTownView}
                     onBuyFromMarket={handleBuyFromMarket}
+                    onBuyAllFromMarket={handleBuyAllFromMarket}
                     onPlaceOnShelf={handlePlaceOnShelf}
                     onUseItem={handleUseItem}
                     onDiscardItem={handleDiscardItem}
@@ -1013,21 +1249,29 @@ export default function App() {
                     onExpandShelf={handleExpandShelf}
                     onExpandInventory={handleExpandInventory}
                     onExpandItemTypes={handleExpandItemTypes}
+                    onExpandAutoProcessSlots={handleExpandAutoProcessSlots}
                     onCleanDirt={handleCleanDirt}
                     onBuyAnimal={handleBuyAnimal}
                     onToggleAnimalActive={handleToggleAnimalActive}
                     onChangeAnimalProdMode={handleChangeAnimalProdMode}
                     onExplore={handleExplore}
+                    onEquipWeapon={handleEquipWeapon}
+                    onUseAdvExpItem={handleUseAdvExpItem}
+                    onTrainExplorer={handleTrainExplorer}
+                    onChallengeBoss={handleChallengeBoss}
                     onToggleSpeed={handleToggleSpeed}
                     onToggleSound={handleToggleSound}
                     onToggleBgm={handleToggleBgm}
                     onChangeBgmVolume={handleChangeBgmVolume}
                     onChangeBatchSize={handleChangeBatchSize}
-                    onToggleStrictProcess={handleToggleStrictProcess}
                     onToggleManualNegotiation={handleToggleManualNegotiation}
                     onCycleAutoRestock={handleCycleAutoRestock}
                     onSetAutoRestockLimit={handleSetAutoRestockLimit}
                     onSetRuveruTask={handleSetRuveruTask}
+                    onStartTestPlay={handleStartTestPlay}
+                    onSaveSlot={handleSaveSlot}
+                    onLoadSlot={handleLoadSlot}
+                    onDeleteSlot={handleDeleteSlot}
                     onResetGame={handleResetGame}
                   />
                 )}
@@ -1037,6 +1281,15 @@ export default function App() {
           {/* Protagonist Level-Up Report Modal (Dragon Quest style + Fanfare Song #2) */}
           {activeLevelUp !== null && (
             <LevelUpModal report={activeLevelUp} onClose={handleCloseLevelUp} />
+          )}
+
+          {/* Monthly / Interim Management Meeting Modal (Full-body Tico & Ruveru + Analysis + Goals) */}
+          {activeMonthlyReport !== null && (
+            <MonthlyMeetingModal
+              report={activeMonthlyReport}
+              state={game}
+              onComplete={handleCompleteMonthlyMeeting}
+            />
           )}
 
           {/* Expedition Return Report & Instruction Modal */}
