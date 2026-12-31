@@ -1549,51 +1549,41 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               className="absolute left-[44%] bottom-[38%] w-[82px] h-[82px] z-20 cursor-pointer bg-transparent border-0 p-0 rounded-md hover:bg-amber-200/10 focus-visible:outline-2 focus-visible:outline-amber-300"
             />
 
-            {/* Bottom-Left Status Stack: Active Expedition Badges + Clickable Goal Progress Badge */}
-            <div className="absolute bottom-1.5 left-1.5 z-20 flex flex-col items-start gap-1 max-w-[90%]">
-              {activeStatusTags.length > 0 && (
-                <div className="flex flex-col items-start gap-0.5 max-w-full">
-                  {activeStatusTags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="px-1.5 py-[2px] rounded bg-[#241006]/88 border border-amber-300/65 text-amber-200 text-[10.5px] font-bold shadow truncate flex items-center gap-1 max-w-full"
-                    >
-                      <RpgIcon name="compass" className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{tag}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
+            {/* Bottom-Left Status Stack: Active Expedition Badges + Clickable In-Progress Goal Badge */}
+            {(activeStatusTags.length > 0 || (!goalEval.isCleared && !goalEval.allCompleted)) && (
+              <div className="absolute bottom-1.5 left-1.5 z-20 flex flex-col items-start gap-1 max-w-[90%]">
+                {activeStatusTags.length > 0 && (
+                  <div className="flex flex-col items-start gap-0.5 max-w-full">
+                    {activeStatusTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-1.5 py-[2px] rounded bg-[#241006]/88 border border-amber-300/65 text-amber-200 text-[10.5px] font-bold shadow truncate flex items-center gap-1 max-w-full"
+                      >
+                        <RpgIcon name="compass" className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{tag}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenGoalInfo();
-                }}
-                title={
-                  goalEval.allCompleted
-                    ? '全目標達成済み！タップで経営目標情報を確認'
-                    : goalEval.isCleared
-                      ? '目標達成済み！毎月末（30日終了時）の経営会議でまとめて発表・報酬受取！'
-                      : `目標「${goalEval.currentGoal?.title}」の進捗を確認（月末会議で達成発表）`
-                }
-                className={`px-2 py-0.5 rounded-full border text-[11px] font-extrabold shadow-md cursor-pointer flex items-center gap-1 transition-all hover:brightness-110 active:translate-y-[1px] max-w-full ${
-                  goalEval.isCleared
-                    ? 'bg-gradient-to-r from-[#fef08a] to-[#f59e0b] border-[#fffbeb] text-[#3b1c0a]'
-                    : 'bg-[#241006]/88 border-[#d6a449]/75 text-[#fde68a]'
-                }`}
-              >
-                <RpgIcon name={goalEval.allCompleted ? 'crown' : 'target'} className="w-3 h-3 shrink-0" />
-                <span className="truncate">
-                  {goalEval.allCompleted
-                    ? '全目標達成'
-                    : goalEval.isCleared
-                      ? '達成済(月末発表)'
-                      : `目標${goalEval.stageNumber}: ${goalEval.overallPct}%`}
-                </span>
-              </button>
-            </div>
+                {!goalEval.isCleared && !goalEval.allCompleted && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenGoalInfo();
+                    }}
+                    title={`目標「${goalEval.currentGoal?.title}」の進捗を確認（月末会議で達成発表）`}
+                    className="px-2 py-0.5 rounded-full border text-[11px] font-extrabold shadow-md cursor-pointer flex items-center gap-1 transition-all hover:brightness-110 active:translate-y-[1px] max-w-full bg-[#241006]/88 border-[#d6a449]/75 text-[#fde68a]"
+                  >
+                    <RpgIcon name="target" className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      {`目標${goalEval.stageNumber}: ${goalEval.overallPct}%`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Animated Visiting Customer (in front of counter on sunlit wooden floor) */}
             <div
