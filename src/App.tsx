@@ -535,15 +535,6 @@ export default function App() {
     }
   }, []);
 
-  const handleQuickPlaceExpeditionItem = useCallback((itemId: number) => {
-    playSfx('action', soundRef.current);
-    setGame((prev) => {
-      const emptySlot = prev.shelfSlots.slice(0, prev.shelfCount).findIndex((s) => s === null);
-      if (emptySlot < 0) return prev;
-      return placeItemOnShelf(prev, emptySlot, itemId);
-    });
-  }, []);
-
   const handleExpeditionInstruct = useCallback((instruction: ExpeditionInstruction) => {
     const rpt = activeExpeditionReportRef.current;
     if (!rpt) return;
@@ -1338,7 +1329,6 @@ export default function App() {
             <ExpeditionReportModal
               report={activeExpeditionReport}
               state={game}
-              onQuickPlaceOnShelf={handleQuickPlaceExpeditionItem}
               onInstruct={handleExpeditionInstruct}
               onFinish={handleFinishExpeditionReport}
             />

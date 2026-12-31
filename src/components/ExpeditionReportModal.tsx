@@ -13,7 +13,6 @@ export type ExpeditionInstruction =
 interface ExpeditionReportModalProps {
   report: ExpeditionReturnReport;
   state: GameState;
-  onQuickPlaceOnShelf: (itemId: number) => void;
   onInstruct: (instruction: ExpeditionInstruction) => void;
   onFinish: () => void;
 }
@@ -402,7 +401,6 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
 export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   report,
   state,
-  onQuickPlaceOnShelf,
   onInstruct,
   onFinish,
 }) => {
@@ -419,7 +417,6 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   const [showCustomPicker, setShowCustomPicker] = useState(false);
   const [pickedAreaId, setPickedAreaId] = useState(report.areaId);
   const [pickedDropKey, setPickedDropKey] = useState<string | null>(report.targetDropKey);
-  const [placedOnShelf, setPlacedOnShelf] = useState(false);
   const [closingLine, setClosingLine] = useState<ReportDialogueLine | null>(null);
 
   useEffect(() => {
@@ -427,7 +424,6 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
     setShowCustomPicker(false);
     setPickedAreaId(report.areaId);
     setPickedDropKey(report.targetDropKey);
-    setPlacedOnShelf(false);
     setClosingLine(null);
     if (report.injured !== 'none') {
       playSfx('injury', state.soundEnabled);
@@ -464,9 +460,6 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   const pickedAreaDays = getExpeditionDays(explorerLv, pickedArea.areaNumber, state.goalStage ?? 0);
   const pickedCost = getExpeditionCost(report.explorer, pickedArea.areaNumber);
   const foundItemDef = report.foundItemId ? SPEC_ITEM_MAP[report.foundItemId] : null;
-  const hasEmptyShelf = state.shelfSlots.slice(0, state.shelfCount).some((s) => s === null);
-  const alreadyOnShelf =
-    report.foundItemId !== null && state.shelfSlots.slice(0, state.shelfCount).includes(report.foundItemId);
 
   const handleAdvance = () => {
     if (closingLine) {
@@ -530,12 +523,21 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
 
   const isTicoSpeaking = currentLine.speaker === 'tico';
 
+  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isAtOrders) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea, label')) return;
+    handleAdvance();
+  };
+
   return (
     <div
-      className="absolute inset-0 z-50 bg-black/60 flex flex-col justify-between p-4 select-none"
+      className={`absolute inset-0 z-50 bg-black/60 flex flex-col justify-between p-4 select-none ${
+        isAtOrders ? '' : 'cursor-pointer'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={`${explorerName}の探索帰還報告`}
+      onClick={handleOverlayClick}
     >
       {/* Top Badge */}
       <div className="flex justify-center">
@@ -621,24 +623,6 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
               </div>
             </div>
           </div>
-
-          {isExploreMode && report.succeeded && report.foundItemId !== null && hasEmptyShelf && !alreadyOnShelf && !placedOnShelf && (
-            <button
-              type="button"
-              onClick={() => {
-                onQuickPlaceOnShelf(report.foundItemId!);
-                setPlacedOnShelf(true);
-              }}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#f6d97e] bg-[#9a3412] text-[#fffbeb] text-[12px] font-extrabold whitespace-nowrap cursor-pointer hover:brightness-110 shrink-0"
-            >
-              棚に並べる
-            </button>
-          )}
-          {placedOnShelf && (
-            <span className="px-2.5 py-1 rounded-[6px] bg-emerald-800/80 border border-emerald-400/60 text-emerald-100 text-[12px] font-bold whitespace-nowrap shrink-0">
-              棚に陳列済み
-            </span>
-          )}
         </div>
 
         {/* Center Instruction Menu (appears after dialogue finishes) */}
@@ -836,7 +820,6 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
         <div
           role={isAtOrders ? undefined : 'button'}
           tabIndex={isAtOrders ? undefined : 0}
-          onClick={handleAdvance}
           className={`rounded-[10px] bg-gradient-to-b from-[#1a2244] to-[#121731] border-[2.5px] border-[#e2be68] shadow-[0_8px_24px_rgba(0,0,0,0.65),inset_0_0_0_1px_rgba(255,235,170,0.2)] px-6 py-3.5 min-h-[92px] text-[#f8fafc] flex flex-col justify-between relative ${
             isAtOrders ? '' : 'cursor-pointer hover:brightness-105'
           }`}
@@ -845,10 +828,10 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
           <div className="flex items-center justify-between text-[12px] font-bold text-[#cbd5e1]/80 mt-1.5">
             <span>
               {closingLine
-                ? 'クリックで閉じる'
+                ? '画面タップで閉じる'
                 : isAtOrders
                   ? '中央のメニューから次の指示を選んでください'
-                  : `報告 ${lineIndex + 1} / ${lines.length}（クリックで次へ）`}
+                  : `報告 ${lineIndex + 1} / ${lines.length}（画面タップで次へ）`}
             </span>
             {!isAtOrders && (
               <span className="text-[14px] text-[#fde68a] animate-bounce" aria-hidden="true">

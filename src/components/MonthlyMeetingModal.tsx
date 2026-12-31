@@ -80,12 +80,22 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
     setLineIdx(0);
   };
 
+  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isFinalLine) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea, label')) return;
+    if (window.getSelection()?.toString()) return;
+    advance();
+  };
+
   return (
     <div
-      className="absolute inset-0 z-50 overflow-hidden select-none flex flex-col justify-between bg-[#1c0e07]"
+      className={`absolute inset-0 z-50 overflow-hidden select-none flex flex-col justify-between bg-[#1c0e07] ${
+        isFinalLine ? '' : 'cursor-pointer'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="月末経営会議"
+      onClick={handleOverlayClick}
     >
       {/* LAYER 0: Shop interior background in cozy night after-closing meeting lighting */}
       <img
@@ -747,9 +757,6 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
         <div
           role="button"
           tabIndex={0}
-          onClick={() => {
-            if (!isFinalLine) advance();
-          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();

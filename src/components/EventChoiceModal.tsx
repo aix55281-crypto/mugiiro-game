@@ -68,12 +68,21 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
 
   const isTicoSpeaking = currentLine.speaker === 'tico';
 
+  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isAtChoice) return;
+    if ((e.target as HTMLElement | null)?.closest('button, a, input, select, textarea, label')) return;
+    handleAdvance();
+  };
+
   return (
     <div
-      className="absolute inset-0 z-50 bg-black/55 flex flex-col justify-between p-4 select-none"
+      className={`absolute inset-0 z-50 bg-black/55 flex flex-col justify-between p-4 select-none ${
+        isAtChoice ? '' : 'cursor-pointer'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={event.badge}
+      onClick={handleOverlayClick}
     >
       {/* Top Event Badge */}
       <div className="flex justify-center">
@@ -162,7 +171,6 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
         <div
           role={isAtChoice ? undefined : 'button'}
           tabIndex={isAtChoice ? undefined : 0}
-          onClick={handleAdvance}
           className={`rounded-[10px] bg-gradient-to-b from-[#1a2244] to-[#121731] border-[2.5px] border-[#e2be68] shadow-[0_8px_24px_rgba(0,0,0,0.65),inset_0_0_0_1px_rgba(255,235,170,0.2)] px-6 py-4 min-h-[104px] text-[#f8fafc] flex flex-col justify-between relative ${
             isAtChoice ? '' : 'cursor-pointer hover:brightness-105'
           }`}
@@ -171,10 +179,10 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
           <div className="flex items-center justify-between text-[12.5px] font-bold text-[#cbd5e1]/80 mt-2">
             <span>
               {reaction
-                ? 'クリックで営業に戻る'
+                ? '画面タップで営業に戻る'
                 : isAtChoice
                   ? '画面中央の選択肢から選んでください'
-                  : `会話 ${lineIndex + 1} / ${event.lines.length}（クリックで次へ）`}
+                  : `会話 ${lineIndex + 1} / ${event.lines.length}（画面タップで次へ）`}
             </span>
             {!isAtChoice && (
               <span className="text-[15px] text-[#fde68a] animate-bounce" aria-hidden="true">

@@ -90,13 +90,14 @@ export function isProcessedOutputRevealed(
  * so processing them into higher-value goods is the core path to profit!
  */
 export function getEffectiveMarketBuyPrice(itemId: number, rawBuyPrice: number): number {
-  if (itemId === NEWSPAPER_ITEM_ID || isWeaponItem(itemId) || isProcessedProduct(itemId)) {
-    return rawBuyPrice;
-  }
   const def = SPEC_ITEM_MAP[itemId];
-  if (!def || def.price <= 2) return rawBuyPrice;
+  if (itemId === NEWSPAPER_ITEM_ID || isWeaponItem(itemId) || isProcessedProduct(itemId)) {
+    return def && def.price > 1 ? Math.min(rawBuyPrice, def.price - 1) : rawBuyPrice;
+  }
+  if (!def || def.price <= 1) return rawBuyPrice;
+  if (def.price === 2) return Math.min(rawBuyPrice, 1);
   const minRawBuy = Math.min(def.price - 1, Math.ceil(def.price * 0.87));
-  return Math.max(rawBuyPrice, minRawBuy);
+  return Math.min(def.price - 1, Math.max(rawBuyPrice, minRawBuy));
 }
 
 export const MAX_AUTO_PROCESS_SLOTS = 5;

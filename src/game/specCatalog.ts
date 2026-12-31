@@ -4799,37 +4799,37 @@ export const SPEC_MARKET_ITEMS: MarketItemDef[] = [
     "market": "fruit",
     "itemId": 465,
     "name": "プチピーナッツ",
-    "buyPrice": 6
+    "buyPrice": 5
   },
   {
     "market": "fruit",
     "itemId": 480,
     "name": "夏蜜柑",
-    "buyPrice": 40
+    "buyPrice": 35
   },
   {
     "market": "fruit",
     "itemId": 470,
     "name": "イシュワルドトマト",
-    "buyPrice": 42
+    "buyPrice": 37
   },
   {
     "market": "fruit",
     "itemId": 487,
     "name": "グリーンオレンジ",
-    "buyPrice": 60
+    "buyPrice": 53
   },
   {
     "market": "fruit",
     "itemId": 475,
     "name": "イシュワルドレタス",
-    "buyPrice": 65
+    "buyPrice": 57
   },
   {
     "market": "fruit",
     "itemId": 478,
     "name": "イシュワルドレモン",
-    "buyPrice": 86
+    "buyPrice": 76
   }
 ];
 
