@@ -246,37 +246,42 @@ function buildRuveruDailyComment(
       excited: false,
     };
   }
-  if (report.netProfit < 0) {
-    const severe = report.netProfit <= -300;
+  const finalNet =
+    report.finalNetProfit ??
+    report.salesGold - report.maintenanceCost - (report.purchaseCost ?? 0);
+  if (finalNet < 0) {
+    const severe = finalNet <= -300;
     return {
       mood: severe ? 'sigh' : 'sweat',
-      headline: `むむっ…本日は維持費がかさみ ${report.netProfit.toLocaleString()}G の赤字となりました。`,
+      headline: `むむっ…仕入れや維持費を含めた純利益は ${finalNet.toLocaleString()}G でした。`,
       advice:
         report.maintenanceCost > report.salesGold
           ? '在庫や動物の維持費が売上を上回っています。よく売れる高単価商品を優先して並べましょう！'
-          : advice,
+          : (report.purchaseCost ?? 0) > report.salesGold
+            ? '今日の仕入れ・依頼費が売上を上回りました。在庫を売り切るか加工して回収しましょう！'
+            : advice,
       excited: false,
     };
   }
-  if (report.netProfit >= 1500) {
+  if (finalNet >= 1500) {
     return {
       mood: 'surprised',
-      headline: `素晴らしい結果です！純利益 +${report.netProfit.toLocaleString()}G、お店は大繁盛ですね！`,
+      headline: `素晴らしい結果です！最終の純利益 +${finalNet.toLocaleString()}G、お店は大繁盛ですね！`,
       advice,
       excited: true,
     };
   }
-  if (report.netProfit >= 400) {
+  if (finalNet >= 400) {
     return {
       mood: 'happy',
-      headline: `いい感じですね！本日も順調に +${report.netProfit.toLocaleString()}G の黒字で終えました。`,
+      headline: `いい感じですね！仕入れ・維持費を引いた純利益も +${finalNet.toLocaleString()}G の黒字です。`,
       advice,
       excited: true,
     };
   }
   return {
     mood: 'normal',
-    headline: `本日もお疲れ様でした。まずは堅実に +${report.netProfit.toLocaleString()}G の収支です。`,
+    headline: `本日もお疲れ様でした。仕入れ・維持費を引いた純利益は +${finalNet.toLocaleString()}G です。`,
     advice,
     excited: false,
   };
@@ -745,6 +750,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
           const topItems = rpt.topItems ?? [];
           const avgSpend = rpt.avgSpendPerBuyer ?? (rpt.buyers > 0 ? Math.round(rpt.salesGold / rpt.buyers) : 0);
           const purchaseCost = rpt.purchaseCost ?? 0;
+          const finalNetProfit =
+            rpt.finalNetProfit ?? rpt.salesGold - rpt.maintenanceCost - purchaseCost;
+          const isFinalProfit = finalNetProfit >= 0;
           const buyerRate = rpt.visitors > 0 ? Math.round((rpt.buyers / rpt.visitors) * 100) : 0;
           const goalEval = evaluateGoalProgress(state);
           const activeMorningFair = isWeaponDay
@@ -862,31 +870,40 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-1 border-t border-dashed border-[#d4aa62] flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0 pl-0.5">
-                        <span className="text-[15.5px] font-extrabold text-[#4a2610] whitespace-nowrap">
-                          本日のもうけ
+                    <div className="pt-1 border-t border-dashed border-[#d4aa62] flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0 pl-0.5">
+                          <span className="text-[15.5px] font-black text-[#4a2610] whitespace-nowrap">
+                            純利益（最終）
+                          </span>
+                          {hasProfitRecord && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
+                              新記録
+                            </span>
+                          )}
+                          {hasDeficitRecord && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none shrink-0">
+                              最大赤字
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[23px] font-black tracking-tight tabular-nums leading-none whitespace-nowrap ${
+                            isFinalProfit ? 'text-[#166534]' : 'text-[#b91c1c]'
+                          }`}
+                        >
+                          {isFinalProfit ? '+' : ''}
+                          {finalNetProfit.toLocaleString()}
+                          <span className="text-[15px] ml-0.5 font-extrabold">G</span>
                         </span>
-                        {hasProfitRecord && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
-                            新記録
-                          </span>
-                        )}
-                        {hasDeficitRecord && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none shrink-0">
-                            最大赤字
-                          </span>
-                        )}
                       </div>
-                      <span
-                        className={`text-[23px] font-black tracking-tight tabular-nums leading-none whitespace-nowrap ${
-                          isProfit ? 'text-[#166534]' : 'text-[#b91c1c]'
-                        }`}
-                      >
-                        {isProfit ? '+' : ''}
-                        {operatingProfit.toLocaleString()}
-                        <span className="text-[15px] ml-0.5 font-extrabold">G</span>
-                      </span>
+                      <div className="flex items-center justify-between gap-2 pl-0.5 text-[11px] font-bold text-[#7c5333] tabular-nums leading-tight">
+                        <span>売上 − 維持費 − 仕入・依頼</span>
+                        <span className={isProfit ? 'text-[#166534]' : 'text-[#b91c1c]'}>
+                          営業利益(維持費のみ): {isProfit ? '+' : ''}
+                          {operatingProfit.toLocaleString()}G
+                        </span>
+                      </div>
                     </div>
                   </div>
 

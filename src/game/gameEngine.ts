@@ -2409,9 +2409,13 @@ export function closeDayAndStartNextMorning(
     notes.push('【イベント】シバの誕生日！お祝い返しに500Gもらった！');
   }
 
-  const summary = `朝になりました！（昨日のもうけ ${
+  const todayPurchaseCost = state.todayPurchaseCost ?? 0;
+  const finalNetProfit = state.todaySales - maintenance - todayPurchaseCost;
+  const summary = `朝になりました！（昨日の純利益 ${
+    finalNetProfit >= 0 ? '+' : ''
+  }${finalNetProfit.toLocaleString()}G / 営業利益 ${
     operatingProfit >= 0 ? '+' : ''
-  }${operatingProfit.toLocaleString()}G / 維持費-${maintenance}G${levelUpMsg}）`;
+  }${operatingProfit.toLocaleString()}G・維持費-${maintenance}G${levelUpMsg}）`;
 
   const shelfScale = Math.max(0.75, state.shelfCount / 4);
   const rank: 'S' | 'A' | 'B' | 'C' =
@@ -2508,7 +2512,8 @@ export function closeDayAndStartNextMorning(
     maintenanceCost: maintenance,
     netProfit: operatingProfit,
     operatingProfit,
-    purchaseCost: state.todayPurchaseCost ?? 0,
+    purchaseCost: todayPurchaseCost,
+    finalNetProfit,
     topItems: todayTopItems,
     avgSpendPerBuyer,
     rank,

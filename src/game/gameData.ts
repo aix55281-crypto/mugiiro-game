@@ -181,6 +181,7 @@ export interface DailyReport {
   }>;
   operatingProfit?: number;
   purchaseCost?: number;
+  finalNetProfit?: number;
   topItems?: ItemSaleSummary[];
   avgSpendPerBuyer?: number;
   rank?: 'S' | 'A' | 'B' | 'C';
