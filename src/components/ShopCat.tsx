@@ -8,7 +8,7 @@ export type CatEventType =
   | 'petted'
   | 'customer_startle';
 
-type CatSpotId =
+export type CatSpotId =
   | 'floor_left'
   | 'floor_center'
   | 'floor_right'
@@ -28,53 +28,53 @@ interface CatSpot {
   defaultFacing: CatFacing;
 }
 
-// Coordinates tuned to shop_counter_bg.jpg with object-cover object-[18%_center]
+// Coordinates pixel-calibrated to shop_counter_bg.jpg with object-cover object-[18%_center]
 const CAT_SPOTS: Record<CatSpotId, CatSpot> = {
   floor_left: {
     id: 'floor_left',
-    leftPct: 16,
-    bottomPct: 11,
+    leftPct: 22,
+    bottomPct: 14,
     widthPx: 46,
     surface: 'floor',
     defaultFacing: 'right',
   },
   floor_center: {
     id: 'floor_center',
-    leftPct: 43,
-    bottomPct: 8,
+    leftPct: 46,
+    bottomPct: 9,
     widthPx: 48,
     surface: 'floor',
     defaultFacing: 'front',
   },
   floor_right: {
     id: 'floor_right',
-    leftPct: 67,
-    bottomPct: 10,
+    leftPct: 76,
+    bottomPct: 13,
     widthPx: 46,
     surface: 'floor',
     defaultFacing: 'left',
   },
   counter_left: {
     id: 'counter_left',
-    leftPct: 26,
-    bottomPct: 37,
-    widthPx: 38,
+    leftPct: 35,
+    bottomPct: 41,
+    widthPx: 39,
     surface: 'counter',
     defaultFacing: 'front',
   },
   register: {
     id: 'register',
     leftPct: 50,
-    bottomPct: 44,
-    widthPx: 36,
+    bottomPct: 49,
+    widthPx: 38,
     surface: 'register',
     defaultFacing: 'front',
   },
   counter_right: {
     id: 'counter_right',
-    leftPct: 72,
-    bottomPct: 37,
-    widthPx: 38,
+    leftPct: 73,
+    bottomPct: 41,
+    widthPx: 39,
     surface: 'counter',
     defaultFacing: 'left',
   },
@@ -94,7 +94,7 @@ const PET_EMOTES = ['♪', 'にゃ〜！', 'ごろごろ…', '♡', 'なぁに�
 interface ShopCatProps {
   spriteFilter: string;
   customerPresent: boolean;
-  onCatEvent?: (event: CatEventType) => void;
+  onCatEvent?: (event: CatEventType, meta?: { spotId: CatSpotId }) => void;
 }
 
 export const ShopCat: React.FC<ShopCatProps> = ({
@@ -111,11 +111,23 @@ export const ShopCat: React.FC<ShopCatProps> = ({
 
   const spotRef = useRef<CatSpotId>(spotId);
   const onCatEventRef = useRef(onCatEvent);
+  const customerPresentRef = useRef(customerPresent);
   const prevCustomerRef = useRef(customerPresent);
   const busyUntilRef = useRef<number>(0);
+  const firstMoveDoneRef = useRef<boolean>(false);
+  const petTimerRef = useRef<number | null>(null);
 
   spotRef.current = spotId;
   onCatEventRef.current = onCatEvent;
+  customerPresentRef.current = customerPresent;
+
+  useEffect(() => {
+    return () => {
+      if (petTimerRef.current !== null) {
+        window.clearTimeout(petTimerRef.current);
+      }
+    };
+  }, []);
 
   const showEmote = (text: string) => {
     setEmote({ id: Date.now() + Math.random(), text });
@@ -140,7 +152,7 @@ export const ShopCat: React.FC<ShopCatProps> = ({
     setAction('surprised');
     setFacing('front');
     showEmote('!');
-    onCatEventRef.current?.('customer_startle');
+    onCatEventRef.current?.('customer_startle', { spotId: spotRef.current });
 
     const t = window.setTimeout(() => {
       setAction('sit');
@@ -165,10 +177,16 @@ export const ShopCat: React.FC<ShopCatProps> = ({
         const curId = spotRef.current;
         const curSpot = CAT_SPOTS[curId];
 
-        // Choose next spot (slightly favor register & sunlit floor so player sees it often!)
-        const candidates = SPOT_LIST.filter((id) => id !== curId);
+        // Choose next spot: first move hops straight to the register so players notice it right away
+        const candidates = SPOT_LIST.filter(
+          (id) =>
+            id !== curId && !(customerPresentRef.current && id === 'floor_right')
+        );
         let nextId: CatSpotId;
-        if (curId !== 'register' && Math.random() < 0.28) {
+        if (!firstMoveDoneRef.current && curId !== 'register') {
+          firstMoveDoneRef.current = true;
+          nextId = 'register';
+        } else if (curId !== 'register' && Math.random() < 0.3) {
           nextId = 'register';
         } else {
           nextId = candidates[Math.floor(Math.random() * candidates.length)];
@@ -201,7 +219,7 @@ export const ShopCat: React.FC<ShopCatProps> = ({
             setAction(restPose);
             if (nextSpot.surface === 'floor' && Math.random() < 0.35) {
               showEmote('♪');
-              onCatEventRef.current?.('floor');
+              onCatEventRef.current?.('floor', { spotId: nextId });
             }
           }, dur + 80);
 
@@ -220,13 +238,13 @@ export const ShopCat: React.FC<ShopCatProps> = ({
             if (nextId === 'register') {
               setAction('sit');
               showEmote('ごろごろ…');
-              onCatEventRef.current?.('register');
+              onCatEventRef.current?.('register', { spotId: nextId });
             } else if (nextSpot.surface === 'counter') {
               setAction(Math.random() < 0.5 ? 'idle' : 'sit');
-              onCatEventRef.current?.('counter');
+              onCatEventRef.current?.('counter', { spotId: nextId });
             } else {
               setAction('sit');
-              onCatEventRef.current?.('floor');
+              onCatEventRef.current?.('floor', { spotId: nextId });
             }
           }, dur + 80);
 
@@ -239,8 +257,8 @@ export const ShopCat: React.FC<ShopCatProps> = ({
       }, delayMs);
     };
 
-    // First playful move shortly after entering the shop (hops toward the register!)
-    scheduleNext(3400);
+    // First playful move shortly after entering the shop (hops straight onto the register!)
+    scheduleNext(3200);
 
     return () => {
       alive = false;
@@ -255,17 +273,21 @@ export const ShopCat: React.FC<ShopCatProps> = ({
     setAction('surprised');
     setFacing('front');
     showEmote(PET_EMOTES[Math.floor(Math.random() * PET_EMOTES.length)]);
-    onCatEventRef.current?.('petted');
+    onCatEventRef.current?.('petted', { spotId: spotRef.current });
 
-    window.setTimeout(() => {
+    if (petTimerRef.current !== null) {
+      window.clearTimeout(petTimerRef.current);
+    }
+    petTimerRef.current = window.setTimeout(() => {
       setAction('sit');
+      petTimerRef.current = null;
     }, 1050);
   };
 
   const spot = CAT_SPOTS[spotId];
 
   // Pick crisp frame from the sliced character sheet
-  let spriteSrc = ASSET_PATHS.catSprites.sitting;
+  let spriteSrc: string = ASSET_PATHS.catSprites.sitting;
   if (action === 'surprised') {
     spriteSrc = ASSET_PATHS.catSprites.surprised;
   } else if (action === 'sit') {
@@ -301,7 +323,7 @@ export const ShopCat: React.FC<ShopCatProps> = ({
 
   return (
     <div
-      className="pointer-events-none absolute z-[11] -translate-x-1/2"
+      className="pointer-events-none absolute z-[22] -translate-x-1/2"
       style={{
         left: `${spot.leftPct}%`,
         bottom: `${spot.bottomPct}%`,

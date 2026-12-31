@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASSET_PATHS, GameState } from '../game/gameData';
-import { CatEventType, ShopCat } from './ShopCat';
+import { CatEventType, CatSpotId, ShopCat } from './ShopCat';
 import {
   formatDateJa,
   formatTimeJa,
@@ -848,6 +848,18 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
       ticoMood: 'happy',
       ruveru: 'お城は維持費が大変ですよ！まずは借金返済とお店の拡張を優先しましょう。',
       ruveruMood: 'sweat',
+    },
+    {
+      tico: 'うちの看板猫ちゃん、いつの間にかレジの上でお昼寝してるんだよね〜',
+      ticoMood: 'happy',
+      ruveru: 'お客さんにも大人気ですからね。招き猫としてしっかり働いてくれています。',
+      ruveruMood: 'happy',
+    },
+    {
+      tico: 'にゃんこに「おいしいお魚あげるよ〜」って言ったら、尻尾ぴんって立てて寄ってきた！',
+      ticoMood: 'blush',
+      ruveru: 'ティコ様、お店の食材を勝手に食べさせてはいけませんよ？',
+      ruveruMood: 'sweat',
     }
   );
 
@@ -928,18 +940,26 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
     ticoMood: TicoMood;
     ruveruMood: RuveruMood;
   } | null>(null);
+  const [customerCatNote, setCustomerCatNote] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const catReactionTimerRef = useRef<number | null>(null);
+  const customerCatNoteTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (catReactionTimerRef.current !== null) {
         window.clearTimeout(catReactionTimerRef.current);
       }
+      if (customerCatNoteTimerRef.current !== null) {
+        window.clearTimeout(customerCatNoteTimerRef.current);
+      }
     };
   }, []);
 
   const handleCatEvent = useCallback(
-    (event: CatEventType) => {
+    (event: CatEventType, meta?: { spotId: CatSpotId }) => {
       const pools: Record<
         CatEventType,
         Array<{
@@ -1018,7 +1038,26 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
       const pool = pools[event];
       const pick = pool[Math.floor(Math.random() * pool.length)];
       if (event === 'petted') {
-        playSfx('confirm', state.soundEnabled);
+        playSfx('animal', state.soundEnabled);
+      }
+
+      if (event === 'customer_startle') {
+        const noteText =
+          meta?.spotId === 'register'
+            ? 'わ、レジの上に猫ちゃんが！'
+            : Math.random() < 0.5
+              ? 'わっ、かわいい看板猫がいる♪'
+              : '猫がいるお店なんだね〜';
+        setCustomerCatNote({
+          id: Date.now() + Math.random(),
+          text: noteText,
+        });
+        if (customerCatNoteTimerRef.current !== null) {
+          window.clearTimeout(customerCatNoteTimerRef.current);
+        }
+        customerCatNoteTimerRef.current = window.setTimeout(() => {
+          setCustomerCatNote(null);
+        }, 2800);
       }
 
       setCatReaction({
@@ -1534,7 +1573,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     : `${ambientSpeaker}-${ambientSpeaker === 'tico' ? currentDialogue.tico.slice(0, 10) : currentDialogue.ruveru.slice(0, 10)}`
                 }
                 data-testid="mugi-comment"
-                className={`animate-bubble-pop pointer-events-none absolute z-20 max-w-[88%] ${
+                className={`animate-bubble-pop pointer-events-none absolute z-30 max-w-[88%] ${
                   activeStatusTags.length > 0 ? 'top-[22%]' : 'top-[7%]'
                 } ${(catReaction?.speaker ?? ambientSpeaker) === 'tico' ? 'right-[3%]' : 'left-[3%]'}`}
               >
@@ -1593,7 +1632,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             {/* Mugi Dynamic Dialogue Bubble */}
             {visit?.mugiLine && (
               <div
-                className="parchment-box absolute top-[12%] left-[4%] z-20 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
+                className="parchment-box absolute top-[12%] left-[4%] z-30 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
                 role="status"
               >
                 {visit.mugiLine}
@@ -1603,13 +1642,24 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             {/* Customer Dynamic Dialogue Bubble */}
             {visit?.customerLine && (
               <div
-                className="parchment-box absolute top-[28%] right-[4%] z-20 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
+                className="parchment-box absolute top-[28%] right-[4%] z-30 max-w-[86%] px-2.5 py-1 rounded-[9px] text-[13.5px] font-bold text-[#2c1509] leading-tight shadow-lg"
                 role="status"
               >
                 <span className="text-[11px] text-[#7c3d0c] mr-1">
                   {visit.isWealthy ? `富裕${visit.customerType}` : visit.customerType}
                 </span>
                 {visit.customerLine}
+              </div>
+            )}
+
+            {/* Brief Visiting Customer Reaction to the Shop Cat */}
+            {visit && customerCatNote && !visit.customerLine && (
+              <div
+                key={customerCatNote.id}
+                className="animate-bubble-pop parchment-box pointer-events-none absolute right-[4%] bottom-[32%] z-30 max-w-[74%] px-2 py-1 rounded-[8px] text-[11px] font-bold text-[#2c1509] leading-tight shadow-md"
+                role="status"
+              >
+                {customerCatNote.text}
               </div>
             )}
 
