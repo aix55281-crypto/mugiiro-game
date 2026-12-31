@@ -539,19 +539,29 @@ export default function App() {
   const handleExpeditionInstruct = useCallback((instruction: ExpeditionInstruction) => {
     const rpt = activeExpeditionReportRef.current;
     if (!rpt) return;
-    if (instruction.type === 'repeat') {
-      playSfx('action', soundRef.current);
-      setGame((prev) => dispatchExploration(prev, rpt.explorer, rpt.areaId, rpt.targetDropKey));
-    } else if (instruction.type === 'custom') {
-      playSfx('action', soundRef.current);
-      setGame((prev) =>
-        dispatchExploration(prev, rpt.explorer, instruction.areaId, instruction.targetDropKey)
-      );
+    const explorerName = rpt.explorer === 'firu' ? 'フィル' : 'シオ';
+    if (instruction.type === 'repeat' || instruction.type === 'custom') {
+      const targetAreaId = instruction.type === 'repeat' ? rpt.areaId : instruction.areaId;
+      const targetDropKey = instruction.type === 'repeat' ? rpt.targetDropKey : instruction.targetDropKey;
+      setGame((prev) => {
+        const beforeMission = rpt.explorer === 'firu' ? prev.firuMission : prev.sioMission;
+        const next = dispatchExploration(prev, rpt.explorer, targetAreaId, targetDropKey);
+        const afterMission = rpt.explorer === 'firu' ? next.firuMission : next.sioMission;
+        if (!beforeMission && !afterMission) {
+          playSfx('cursor', soundRef.current);
+          return {
+            ...prev,
+            townMessage: `資金不足のため、${explorerName}の探索継続は自動的にキャンセルしました。`,
+          };
+        }
+        playSfx('action', soundRef.current);
+        return next;
+      });
     } else {
       playSfx('cursor', soundRef.current);
       setGame((prev) => ({
         ...prev,
-        townMessage: `${rpt.explorer === 'firu' ? 'フィル' : 'シオ'}は待機中。いつでも探索を指示できます。`,
+        townMessage: `${explorerName}は待機中。いつでも探索を指示できます。`,
       }));
     }
   }, []);

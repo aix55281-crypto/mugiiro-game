@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RpgIcon } from './RpgIcon';
 import { ASSET_PATHS, ExpeditionReturnReport, GameState } from '../game/gameData';
 import { getAreaQuantityBonus, getExpeditionCost, getExpeditionDays } from '../game/gameEngine';
@@ -418,6 +418,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   const [pickedAreaId, setPickedAreaId] = useState(report.areaId);
   const [pickedDropKey, setPickedDropKey] = useState<string | null>(report.targetDropKey);
   const [closingLine, setClosingLine] = useState<ReportDialogueLine | null>(null);
+  const autoCancelledRef = useRef(false);
 
   useEffect(() => {
     setLineIndex(0);
@@ -425,6 +426,7 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
     setPickedAreaId(report.areaId);
     setPickedDropKey(report.targetDropKey);
     setClosingLine(null);
+    autoCancelledRef.current = false;
     if (report.injured !== 'none') {
       playSfx('injury', state.soundEnabled);
     } else if (report.mode === 'boss' && report.battleWon) {
@@ -456,10 +458,30 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   const isExploreMode = reportMode === 'explore';
   const reportArea = areas.find((a) => a.id === report.areaId) ?? areas[0];
   const repeatCost = getExpeditionCost(report.explorer, reportArea.areaNumber);
+  const unlockedAreaList = areas.filter((a) => unlockedAreas.includes(a.id));
+  const minUnlockedAreaCost =
+    unlockedAreaList.length > 0
+      ? Math.min(...unlockedAreaList.map((a) => getExpeditionCost(report.explorer, a.areaNumber)))
+      : repeatCost;
+  const cannotAffordAnyArea = state.gold < minUnlockedAreaCost;
   const pickedArea = areas.find((a) => a.id === pickedAreaId) ?? areas[0];
   const pickedAreaDays = getExpeditionDays(explorerLv, pickedArea.areaNumber, state.goalStage ?? 0);
   const pickedCost = getExpeditionCost(report.explorer, pickedArea.areaNumber);
   const foundItemDef = report.foundItemId ? SPEC_ITEM_MAP[report.foundItemId] : null;
+
+  useEffect(() => {
+    if (isAtOrders && injuryDays <= 0 && cannotAffordAnyArea && !autoCancelledRef.current) {
+      autoCancelledRef.current = true;
+      onInstruct({ type: 'rest' });
+      setClosingLine({
+        speaker: 'explorer',
+        expExpr: 'normal',
+        text: isFiru
+          ? `お金が足りないみたいだから（所持${state.gold.toLocaleString()}G／最安${minUnlockedAreaCost.toLocaleString()}G）、継続の依頼は自動でキャンセルして休んでおくね！`
+          : `資金が足りないようだ（所持${state.gold.toLocaleString()}G／最安${minUnlockedAreaCost.toLocaleString()}G）。継続の契約は自動的にキャンセルし、待機しておこう。`,
+      });
+    }
+  }, [isAtOrders, injuryDays, cannotAffordAnyArea, isFiru, state.gold, minUnlockedAreaCost, onInstruct]);
 
   const handleAdvance = () => {
     if (closingLine) {
@@ -472,17 +494,32 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
   };
 
   const handleOrder = (instruction: ExpeditionInstruction) => {
-    onInstruct(instruction);
-    if (instruction.type === 'repeat') {
+    if (instruction.type === 'repeat' && state.gold < repeatCost) {
+      onInstruct({ type: 'rest' });
       setClosingLine({
         speaker: 'explorer',
-        expExpr: 'happy',
+        expExpr: 'normal',
         text: isFiru
-          ? `了解！それじゃあもう一回「${report.areaName}」へ行ってくるね！`
-          : `わかった。再び「${report.areaName}」へ向かおう。任せておけ。`,
+          ? `おっと、依頼料が足りないみたいだから（${repeatCost.toLocaleString()}G）、今回の継続は自動でキャンセルして休んでおくね！`
+          : `依頼料（${repeatCost.toLocaleString()}G）が不足しているため、継続の契約は自動的にキャンセルし、待機しておこう。`,
       });
-    } else if (instruction.type === 'custom') {
+      return;
+    }
+    if (instruction.type === 'custom') {
       const targetArea = areas.find((a) => a.id === instruction.areaId) ?? pickedArea;
+      const targetCost = getExpeditionCost(report.explorer, targetArea.areaNumber);
+      if (state.gold < targetCost) {
+        onInstruct({ type: 'rest' });
+        setClosingLine({
+          speaker: 'explorer',
+          expExpr: 'normal',
+          text: isFiru
+            ? `おっと、依頼料が足りないみたいだから（${targetCost.toLocaleString()}G）、今回の出発は自動でキャンセルして休んでおくね！`
+            : `依頼料（${targetCost.toLocaleString()}G）が不足しているため、出発の契約は自動的にキャンセルし、待機しておこう。`,
+        });
+        return;
+      }
+      onInstruct(instruction);
       const targetDrop = instruction.targetDropKey
         ? targetArea.drops.find((d) => d.dropKey === instruction.targetDropKey)
         : null;
@@ -493,6 +530,17 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
         text: isFiru
           ? `オッケー！「${targetArea.name}」へ${targetLabel}出発してくるね！`
           : `承知した。「${targetArea.name}」へ${targetLabel}向かおう。成果を待っていてくれ。`,
+      });
+      return;
+    }
+    onInstruct(instruction);
+    if (instruction.type === 'repeat') {
+      setClosingLine({
+        speaker: 'explorer',
+        expExpr: 'happy',
+        text: isFiru
+          ? `了解！それじゃあもう一回「${report.areaName}」へ行ってくるね！`
+          : `わかった。再び「${report.areaName}」へ向かおう。任せておけ。`,
       });
     } else {
       setClosingLine({
@@ -653,12 +701,18 @@ export const ExpeditionReportModal: React.FC<ExpeditionReportModalProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={injuryDays > 0}
+                    disabled={injuryDays > 0 || cannotAffordAnyArea}
                     onClick={() => setShowCustomPicker(true)}
                     className="py-2.5 px-4 rounded-[8px] border-2 border-[#93c5fd] bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] text-[#eff6ff] text-[15px] font-extrabold shadow cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between"
                   >
                     <span><RpgIcon name="target" className="w-3.5 h-3.5 mr-1" />探索地・アイテムを指定して出発させる</span>
-                    <span className="text-[12px] text-[#dbeafe]">エリア＆狙い選択</span>
+                    <span className="text-[12px] text-[#dbeafe] tabular-nums">
+                      {injuryDays > 0
+                        ? `休養中(あと${injuryDays}日)`
+                        : cannotAffordAnyArea
+                          ? `資金不足(最安${minUnlockedAreaCost.toLocaleString()}G)`
+                          : 'エリア＆狙い選択'}
+                    </span>
                   </button>
                   <button
                     type="button"
