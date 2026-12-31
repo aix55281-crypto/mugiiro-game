@@ -1953,9 +1953,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           </div>
         </div>
 
-        {/* 2B. UNIFIED FULL-WIDTH BOTTOM WINDOW: Ornate Item Inspector (63%) + Live Shop Log (37%) */}
+        {/* 2B. UNIFIED FULL-WIDTH BOTTOM WINDOW: Live Shop Log (37%) + Ornate Item Inspector (63%) */}
         <div
-          className="rpg-info-window relative z-20 px-3.5 py-2 h-[222px] shrink-0 grid grid-cols-[minmax(0,63fr)_minmax(0,37fr)] gap-3 text-left overflow-hidden"
+          className="rpg-info-window relative z-20 px-3.5 py-2 h-[222px] shrink-0 grid grid-cols-[minmax(0,37fr)_minmax(0,63fr)] gap-3 text-left overflow-hidden"
           aria-label="商品情報とログウィンドウ"
         >
           {/* Decorative Brass Corner Ornaments */}
@@ -1964,9 +1964,42 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           <span className="rpg-info-corner bottom-[5px] left-[5px]" aria-hidden="true" />
           <span className="rpg-info-corner bottom-[5px] right-[5px]" aria-hidden="true" />
 
-          {/* Left Side (63%): Always-visible Selected Shelf Item Detail Panel (Sample C: Encyclopedia Card) */}
+          {/* Left Side (37%): Always-visible Live Shop Log */}
           <div
-            className="min-w-0 h-full flex flex-col justify-between overflow-hidden"
+            className="min-w-0 h-full flex flex-col gap-1 overflow-hidden"
+            data-testid="town-message"
+          >
+            <div className="h-[24px] flex items-center justify-between gap-2 shrink-0 px-0.5">
+              <span className="text-[12.5px] font-black leading-none text-[#5c3018] whitespace-nowrap inline-flex items-center gap-1">
+                <RpgIcon name="clipboard" className="w-3.5 h-3.5" />
+                <span>お店の記録</span>
+              </span>
+              <span className="h-[22px] px-2 rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold leading-none tabular-nums whitespace-nowrap inline-flex items-center">
+                本日 来店 {state.todayVisitors}人 / 購入 {state.todayBuyers}人
+              </span>
+            </div>
+            <div className="rpg-lore-card flex-1 min-h-0 px-2 py-1 text-[#2c1509] overflow-y-auto">
+              <div className="flex flex-col gap-1">
+                {activityLog.slice(0, 10).map((entry, idx) => (
+                  <div
+                    key={`${idx}-${entry.slice(0, 12)}`}
+                    className={`text-[12.5px] leading-snug ${
+                      idx === 0
+                        ? 'font-extrabold text-[#241005] bg-[#ffeab3]/65 rounded px-1.5 py-0.5 border border-[#d6a449]/60'
+                        : 'font-bold text-[#6e4526]/90 px-1'
+                    }`}
+                  >
+                    {idx === 0 ? '› ' : '・ '}
+                    {entry}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Side (63%): Always-visible Selected Shelf Item Detail Panel (Sample C: Encyclopedia Card) */}
+          <div
+            className="rpg-info-divider min-w-0 h-full pl-3 flex flex-col justify-between overflow-hidden"
             data-testid="item-description"
           >
             {selectedDef ? (
@@ -2425,39 +2458,6 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 )}
               </div>
             )}
-          </div>
-
-          {/* Right Side (37%): Always-visible Live Shop Log */}
-          <div
-            className="rpg-info-divider min-w-0 h-full pl-3 flex flex-col gap-1 overflow-hidden"
-            data-testid="town-message"
-          >
-            <div className="h-[24px] flex items-center justify-between gap-2 shrink-0 px-0.5">
-              <span className="text-[12.5px] font-black leading-none text-[#5c3018] whitespace-nowrap inline-flex items-center gap-1">
-                <RpgIcon name="clipboard" className="w-3.5 h-3.5" />
-                <span>お店の記録</span>
-              </span>
-              <span className="h-[22px] px-2 rounded-full bg-[#3b1c0a]/90 border border-[#d8a952]/70 text-[#fde68a] text-[10.5px] font-extrabold leading-none tabular-nums whitespace-nowrap inline-flex items-center">
-                本日 来店 {state.todayVisitors}人 / 購入 {state.todayBuyers}人
-              </span>
-            </div>
-            <div className="rpg-lore-card flex-1 min-h-0 px-2 py-1 text-[#2c1509] overflow-y-auto">
-              <div className="flex flex-col gap-1">
-                {activityLog.slice(0, 10).map((entry, idx) => (
-                  <div
-                    key={`${idx}-${entry.slice(0, 12)}`}
-                    className={`text-[12.5px] leading-snug ${
-                      idx === 0
-                        ? 'font-extrabold text-[#241005] bg-[#ffeab3]/65 rounded px-1.5 py-0.5 border border-[#d6a449]/60'
-                        : 'font-bold text-[#6e4526]/90 px-1'
-                    }`}
-                  >
-                    {idx === 0 ? '› ' : '・ '}
-                    {entry}
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </div>
