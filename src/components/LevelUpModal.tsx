@@ -72,7 +72,7 @@ export const LevelUpModal: React.FC<LevelUpModalProps> = ({ report, onClose }) =
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-[13px] font-black tracking-[0.18em] text-[#fde047]">
-              ★ LEVEL UP! ★
+              ★ レベルアップ！ ★
             </span>
             <div className="text-[22px] font-black tracking-wide text-white tabular-nums">
               Lv {report.fromLevel} → Lv {report.toLevel}

@@ -1980,7 +1980,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               </span>
             )}
 
-            <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-2 overflow-hidden">
+            <div className="flex-1 min-h-0 p-2 flex flex-col gap-1.5 overflow-hidden">
               {/* Large High-Visibility 3-Column Facility Switcher Bar */}
               <div className="grid grid-cols-3 gap-2 shrink-0" role="tablist" aria-label="外出先切替">
                 {(
@@ -2001,7 +2001,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         playSfx('tab', state.soundEnabled);
                         setOutingTab(tab.id);
                       }}
-                      className={`py-2.5 px-3 rounded-[9px] border-2 text-[16px] font-black cursor-pointer transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
+                      className={`py-1.5 px-3 rounded-[9px] border-2 text-[16px] font-black cursor-pointer transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
                         active
                           ? 'bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border-[#4a2410] text-[#241005] shadow-md'
                           : 'bg-[#f4e4c7] border-[#9e6e3e]/75 text-[#5a3316] hover:bg-[#fff3d6]'
@@ -2036,31 +2036,31 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         : { target: 500000, label: '最大投資ボーナス達成間近！' };
                 const invPct = Math.min(100, Math.round((state.investment / nextInvTier.target) * 100));
                 return (
-                <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
                   {/* Top 3 Rich Status Cards */}
-                  <div className="grid grid-cols-3 gap-2.5 shrink-0">
-                    <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#3b82f6]/55 bg-gradient-to-b from-[#eff6ff] to-[#dbeafe]">
-                      <div className="flex items-center justify-between text-[12.5px] font-black text-[#1e40af]">
+                  <div className="grid grid-cols-3 gap-2 shrink-0">
+                    <div className="parchment-box rounded-[10px] px-2.5 py-2 flex flex-col justify-between gap-1 border-2 border-[#3b82f6]/55 bg-gradient-to-b from-[#eff6ff] to-[#dbeafe]">
+                      <div className="flex items-center justify-between text-[12px] font-black text-[#1e40af]">
                         <span>銀行預金</span>
                         <span className="text-[11px] font-bold">総資産 {totalAssets.toLocaleString()}G</span>
                       </div>
-                      <div className="tabular-nums text-[26px] font-black text-[#1e3a8a] leading-tight">
-                        {state.bankDeposit.toLocaleString()} <span className="text-[14px]">G</span>
+                      <div className="tabular-nums text-[22px] font-black text-[#1e3a8a] leading-tight">
+                        {state.bankDeposit.toLocaleString()} <span className="text-[13px]">G</span>
                       </div>
                       <div className="text-[11px] font-bold text-[#1e40af]/85">
                         手持ち {state.gold.toLocaleString()}G ・ 利息ボーナスあり
                       </div>
                     </div>
 
-                    <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#dc2626]/55 bg-gradient-to-b from-[#fef2f2] to-[#fee2e2]">
-                      <div className="flex items-center justify-between text-[12.5px] font-black text-[#991b1b]">
+                    <div className="parchment-box rounded-[10px] px-2.5 py-2 flex flex-col justify-between gap-1 border-2 border-[#dc2626]/55 bg-gradient-to-b from-[#fef2f2] to-[#fee2e2]">
+                      <div className="flex items-center justify-between text-[12px] font-black text-[#991b1b]">
                         <span>借金残高</span>
                         <span className="text-[11px] font-black tabular-nums">
                           {state.debtPaidOff ? '完済100%' : `返済 ${debtPaidPct}%`}
                         </span>
                       </div>
-                      <div className={`tabular-nums text-[26px] font-black leading-tight ${state.debtPaidOff ? 'text-[#166534]' : 'text-[#b91c1c]'}`}>
-                        {state.debtPaidOff ? '完済！' : <>{state.debt.toLocaleString()} <span className="text-[14px]">G</span></>}
+                      <div className={`tabular-nums text-[22px] font-black leading-tight ${state.debtPaidOff ? 'text-[#166534]' : 'text-[#b91c1c]'}`}>
+                        {state.debtPaidOff ? '完済！' : <>{state.debt.toLocaleString()} <span className="text-[13px]">G</span></>}
                       </div>
                       <div className="h-2 rounded-full bg-white/80 overflow-hidden border border-[#dc2626]/35">
                         <div
@@ -2070,13 +2070,13 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1 border-2 border-[#d97706]/55 bg-gradient-to-b from-[#fffbeb] to-[#fef3c7]">
-                      <div className="flex items-center justify-between text-[12.5px] font-black text-[#92400e]">
+                    <div className="parchment-box rounded-[10px] px-2.5 py-2 flex flex-col justify-between gap-1 border-2 border-[#d97706]/55 bg-gradient-to-b from-[#fffbeb] to-[#fef3c7]">
+                      <div className="flex items-center justify-between text-[12px] font-black text-[#92400e]">
                         <span>街への累積投資</span>
                         <span className="text-[11px] font-bold tabular-nums">次 {nextInvTier.target.toLocaleString()}G</span>
                       </div>
-                      <div className="tabular-nums text-[26px] font-black text-[#9a3412] leading-tight">
-                        {state.investment.toLocaleString()} <span className="text-[14px]">G</span>
+                      <div className="tabular-nums text-[22px] font-black text-[#9a3412] leading-tight">
+                        {state.investment.toLocaleString()} <span className="text-[13px]">G</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <div className="flex-1 h-2 rounded-full bg-white/80 overflow-hidden border border-[#d97706]/35">
@@ -2090,49 +2090,49 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   </div>
 
                   {/* Full-Height 2-Column Action Area */}
-                  <div className="flex-1 min-h-0 grid grid-cols-2 gap-2.5">
+                  <div className="flex-1 min-h-0 grid grid-cols-2 gap-2">
                     {/* Left Column: Deposit/Withdraw + Debt Repayment */}
-                    <div className="flex flex-col gap-2.5 min-h-0">
-                      <div className="parchment-box rounded-[10px] p-3 flex-1 flex flex-col justify-between gap-2 border-2 border-[#3b82f6]/35">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#1e3a8a]"><RpgIcon name="coin" className="w-4 h-4 mr-1" />預入・引出</span>
+                    <div className="flex flex-col gap-2 min-h-0">
+                      <div className="parchment-box rounded-[10px] px-3 py-2 flex-1 flex flex-col justify-between gap-1.5 border-2 border-[#3b82f6]/35 min-h-0">
+                        <div className="flex items-center justify-between shrink-0">
+                          <span className="text-[15px] leading-tight font-black text-[#1e3a8a]"><RpgIcon name="coin" className="w-4 h-4 mr-1" />預入・引出</span>
                           <span className="text-[11.5px] font-bold text-[#6e4526]">安全に資金を保管</span>
                         </div>
-                        <div className="flex flex-col gap-2">
+                        <div className="flex-1 flex flex-col justify-center gap-2">
                           <div className="flex flex-col gap-1">
                             <span className="text-[12px] font-extrabold text-[#1e40af]">預け入れ（手持ち → 銀行）</span>
                             <div className="grid grid-cols-3 gap-1.5">
-                              <button type="button" disabled={!marketBankOpen || state.gold < 1000} onClick={() => onDeposit(1000)} className="parchment-pill-btn py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
-                              <button type="button" disabled={!marketBankOpen || state.gold < 5000} onClick={() => onDeposit(5000)} className="parchment-pill-btn py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
-                              <button type="button" disabled={!marketBankOpen || state.gold <= 0} onClick={() => onDeposit(state.gold)} className="parchment-pill-btn is-active py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">全額預入</button>
+                              <button type="button" disabled={!marketBankOpen || state.gold < 1000} onClick={() => onDeposit(1000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
+                              <button type="button" disabled={!marketBankOpen || state.gold < 5000} onClick={() => onDeposit(5000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
+                              <button type="button" disabled={!marketBankOpen || state.gold <= 0} onClick={() => onDeposit(state.gold)} className="parchment-pill-btn is-active py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">全額預入</button>
                             </div>
                           </div>
                           <div className="flex flex-col gap-1">
                             <span className="text-[12px] font-extrabold text-[#5a3316]">引き出し（銀行 → 手持ち）</span>
                             <div className="grid grid-cols-3 gap-1.5">
-                              <button type="button" disabled={!marketBankOpen || state.bankDeposit < 1000} onClick={() => onWithdraw(1000)} className="parchment-pill-btn py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
-                              <button type="button" disabled={!marketBankOpen || state.bankDeposit < 5000} onClick={() => onWithdraw(5000)} className="parchment-pill-btn py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
-                              <button type="button" disabled={!marketBankOpen || state.bankDeposit <= 0} onClick={() => onWithdraw(state.bankDeposit)} className="parchment-pill-btn py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-40">全額引出</button>
+                              <button type="button" disabled={!marketBankOpen || state.bankDeposit < 1000} onClick={() => onWithdraw(1000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
+                              <button type="button" disabled={!marketBankOpen || state.bankDeposit < 5000} onClick={() => onWithdraw(5000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
+                              <button type="button" disabled={!marketBankOpen || state.bankDeposit <= 0} onClick={() => onWithdraw(state.bankDeposit)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">全額引出</button>
                             </div>
                           </div>
                         </div>
                       </div>
 
-                      <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-2 border-2 border-[#dc2626]/40 shrink-0">
+                      <div className="parchment-box rounded-[10px] px-3 py-2 flex flex-col justify-between gap-1.5 border-2 border-[#dc2626]/40 shrink-0">
                         <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#8c1d18]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />借金返済</span>
+                          <span className="text-[15px] leading-tight font-black text-[#8c1d18]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />借金返済</span>
                           <span className="text-[11.5px] font-bold text-[#7c2d12]">
                             {state.debtPaidOff ? '完済おめでとう！' : `完済まで ${state.debt.toLocaleString()}G`}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
-                          <button type="button" disabled={!marketBankOpen || state.debt <= 0 || state.gold < 1000} onClick={() => onRepayDebt(1000)} className="parchment-pill-btn py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
-                          <button type="button" disabled={!marketBankOpen || state.debt <= 0 || state.gold < 10000} onClick={() => onRepayDebt(10000)} className="parchment-pill-btn py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40">10,000 G</button>
+                          <button type="button" disabled={!marketBankOpen || state.debt <= 0 || state.gold < 1000} onClick={() => onRepayDebt(1000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
+                          <button type="button" disabled={!marketBankOpen || state.debt <= 0 || state.gold < 10000} onClick={() => onRepayDebt(10000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">10,000 G</button>
                           <button
                             type="button"
                             disabled={!marketBankOpen || state.debt <= 0 || state.gold < state.debt}
                             onClick={() => onRepayDebt(state.debt)}
-                            className="parchment-pill-btn is-active py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40"
+                            className="parchment-pill-btn is-active py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40"
                           >
                             全額返済
                           </button>
@@ -2141,13 +2141,13 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     </div>
 
                     {/* Right Column: Town Investment + Newspaper & Lottery */}
-                    <div className="flex flex-col gap-2.5 min-h-0">
-                      <div className="parchment-box rounded-[10px] p-3 flex-1 flex flex-col justify-between gap-2 border-2 border-[#d97706]/40">
+                    <div className="flex flex-col gap-2 min-h-0">
+                      <div className="parchment-box rounded-[10px] px-3 py-2 flex-1 flex flex-col justify-between gap-1.5 border-2 border-[#d97706]/40 min-h-0">
                         <div className="flex items-center justify-between">
-                          <span className="text-[16.5px] font-black text-[#9a3412]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />街への投資</span>
+                          <span className="text-[15px] leading-tight font-black text-[#9a3412]"><RpgIcon name="bank" className="w-4 h-4 mr-1" />街への投資</span>
                           <span className="text-[11.5px] font-bold text-[#6e4526]">街の発展で店が繁盛！</span>
                         </div>
-                        <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#d6b685] p-2 text-[12px] font-bold text-[#5a3316] flex flex-col gap-1 leading-snug">
+                        <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#d6b685] px-2 py-1.5 text-[11.5px] font-bold text-[#5a3316] flex flex-col gap-0.5 leading-tight">
                           <div className="flex items-center justify-between">
                             <span>• 5,000G〜</span>
                             <span className="text-[#92400e]">盗難率低下 & 市場在庫強化</span>
@@ -2162,18 +2162,18 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           </div>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
-                          <button type="button" disabled={!marketBankOpen || state.gold < 1000} onClick={() => onInvest(1000)} className="parchment-pill-btn py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
-                          <button type="button" disabled={!marketBankOpen || state.gold < 5000} onClick={() => onInvest(5000)} className="parchment-pill-btn py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
-                          <button type="button" disabled={!marketBankOpen || state.gold < 20000} onClick={() => onInvest(20000)} className="parchment-pill-btn is-active py-2.5 text-[14px] font-black cursor-pointer disabled:opacity-40">20,000 G</button>
+                          <button type="button" disabled={!marketBankOpen || state.gold < 1000} onClick={() => onInvest(1000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">1,000 G</button>
+                          <button type="button" disabled={!marketBankOpen || state.gold < 5000} onClick={() => onInvest(5000)} className="parchment-pill-btn py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">5,000 G</button>
+                          <button type="button" disabled={!marketBankOpen || state.gold < 20000} onClick={() => onInvest(20000)} className="parchment-pill-btn is-active py-1.5 text-[13.5px] font-black cursor-pointer disabled:opacity-40">20,000 G</button>
                         </div>
                       </div>
 
-                      <div className="parchment-box rounded-[10px] p-3 flex flex-col gap-2 border-2 border-[#8c5a2b]/55 shrink-0">
-                        <span className="text-[16px] font-black text-[#3b1c0a]">新聞契約・宝くじ</span>
-                        <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-2">
+                      <div className="parchment-box rounded-[10px] px-3 py-2 flex flex-col gap-1.5 border-2 border-[#8c5a2b]/55 shrink-0">
+                        <span className="text-[15px] leading-tight font-black text-[#3b1c0a]">新聞契約・宝くじ</span>
+                        <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-1.5">
                           <div className="min-w-0">
-                            <div className="text-[13.5px] font-black text-[#2c1509]">イシュワルド新聞</div>
-                            <div className="text-[11px] font-bold text-[#6e4526]">
+                            <div className="text-[13px] font-black text-[#2c1509] leading-tight">イシュワルド新聞</div>
+                            <div className="text-[11px] font-bold text-[#6e4526] leading-tight">
                               {state.newspaperSubscribed
                                 ? '毎朝自動で仕入中（64G→128G・当日限り翌朝廃棄）'
                                 : isNewspaperOfferUnlocked(state)
@@ -2185,16 +2185,16 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             <button
                               type="button"
                               onClick={onToggleNewspaper}
-                              className={`parchment-pill-btn px-3 py-1.5 text-[12.5px] font-black cursor-pointer shrink-0 ${state.newspaperSubscribed ? 'is-active' : ''}`}
+                              className={`parchment-pill-btn px-3 py-1 text-[12.5px] font-black cursor-pointer shrink-0 ${state.newspaperSubscribed ? 'is-active' : ''}`}
                             >
                               {state.newspaperSubscribed ? '契約中' : '契約する'}
                             </button>
                           )}
                         </div>
-                        <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-1.5">
                           <div className="min-w-0">
-                            <div className="text-[13.5px] font-black text-[#2c1509]">月末ジャンボ宝くじ</div>
-                            <div className="text-[11px] font-bold text-[#6e4526]">
+                            <div className="text-[13px] font-black text-[#2c1509] leading-tight">月末ジャンボ宝くじ</div>
+                            <div className="text-[11px] font-bold text-[#6e4526] leading-tight">
                               {state.hasLotteryTicket
                                 ? '今月分を購入済み（30日抽選・残券無効）'
                                 : state.day === 29
@@ -2206,7 +2206,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                             type="button"
                             disabled={state.day !== 29 || state.hasLotteryTicket || state.gold < 500}
                             onClick={onBuyLottery}
-                            className="parchment-pill-btn is-active px-3 py-1.5 text-[12.5px] font-black cursor-pointer shrink-0 disabled:opacity-45"
+                            className="parchment-pill-btn is-active px-3 py-1 text-[12.5px] font-black cursor-pointer shrink-0 disabled:opacity-45"
                           >
                             {state.hasLotteryTicket ? '購入済' : '500G購入'}
                           </button>

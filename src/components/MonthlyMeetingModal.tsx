@@ -454,7 +454,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     <div className="rounded-[10px] bg-gradient-to-r from-[#fef3c7] via-[#fde68a] to-[#fef3c7] border-2 border-[#d97706] px-4 py-2.5 flex flex-col gap-1.5 shadow-sm">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[15px] font-black text-[#92400e] tracking-wider">
-                          まとめて {report.clearedGoals.length}件の目標を達成！BATCH CLEAR!
+                          まとめて {report.clearedGoals.length}件の目標を達成！
                         </span>
                         <div className="flex items-center gap-1.5 flex-wrap justify-end text-[13.5px] font-black">
                           <span className="px-2.5 py-0.5 rounded-full bg-white/90 border border-[#d97706] text-[#92400e]">
@@ -494,7 +494,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     <div className="rounded-[10px] bg-gradient-to-r from-[#fef3c7] via-[#fde68a] to-[#fef3c7] border-2 border-[#d97706] px-4 py-2.5 flex items-center justify-between gap-2 shadow-sm">
                       <div className="flex flex-col leading-tight">
                         <span className="text-[12.5px] font-black text-[#92400e] tracking-wider">
-                          目標達成！CLEAR!
+                          目標達成！
                         </span>
                         <span className="text-[21px] font-black text-[#3b1c0a]">
                           「{report.clearedGoalTitle}」
@@ -693,7 +693,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     >
                       <div className="flex flex-col gap-1.5">
                         <div className="flex items-center justify-between gap-1 flex-wrap">
-                          <span className="text-[24px] leading-none">{pol.icon}</span>
+                          <RpgIcon name={pol.icon} className="w-6 h-6" />
                           <span className="px-2 py-0.5 rounded bg-[#5c3018]/12 text-[#5c3018] text-[12px] font-black">
                             {pol.bonusTag}
                           </span>
