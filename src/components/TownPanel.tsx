@@ -76,7 +76,12 @@ import {
   getMarketFairShortLabel,
   SHOP_GOALS,
 } from '../game/monthlyGoals';
-import { playSfx } from '../game/sfx';
+import {
+  playSaleSfxPreview,
+  playSfx,
+  SALE_SFX_PATTERNS,
+  SaleSfxPatternId,
+} from '../game/sfx';
 import { MarketFairType, SPEC_EXPLORATION_TABLES, SPEC_ITEM_MAP, SPEC_ITEMS } from '../game/specCatalog';
 import { ANIMAL_META, AnimalIcon } from './AnimalIcon';
 
@@ -139,6 +144,7 @@ interface TownPanelProps {
   onChallengeBoss: (explorer: ExplorerId, areaId: string) => void;
   onToggleSpeed: () => void;
   onToggleSound: () => void;
+  onSelectSaleSfxPattern: (patternId: SaleSfxPatternId) => void;
   onToggleBgm: () => void;
   onChangeBgmVolume: (volume: number) => void;
   onChangeBatchSize: (size: ProcessBatchSize) => void;
@@ -310,6 +316,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onChallengeBoss,
   onToggleSpeed,
   onToggleSound,
+  onSelectSaleSfxPattern,
   onToggleBgm,
   onChangeBgmVolume,
   onChangeBatchSize,
@@ -2586,13 +2593,50 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            playSfx('sale', true);
+                            playSaleSfxPreview(state.saleSfxPattern ?? 1);
                           }}
-                          className="parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer"
-                          title="レジ効果音をテスト再生"
+                          className="parchment-pill-btn px-2.5 py-1 text-[13px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                          title="選択中の売却効果音をテスト再生"
                         >
-                          <RpgIcon name="bell" className="w-3.5 h-3.5 mr-0.5" />試聴
+                          <RpgIcon name="bell" className="w-3.5 h-3.5" />
+                          <span>試聴</span>
                         </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {(() => {
+                  const currentPatId = state.saleSfxPattern ?? 1;
+                  const activePat =
+                    SALE_SFX_PATTERNS.find((p) => p.id === currentPatId) ?? SALE_SFX_PATTERNS[0];
+                  return (
+                    <div className="parchment-box rounded-[6px] px-3 py-2 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-[14.5px] font-black text-[#2c1509] inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                          <RpgIcon name="bell" className="w-4 h-4" />
+                          <span>商品売却の効果音（タップで試聴＆切替）</span>
+                        </span>
+                        <span className="text-[11.5px] font-bold text-[#7c3d0c] truncate">
+                          選択中: {activePat.id}. {activePat.shortName} — {activePat.desc}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {SALE_SFX_PATTERNS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectSaleSfxPattern(p.id);
+                            }}
+                            title={p.desc}
+                            className={`parchment-pill-btn px-1.5 py-1.5 text-[11.5px] font-extrabold leading-tight cursor-pointer text-center truncate tabular-nums ${
+                              currentPatId === p.id ? 'is-active' : ''
+                            }`}
+                          >
+                            {p.id}. {p.shortName}
+                          </button>
+                        ))}
                       </div>
                     </div>
                   );

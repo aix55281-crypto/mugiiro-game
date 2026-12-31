@@ -68,6 +68,7 @@ import {
   SPEC_MARKET_ITEMS,
   SpecItemDef,
 } from './specCatalog';
+import { normalizeSaleSfxPattern } from './sfx';
 
 const PROCESSED_OUTPUT_IDS = new Set<number>(
   SPEC_ITEMS.map((it) => it.processingOutputId).filter((id): id is number => id !== null)
@@ -2140,57 +2141,100 @@ export function closeDayAndStartNextMorning(
     }
   }
 
+  const activeAutoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
+  const restockCandidateIds: number[] = [];
   for (let i = 0; i < state.shelfCount; i++) {
     const itemId = state.shelfSlots[i];
+    if (itemId) restockCandidateIds.push(itemId);
+  }
+  for (const autoItemId of activeAutoIds) {
+    if (autoItemId) restockCandidateIds.push(autoItemId);
+  }
+
+  let autoProcRestockQty = 0;
+  for (const itemId of restockCandidateIds) {
     if (!itemId || seenRestockIds.has(itemId)) continue;
     seenRestockIds.add(itemId);
-    if (!canItemAutoRestock(state, itemId)) continue;
-    const itemLimit = getEffectiveItemAutoRestockLimit(state, itemId);
-    if (itemLimit <= 0) continue;
+
+    const regularLimit = canItemAutoRestock(state, itemId)
+      ? getEffectiveItemAutoRestockLimit(state, itemId)
+      : 0;
+    const autoProcTarget = getAutoProcessRestockTarget(state, itemId);
+    const targetLimit = Math.max(regularLimit, autoProcTarget);
+    if (targetLimit <= 0) continue;
+
     const currentStock = inventory[itemId] ?? 0;
-    if (currentStock >= itemLimit) continue;
-    const needed = itemLimit - currentStock;
-    const rawMarketDef = getMarketEntryForItem(state, itemId);
-    const unlockedBySales = isAutoRestockUnlockedBySales(state, itemId);
-    const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
-    const freeSpace = Math.max(0, state.maxInventory - used);
-    if (freeSpace <= 0) continue;
-
-    let buyPrice = 0;
-    let supplyCap = 0;
-    let deductMarket = false;
-
-    if (rawMarketDef && isMarketFairOpen(rawMarketDef.market, day) && (marketStocks[itemId] ?? 0) > 0) {
-      buyPrice = getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice);
-      supplyCap = marketStocks[itemId] ?? 0;
-      deductMarket = true;
-    } else if (unlockedBySales) {
-      buyPrice = getDirectWholesaleUnitPrice(state, itemId);
-      supplyCap = needed;
-    } else {
-      continue;
+    if (currentStock >= targetLimit) continue;
+    if (currentStock <= 0) {
+      const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+      if (currentTypes >= maxTypes) continue;
     }
 
-    if (buyPrice <= 0 || supplyCap <= 0) continue;
-    const desired = Math.min(needed, freeSpace, supplyCap);
-    if (desired > 0) {
-      const affordable = Math.floor(gold / buyPrice);
-      const qty = Math.min(desired, affordable);
-      if (qty > 0) {
-        const spent = qty * buyPrice;
-        gold -= spent;
-        inventory[itemId] = currentStock + qty;
-        if (deductMarket) {
-          marketStocks[itemId] = (marketStocks[itemId] ?? 0) - qty;
+    let remainingNeeded = targetLimit - currentStock;
+    const rawMarketDef = getMarketEntryForItem(state, itemId);
+    const unlockedBySales = isAutoRestockUnlockedBySales(state, itemId);
+    const isAutoOrderGuaranteed = autoProcTarget > 0;
+    let boughtForThisItem = 0;
+
+    // 1. Prefer open market stock first (deducting marketStocks)
+    if (
+      remainingNeeded > 0 &&
+      rawMarketDef &&
+      isMarketFairOpen(rawMarketDef.market, day) &&
+      (marketStocks[itemId] ?? 0) > 0
+    ) {
+      const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+      const freeSpace = Math.max(0, state.maxInventory - used);
+      const buyPrice = getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice);
+      if (buyPrice > 0 && freeSpace > 0) {
+        const supplyCap = marketStocks[itemId] ?? 0;
+        const affordable = Math.floor(gold / buyPrice);
+        const qty = Math.min(remainingNeeded, freeSpace, supplyCap, affordable);
+        if (qty > 0) {
+          const spent = qty * buyPrice;
+          gold -= spent;
+          inventory[itemId] = (inventory[itemId] ?? 0) + qty;
+          marketStocks[itemId] = supplyCap - qty;
+          discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
+          autoRestockTotalQty += qty;
+          autoRestockTotalCost += spent;
+          boughtForThisItem += qty;
+          remainingNeeded -= qty;
         }
-        discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
-        autoRestockTotalQty += qty;
-        autoRestockTotalCost += spent;
       }
+    }
+
+    // 2. Cover remaining demand via wholesale route when unlocked by 100 sales OR required by active auto-processing
+    if (remainingNeeded > 0 && (unlockedBySales || isAutoOrderGuaranteed)) {
+      const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+      const freeSpace = Math.max(0, state.maxInventory - used);
+      const buyPrice = getDirectWholesaleUnitPrice(state, itemId);
+      if (buyPrice > 0 && freeSpace > 0) {
+        const affordable = Math.floor(gold / buyPrice);
+        const qty = Math.min(remainingNeeded, freeSpace, affordable);
+        if (qty > 0) {
+          const spent = qty * buyPrice;
+          gold -= spent;
+          inventory[itemId] = (inventory[itemId] ?? 0) + qty;
+          discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
+          autoRestockTotalQty += qty;
+          autoRestockTotalCost += spent;
+          boughtForThisItem += qty;
+          remainingNeeded -= qty;
+        }
+      }
+    }
+
+    if (boughtForThisItem > 0 && autoProcTarget > regularLimit) {
+      autoProcRestockQty += boughtForThisItem;
     }
   }
   if (autoRestockTotalQty > 0) {
-    notes.push(`自動仕入れ: 計${autoRestockTotalQty}個(-${autoRestockTotalCost.toLocaleString()}G)`);
+    notes.push(
+      autoProcRestockQty > 0
+        ? `自動仕入れ: 計${autoRestockTotalQty}個(-${autoRestockTotalCost.toLocaleString()}G・自動加工分含む)`
+        : `自動仕入れ: 計${autoRestockTotalQty}個(-${autoRestockTotalCost.toLocaleString()}G)`
+    );
   }
 
   // 9. Spec Calendar Events (1/11/21 Tournament, 10/20/30 Results, 25 Tax & Newspaper, 29 Lottery, 30 Monthly Award)
@@ -3608,7 +3652,7 @@ export function setAutoProcessSlot(
 
 export const AUTO_PROCESS_COUNT_MIN = 1;
 export const AUTO_PROCESS_COUNT_MAX = 999;
-export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [1, 3, 5, 10, 20, 30, 50, 100, 200, 'max'];
+export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [30, 50, 100, 200, 'max'];
 
 export function normalizeAutoProcessCount(raw: unknown): AutoProcessCount | null {
   if (raw === 'max') return 'max';
@@ -3623,6 +3667,20 @@ export function normalizeAutoProcessCount(raw: unknown): AutoProcessCount | null
 
 export function getAutoProcessCount(state: GameState, itemId: number): AutoProcessCount {
   return normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]) ?? 10;
+}
+
+export function getAutoProcessRestockTarget(state: GameState, itemId: number): number {
+  const activeIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
+  if (!activeIds.includes(itemId)) return 0;
+  const def = SPEC_ITEM_MAP[itemId];
+  if (!def || def.processingOutputId === null || !SPEC_ITEM_MAP[def.processingOutputId]) return 0;
+  const lock = getProcessingLockStatus(state, itemId);
+  if (lock.locked) return 0;
+  const spec = getProcessSpec(def, state.tech, state);
+  if (spec.impossible || spec.requiredInput <= 0) return 0;
+  const count = getAutoProcessCount(state, itemId);
+  if (count === 'max') return 0;
+  return count * spec.requiredInput;
 }
 
 export function setAutoProcessItemCount(
@@ -4422,6 +4480,7 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
       })(),
       todaySynthesized: typeof parsed.todaySynthesized === 'number' ? parsed.todaySynthesized : 0,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : base.soundEnabled,
+      saleSfxPattern: normalizeSaleSfxPattern(parsed.saleSfxPattern),
       bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : base.bgmEnabled,
       bgmVolume:
         typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)

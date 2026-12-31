@@ -78,7 +78,12 @@ import {
   withdrawFromBank,
 } from './game/gameEngine';
 import { SPEC_EXPLORATION_TABLES } from './game/specCatalog';
-import { playSfx } from './game/sfx';
+import {
+  playSaleSfxPreview,
+  playSfx,
+  SaleSfxPatternId,
+  setSaleSfxPattern,
+} from './game/sfx';
 import { ensureBgmStarted, syncBgm } from './game/bgm';
 import { ReportBGM } from './game/reportBgm';
 import { detectSpecialEvent, InteractiveEvent } from './game/eventChoices';
@@ -184,6 +189,10 @@ export default function App() {
       ReportBGM.stop();
     };
   }, []);
+
+  useEffect(() => {
+    setSaleSfxPattern(game.saleSfxPattern ?? 1);
+  }, [game.saleSfxPattern]);
 
   useEffect(() => {
     syncBgm(game.bgmEnabled ?? true, game.bgmVolume ?? 0.5, isNightBgm, reportBgmTrack !== null);
@@ -982,6 +991,16 @@ export default function App() {
     setGame((prev) => ({ ...prev, soundEnabled: next }));
   }, []);
 
+  const handleSelectSaleSfxPattern = useCallback((patternId: SaleSfxPatternId) => {
+    setSaleSfxPattern(patternId);
+    playSaleSfxPreview(patternId);
+    setGame((prev) => ({
+      ...prev,
+      saleSfxPattern: patternId,
+      townMessage: `商品売却の効果音をパターン${patternId}に変更しました！`,
+    }));
+  }, []);
+
   const handleToggleBgm = useCallback(() => {
     playSfx('cursor', soundRef.current);
     const cur = bgmStateRef.current;
@@ -1277,6 +1296,7 @@ export default function App() {
                     onChallengeBoss={handleChallengeBoss}
                     onToggleSpeed={handleToggleSpeed}
                     onToggleSound={handleToggleSound}
+                    onSelectSaleSfxPattern={handleSelectSaleSfxPattern}
                     onToggleBgm={handleToggleBgm}
                     onChangeBgmVolume={handleChangeBgmVolume}
                     onChangeBatchSize={handleChangeBatchSize}

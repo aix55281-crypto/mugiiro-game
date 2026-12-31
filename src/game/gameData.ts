@@ -1,4 +1,5 @@
 import { ExpiredItemSummary, ItemBatch, reconcileInventoryBatches } from './expiration';
+import { SaleSfxPatternId } from './sfx';
 import { SPEC_MARKET_ITEMS } from './specCatalog';
 
 export type AnimalId =
@@ -239,6 +240,7 @@ export interface GameState {
   isRunning: boolean;
   speed: 1 | 2;
   soundEnabled: boolean;
+  saleSfxPattern: SaleSfxPatternId;
   bgmEnabled: boolean;
   bgmVolume: number; // 0 .. 1
   selectedShelfIndex: number;
@@ -477,6 +479,7 @@ export function createInitialGameState(): GameState {
     isRunning: false,
     speed: 1,
     soundEnabled: true,
+    saleSfxPattern: 1,
     bgmEnabled: true,
     bgmVolume: 0.5,
     selectedShelfIndex: 0,

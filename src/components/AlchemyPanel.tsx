@@ -13,6 +13,8 @@ import {
   AUTO_PROCESS_COUNT_MIN,
   canFitProcessedOutput,
   getAutoProcessCount,
+  getAutoProcessRestockTarget,
+  getEffectiveItemAutoRestockLimit,
   getExpandAutoProcessSlotsCost,
   getMaxFeasibleProcessCount,
   getOwnedProcessableItems,
@@ -45,11 +47,6 @@ const BATCH_OPTIONS: Array<{ value: ProcessBatchSize; label: string }> = [
   { value: 'max', label: '全部' },
 ];
 const AUTO_COUNT_OPTIONS: Array<{ value: AutoProcessCount; label: string; bulkLabel: string }> = [
-  { value: 1, label: '1', bulkLabel: '1回' },
-  { value: 3, label: '3', bulkLabel: '3回' },
-  { value: 5, label: '5', bulkLabel: '5回' },
-  { value: 10, label: '10', bulkLabel: '10回' },
-  { value: 20, label: '20', bulkLabel: '20回' },
   { value: 30, label: '30', bulkLabel: '30回' },
   { value: 50, label: '50', bulkLabel: '50回' },
   { value: 100, label: '100', bulkLabel: '100回' },
@@ -966,7 +963,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                   )}
                 </div>
 
-                {/* Per-slot Quick Preset Buttons (5x2 grid) */}
+                {/* Per-slot Quick Preset Buttons (30 / 50 / 100 / 200 / 全部) */}
                 <div className="grid grid-cols-5 gap-1">
                   {AUTO_COUNT_OPTIONS.map((opt) => {
                     const active = selectedAutoDef !== null && selectedAutoCount === opt.value;
@@ -989,6 +986,23 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                     );
                   })}
                 </div>
+                {selectedAutoDef && (() => {
+                  const autoTarget = getAutoProcessRestockTarget(state, selectedAutoDef.id);
+                  const regularLimit = getEffectiveItemAutoRestockLimit(state, selectedAutoDef.id);
+                  const effectiveOrder = Math.max(autoTarget, regularLimit);
+                  if (effectiveOrder <= 0 && selectedAutoCount !== 'max') return null;
+                  return (
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] font-bold text-[#1e3a5f]/90 tabular-nums px-0.5 leading-tight">
+                      <span className="truncate">
+                        {selectedAutoCount === 'max' && regularLimit <= 0
+                          ? '毎朝の自動発注: なし（「全部」は手持分を加工）'
+                          : regularLimit > autoTarget
+                            ? `毎朝の自動発注: ${effectiveOrder}個（自動発注の上限を優先）`
+                            : `毎朝の自動発注: ${effectiveOrder}個（自動加工分を確保）`}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* Custom Count Stepper & Direct Input (1..999) */}
                 <div className="flex items-center justify-between gap-1 mt-0.5 min-w-0">

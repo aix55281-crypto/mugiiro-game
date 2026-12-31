@@ -17,6 +17,44 @@ export type SfxKind =
   | 'clean'
   | 'error';
 
+export type SaleSfxPatternId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+
+export interface SaleSfxPatternInfo {
+  id: SaleSfxPatternId;
+  shortName: string;
+  desc: string;
+}
+
+export const SALE_SFX_PATTERNS: readonly SaleSfxPatternInfo[] = [
+  { id: 1, shortName: 'アンティークレジ', desc: 'カチッ＋澄んだ真鍮ベルのチーン音' },
+  { id: 2, shortName: '金貨チャリン', desc: '硬貨が2枚ぶつかる爽やかな金属音' },
+  { id: 3, shortName: '軽快コイン', desc: '懐かしRPG風のすっきり2音（ピコン）' },
+  { id: 4, shortName: '温もり木琴', desc: 'やわらかいマリンバの心地よい響き' },
+  { id: 5, shortName: '店先の呼び鈴', desc: 'やさしく揺れる小さなベル（チリン）' },
+  { id: 6, shortName: '魔法の小瓶', desc: 'ガラス玉が弾けるようなキラキラ音' },
+  { id: 7, shortName: 'オルゴール', desc: '上品で落ち着いた3音のオルゴール' },
+  { id: 8, shortName: 'ぷっくりポップ', desc: '丸みのあるポコン＋明るいチャイム' },
+  { id: 9, shortName: '硬貨3連ジャラリ', desc: '革袋に金貨が3枚落ちる贅沢な音' },
+  { id: 10, shortName: 'ハープ和音', desc: 'ふわっと広がる優しい弦のアルペジオ' },
+] as const;
+
+export function normalizeSaleSfxPattern(raw: unknown): SaleSfxPatternId {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 10) {
+    return raw as SaleSfxPatternId;
+  }
+  return 1;
+}
+
+let activeSaleSfxPattern: SaleSfxPatternId = 1;
+
+export function setSaleSfxPattern(id: SaleSfxPatternId): void {
+  activeSaleSfxPattern = normalizeSaleSfxPattern(id);
+}
+
+export function getSaleSfxPattern(): SaleSfxPatternId {
+  return activeSaleSfxPattern;
+}
+
 interface AudioBundle {
   ctx: AudioContext;
   out: GainNode;
@@ -108,7 +146,8 @@ function playTone(
   type: OscillatorType = 'triangle',
   gainPeak = 0.22,
   delay = 0,
-  endFreq?: number
+  endFreq?: number,
+  attack = 0.008
 ) {
   const { ctx, out } = res;
   const now = ctx.currentTime + 0.005 + delay;
@@ -120,12 +159,21 @@ function playTone(
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
   }
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+  gain.gain.linearRampToValueAtTime(gainPeak, now + Math.max(0.003, Math.min(attack, duration * 0.4)));
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  gain.gain.linearRampToValueAtTime(0, now + duration + 0.012);
   osc.connect(gain);
   gain.connect(out);
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      gain.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes
+    }
+  };
   osc.start(now);
-  osc.stop(now + duration + 0.03);
+  osc.stop(now + duration + 0.02);
 }
 
 function playNoise(
@@ -147,13 +195,123 @@ function playNoise(
   filter.Q.value = q;
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+  gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.008, duration * 0.35));
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  gain.gain.linearRampToValueAtTime(0, now + duration + 0.012);
   src.connect(filter);
   filter.connect(gain);
   gain.connect(out);
+  src.onended = () => {
+    try {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    } catch {
+      // Ignore already-disconnected nodes
+    }
+  };
   src.start(now);
-  src.stop(now + duration + 0.025);
+  src.stop(now + duration + 0.02);
+}
+
+function dispatchSalePattern(res: AudioBundle, patternId: SaleSfxPatternId): void {
+  switch (normalizeSaleSfxPattern(patternId)) {
+    case 1:
+      // 1. アンティークレジ（カチッ＋澄んだ真鍮ベルのチーン音）
+      playNoise(res, 0.025, 'bandpass', 1800, 0.14, 0, 2.0);
+      playTone(res, 240, 0.04, 'triangle', 0.14, 0, 130, 0.004);
+      playTone(res, 1567.98, 0.34, 'sine', 0.22, 0.045, undefined, 0.004);
+      playTone(res, 783.99, 0.22, 'triangle', 0.12, 0.045, undefined, 0.005);
+      playTone(res, 2349.32, 0.16, 'sine', 0.06, 0.048, undefined, 0.004);
+      playTone(res, 3135.96, 0.2, 'sine', 0.07, 0.046, undefined, 0.004);
+      break;
+    case 2:
+      // 2. 金貨チャリン（硬貨が2枚ぶつかる爽やかな金属音）
+      playNoise(res, 0.018, 'highpass', 5200, 0.09, 0, 1.5);
+      playTone(res, 2093, 0.11, 'sine', 0.2, 0, undefined, 0.003);
+      playTone(res, 2793.83, 0.09, 'sine', 0.12, 0, undefined, 0.003);
+      playTone(res, 4186, 0.06, 'sine', 0.05, 0, undefined, 0.003);
+      playNoise(res, 0.018, 'highpass', 5800, 0.08, 0.072, 1.5);
+      playTone(res, 2637.02, 0.2, 'sine', 0.22, 0.072, undefined, 0.003);
+      playTone(res, 3520, 0.16, 'sine', 0.11, 0.072, undefined, 0.003);
+      playTone(res, 5274, 0.1, 'sine', 0.04, 0.072, undefined, 0.003);
+      break;
+    case 3:
+      // 3. 軽快コイン（懐かしRPG風のすっきり2音ピコン）
+      playTone(res, 987.77, 0.075, 'triangle', 0.22, 0, undefined, 0.005);
+      playTone(res, 1975.53, 0.06, 'sine', 0.07, 0, undefined, 0.004);
+      playTone(res, 1318.51, 0.22, 'triangle', 0.24, 0.065, undefined, 0.005);
+      playTone(res, 2637.02, 0.18, 'sine', 0.08, 0.065, undefined, 0.005);
+      break;
+    case 4:
+      // 4. 温もり木琴（やわらかいマリンバの心地よい響き）
+      playNoise(res, 0.02, 'bandpass', 1100, 0.1, 0, 2.2);
+      playTone(res, 587.33, 0.13, 'sine', 0.24, 0, undefined, 0.004);
+      playTone(res, 1174.66, 0.06, 'triangle', 0.08, 0, undefined, 0.004);
+      playNoise(res, 0.02, 'bandpass', 1350, 0.1, 0.068, 2.2);
+      playTone(res, 880, 0.2, 'sine', 0.26, 0.068, undefined, 0.004);
+      playTone(res, 1760, 0.09, 'triangle', 0.07, 0.068, undefined, 0.004);
+      playTone(res, 1174.66, 0.22, 'sine', 0.15, 0.125, undefined, 0.005);
+      break;
+    case 5:
+      // 5. 店先の呼び鈴（やさしく揺れる小さなベル・チリン）
+      playTone(res, 1760, 0.28, 'sine', 0.18, 0, undefined, 0.004);
+      playTone(res, 2217.46, 0.24, 'sine', 0.1, 0, undefined, 0.004);
+      playTone(res, 3520, 0.14, 'sine', 0.04, 0, undefined, 0.003);
+      playTone(res, 1760, 0.22, 'sine', 0.11, 0.09, undefined, 0.005);
+      playTone(res, 2637.02, 0.26, 'sine', 0.11, 0.09, undefined, 0.005);
+      break;
+    case 6:
+      // 6. 魔法の小瓶（ガラス玉が弾けるようなキラキラ音）
+      playTone(res, 1046.5, 0.12, 'sine', 0.18, 0, undefined, 0.004);
+      playTone(res, 1318.51, 0.13, 'sine', 0.19, 0.042, undefined, 0.004);
+      playTone(res, 1567.98, 0.16, 'sine', 0.2, 0.084, undefined, 0.004);
+      playTone(res, 2093, 0.26, 'sine', 0.21, 0.126, undefined, 0.004);
+      playNoise(res, 0.08, 'highpass', 4500, 0.05, 0.04, 1.4);
+      break;
+    case 7:
+      // 7. オルゴール（上品で落ち着いた3音のオルゴール）
+      playTone(res, 659.25, 0.045, 'triangle', 0.12, 0, undefined, 0.003);
+      playTone(res, 659.25, 0.24, 'sine', 0.2, 0, undefined, 0.004);
+      playTone(res, 783.99, 0.045, 'triangle', 0.12, 0.065, undefined, 0.003);
+      playTone(res, 783.99, 0.28, 'sine', 0.2, 0.065, undefined, 0.004);
+      playTone(res, 1046.5, 0.045, 'triangle', 0.13, 0.13, undefined, 0.003);
+      playTone(res, 1046.5, 0.34, 'sine', 0.22, 0.13, undefined, 0.004);
+      playTone(res, 2093, 0.2, 'sine', 0.06, 0.13, undefined, 0.004);
+      break;
+    case 8:
+      // 8. ぷっくりポップ（丸みのあるポコン＋明るいチャイム）
+      playTone(res, 420, 0.075, 'sine', 0.25, 0, 760, 0.005);
+      playTone(res, 1046.5, 0.18, 'triangle', 0.2, 0.06, undefined, 0.005);
+      playTone(res, 1567.98, 0.16, 'sine', 0.11, 0.06, undefined, 0.005);
+      break;
+    case 9:
+      // 9. 硬貨3連ジャラリ（革袋に金貨が3枚落ちる贅沢な音）
+      playNoise(res, 0.04, 'bandpass', 2800, 0.08, 0, 1.3);
+      playTone(res, 1864.66, 0.09, 'sine', 0.17, 0, undefined, 0.003);
+      playTone(res, 3729.31, 0.06, 'sine', 0.06, 0, undefined, 0.003);
+      playNoise(res, 0.035, 'highpass', 5400, 0.07, 0.052, 1.4);
+      playTone(res, 2217.46, 0.1, 'sine', 0.19, 0.052, undefined, 0.003);
+      playTone(res, 3322.44, 0.08, 'sine', 0.07, 0.052, undefined, 0.003);
+      playNoise(res, 0.035, 'highpass', 5400, 0.07, 0.108, 1.4);
+      playTone(res, 2793.83, 0.2, 'sine', 0.21, 0.108, undefined, 0.003);
+      playTone(res, 2093, 0.18, 'sine', 0.12, 0.108, undefined, 0.003);
+      playTone(res, 4186, 0.11, 'sine', 0.05, 0.108, undefined, 0.003);
+      break;
+    case 10:
+      // 10. ハープ和音（ふわっと広がる優しい弦のアルペジオ）
+      playTone(res, 523.25, 0.28, 'triangle', 0.15, 0, undefined, 0.012);
+      playTone(res, 523.25, 0.3, 'sine', 0.12, 0, undefined, 0.012);
+      playTone(res, 659.25, 0.28, 'triangle', 0.15, 0.032, undefined, 0.012);
+      playTone(res, 659.25, 0.3, 'sine', 0.12, 0.032, undefined, 0.012);
+      playTone(res, 783.99, 0.3, 'triangle', 0.15, 0.064, undefined, 0.012);
+      playTone(res, 783.99, 0.32, 'sine', 0.12, 0.064, undefined, 0.012);
+      playTone(res, 1174.66, 0.32, 'triangle', 0.14, 0.096, undefined, 0.012);
+      playTone(res, 1174.66, 0.34, 'sine', 0.12, 0.096, undefined, 0.012);
+      playTone(res, 1567.98, 0.36, 'triangle', 0.13, 0.128, undefined, 0.012);
+      playTone(res, 1567.98, 0.38, 'sine', 0.14, 0.128, undefined, 0.012);
+      break;
+  }
 }
 
 function dispatchSfx(kind: SfxKind, res: AudioBundle) {
@@ -183,12 +341,7 @@ function dispatchSfx(kind: SfxKind, res: AudioBundle) {
       playTone(res, 2349.32, 0.18, 'sine', 0.18, 0.065);
       break;
     case 'sale':
-      // 華やかなレジスター音
-      playTone(res, 987.77, 0.09, 'triangle', 0.24, 0);
-      playTone(res, 1318.51, 0.11, 'sine', 0.26, 0.042);
-      playTone(res, 1661.22, 0.13, 'sine', 0.24, 0.085);
-      playTone(res, 1975.53, 0.26, 'sine', 0.28, 0.125);
-      playTone(res, 2637.02, 0.26, 'sine', 0.16, 0.13);
+      dispatchSalePattern(res, activeSaleSfxPattern);
       break;
     case 'alchemy_ok':
       // 錬金成功の澄んだアルペジオ＋倍音シマー
@@ -264,6 +417,32 @@ function dispatchSfx(kind: SfxKind, res: AudioBundle) {
       playTone(res, 587.33, 0.09, 'triangle', 0.22, 0);
       playTone(res, 783.99, 0.12, 'triangle', 0.24, 0.05);
       break;
+  }
+}
+
+export function playSaleSfxPreview(patternId: SaleSfxPatternId): void {
+  const safeId = normalizeSaleSfxPattern(patternId);
+  try {
+    const res = ensureAudio();
+    if (!res) return;
+    if (res.ctx.state === 'running') {
+      dispatchSalePattern(res, safeId);
+    } else {
+      bindUnlockListeners();
+      res.ctx
+        .resume()
+        .then(() => {
+          if (res.ctx.state === 'running') {
+            removeUnlockListeners();
+            dispatchSalePattern(res, safeId);
+          }
+        })
+        .catch(() => {
+          // Audio playback is optional when blocked by browser policy
+        });
+    }
+  } catch {
+    // Audio playback is optional
   }
 }
 
