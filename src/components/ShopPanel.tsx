@@ -1177,7 +1177,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           data-testid="shop-gold"
         >
           <img
-            src="/assets/game/icons_px/coin_gold.png"
+            src="./assets/game/icons_px/coin_gold.png"
             alt=""
             className="w-6 h-6 object-contain shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] select-none"
             draggable={false}

@@ -219,7 +219,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <div className="h-[32px] px-2.5 rounded-[7px] bg-gradient-to-b from-[#1e0d04] to-[#120702] border-2 border-[#e2aa3b] flex items-center gap-1.5 leading-none tabular-nums">
-            <img src="/assets/game/icons_px/coin_gold.png" alt="" className="w-5 h-5 object-contain shrink-0" draggable={false} />
+            <img src="./assets/game/icons_px/coin_gold.png" alt="" className="w-5 h-5 object-contain shrink-0" draggable={false} />
             <span className="text-[15px] font-black text-[#fff1b8]">{state.gold.toLocaleString()}</span>
             <span className="text-[11px] font-extrabold text-[#e2aa3b]">G</span>
           </div>

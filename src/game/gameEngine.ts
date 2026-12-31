@@ -2532,7 +2532,7 @@ function buildMonthlyReportAndApplyGoal(
         name: m.name,
         buyPrice: getEffectiveMarketBuyPrice(m.itemId, m.buyPrice),
         sellPrice: def?.price ?? m.buyPrice,
-        icon: def?.icon ?? '/assets/game/icons_px/coin_gold.png',
+        icon: def?.icon ?? './assets/game/icons_px/coin_gold.png',
       });
     }
     unlockedFeatures.push(...g.featureUnlocks);

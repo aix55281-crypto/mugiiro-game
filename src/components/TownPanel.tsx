@@ -438,7 +438,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <div className="h-[32px] px-2.5 rounded-[7px] bg-gradient-to-b from-[#1e0d04] to-[#120702] border-2 border-[#e2aa3b] flex items-center gap-1.5 leading-none tabular-nums shadow-inner">
             <img
-              src="/assets/game/icons_px/coin_gold.png"
+              src="./assets/game/icons_px/coin_gold.png"
               alt=""
               className="w-5 h-5 object-contain shrink-0"
               draggable={false}
@@ -804,7 +804,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <img
-                          src="/assets/game/icons_px/coin_gold.png"
+                          src="./assets/game/icons_px/coin_gold.png"
                           alt=""
                           className="pixel-art w-7 h-7 object-contain shrink-0"
                           draggable={false}
