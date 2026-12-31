@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ASSET_PATHS, GameState } from '../game/gameData';
+import { CatEventType, ShopCat } from './ShopCat';
 import {
   formatDateJa,
   formatTimeJa,
@@ -920,6 +921,122 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 }) => {
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
   const [ambientSpeaker, setAmbientSpeaker] = useState<'tico' | 'ruveru'>('tico');
+  const [catReaction, setCatReaction] = useState<{
+    id: number;
+    speaker: 'tico' | 'ruveru';
+    text: string;
+    ticoMood: TicoMood;
+    ruveruMood: RuveruMood;
+  } | null>(null);
+  const catReactionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (catReactionTimerRef.current !== null) {
+        window.clearTimeout(catReactionTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCatEvent = useCallback(
+    (event: CatEventType) => {
+      const pools: Record<
+        CatEventType,
+        Array<{
+          speaker: 'tico' | 'ruveru';
+          text: string;
+          ticoMood: TicoMood;
+          ruveruMood: RuveruMood;
+        }>
+      > = {
+        register: [
+          {
+            speaker: 'tico',
+            text: 'こら〜、レジの上はあたたかいからって占領しちゃだめだよ〜！',
+            ticoMood: 'surprised',
+            ruveruMood: 'sigh',
+          },
+          {
+            speaker: 'ruveru',
+            text: 'またレジの上ですか…お会計のたびにどいていただくのが大変です。',
+            ticoMood: 'happy',
+            ruveruMood: 'sigh',
+          },
+        ],
+        counter: [
+          {
+            speaker: 'ruveru',
+            text: 'おっと、薬瓶のそばを歩くときは気をつけてくださいね？',
+            ticoMood: 'happy',
+            ruveruMood: 'sweat',
+          },
+          {
+            speaker: 'tico',
+            text: 'カウンターのパトロールかな？異常なしだって〜♪',
+            ticoMood: 'happy',
+            ruveruMood: 'normal',
+          },
+        ],
+        floor: [
+          {
+            speaker: 'tico',
+            text: 'あ、陽だまりのところ歩いてる〜！私もゴロゴロしたいな〜',
+            ticoMood: 'blush',
+            ruveruMood: 'normal',
+          },
+          {
+            speaker: 'ruveru',
+            text: '日向ぼっこ日和ですね。お客さんの足元には気をつけてください。',
+            ticoMood: 'happy',
+            ruveruMood: 'happy',
+          },
+        ],
+        petted: [
+          {
+            speaker: 'tico',
+            text: 'えへへ、ゴロゴロ喉鳴らしてる〜！よしよし、いい子いい子♪',
+            ticoMood: 'happy',
+            ruveruMood: 'happy',
+          },
+          {
+            speaker: 'ruveru',
+            text: '…たまにはこうして撫でてあげるのも、お店の和みになりますね。',
+            ticoMood: 'blush',
+            ruveruMood: 'happy',
+          },
+        ],
+        customer_startle: [
+          {
+            speaker: 'tico',
+            text: 'あ、お客さんだ！にゃんこ店長もお出迎えありがとう〜！',
+            ticoMood: 'happy',
+            ruveruMood: 'normal',
+          },
+        ],
+      };
+
+      const pool = pools[event];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (event === 'petted') {
+        playSfx('confirm', state.soundEnabled);
+      }
+
+      setCatReaction({
+        id: Date.now() + Math.random(),
+        ...pick,
+      });
+      setAmbientSpeaker(pick.speaker);
+
+      if (catReactionTimerRef.current !== null) {
+        window.clearTimeout(catReactionTimerRef.current);
+      }
+      catReactionTimerRef.current = window.setTimeout(() => {
+        setCatReaction(null);
+      }, 5200);
+    },
+    [state.soundEnabled]
+  );
+
   const [inspectorPage, setInspectorPage] = useState<1 | 2>(1);
   const toggleInspectorPage = () => {
     playSfx('tab', state.soundEnabled);
@@ -1219,19 +1336,27 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
             {/* Layer 5: Ruveru & Tico standing BEHIND the counter & register */}
             <img
+              key={catReaction?.speaker === 'ruveru' ? `ruveru-${catReaction.id}` : 'ruveru'}
               src={ASSET_PATHS.spriteRuveru}
               alt="ルヴェル"
               referrerPolicy="no-referrer"
-              className="pixel-art absolute left-[24%] bottom-[31%] w-[60px] h-auto object-contain select-none pointer-events-none transition-[filter] duration-1000 z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)]"
+              className={`pixel-art absolute left-[24%] bottom-[31%] w-[60px] h-auto object-contain select-none pointer-events-none transition-[filter] duration-1000 z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)] ${
+                catReaction?.speaker === 'ruveru' ? 'animate-char-cat-react' : ''
+              }`}
               style={{ filter: atmosphere.spriteFilter }}
               draggable={false}
             />
             <img
+              key={catReaction?.speaker === 'tico' ? `tico-${catReaction.id}` : 'tico'}
               src={ASSET_PATHS.spriteMugi}
               alt="店主ティコ"
               referrerPolicy="no-referrer"
               className={`pixel-art absolute left-[45%] bottom-[31%] w-[86px] h-auto object-contain select-none pointer-events-none transition-[filter] duration-1000 z-[5] drop-shadow-[0_2px_4px_rgba(16,6,2,0.6)] ${
-                visit?.phase === 'bought' ? 'animate-mugi-happy' : ''
+                visit?.phase === 'bought'
+                  ? 'animate-mugi-happy'
+                  : catReaction?.speaker === 'tico'
+                    ? 'animate-char-cat-react'
+                    : ''
               }`}
               style={{ filter: atmosphere.spriteFilter }}
               draggable={false}
@@ -1393,51 +1518,70 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               />
             </div>
 
+            {/* Layer 11: Autonomous Shop Cat (walks floor, climbs counter & register, reacts when petted!) */}
+            <ShopCat
+              spriteFilter={atmosphere.spriteFilter}
+              customerPresent={Boolean(visit)}
+              onCatEvent={handleCatEvent}
+            />
+
             {/* Ambient RPG Speech Bubbles above Tico & Ruveru (hidden while a customer is visiting or negotiating) */}
             {!visit && !pendingOffer && (
               <div
-                key={`${ambientSpeaker}-${ambientSpeaker === 'tico' ? currentDialogue.tico.slice(0, 10) : currentDialogue.ruveru.slice(0, 10)}`}
+                key={
+                  catReaction
+                    ? `cat-${catReaction.id}`
+                    : `${ambientSpeaker}-${ambientSpeaker === 'tico' ? currentDialogue.tico.slice(0, 10) : currentDialogue.ruveru.slice(0, 10)}`
+                }
                 data-testid="mugi-comment"
                 className={`animate-bubble-pop pointer-events-none absolute z-20 max-w-[88%] ${
                   activeStatusTags.length > 0 ? 'top-[22%]' : 'top-[7%]'
-                } ${ambientSpeaker === 'tico' ? 'right-[3%]' : 'left-[3%]'}`}
+                } ${(catReaction?.speaker ?? ambientSpeaker) === 'tico' ? 'right-[3%]' : 'left-[3%]'}`}
               >
                 <div
                   className={`relative px-2 py-1.5 rounded-[10px] border-2 shadow-lg flex items-start gap-1.5 leading-snug ${
-                    ambientSpeaker === 'tico'
+                    (catReaction?.speaker ?? ambientSpeaker) === 'tico'
                       ? 'bg-[#fcf5ff]/95 border-[#6e3a7c] text-[#3a1647]'
                       : 'bg-[#f2f7ff]/95 border-[#1e4b85] text-[#142742]'
                   }`}
                 >
                   <img
                     src={
-                      ambientSpeaker === 'tico'
-                        ? ASSET_PATHS.ticoExpressions[currentDialogue.ticoMood]
-                        : ASSET_PATHS.ruveruExpressions[currentDialogue.ruveruMood]
+                      (catReaction?.speaker ?? ambientSpeaker) === 'tico'
+                        ? ASSET_PATHS.ticoExpressions[catReaction?.ticoMood ?? currentDialogue.ticoMood]
+                        : ASSET_PATHS.ruveruExpressions[catReaction?.ruveruMood ?? currentDialogue.ruveruMood]
                     }
-                    alt={ambientSpeaker === 'tico' ? 'ティコ' : 'ルヴェル'}
+                    alt={(catReaction?.speaker ?? ambientSpeaker) === 'tico' ? 'ティコ' : 'ルヴェル'}
                     className={`pixel-art w-7 h-7 rounded-[4px] border object-contain shrink-0 bg-white/80 ${
-                      ambientSpeaker === 'tico' ? 'border-[#6e3a7c]/60' : 'border-[#1e4b85]/60'
+                      (catReaction?.speaker ?? ambientSpeaker) === 'tico'
+                        ? 'border-[#6e3a7c]/60'
+                        : 'border-[#1e4b85]/60'
                     }`}
                     draggable={false}
                   />
                   <div className="min-w-0">
                     <div
                       className={`text-[10px] font-black leading-none mb-0.5 ${
-                        ambientSpeaker === 'tico' ? 'text-[#6a2182]' : 'text-[#1e4b85]'
+                        (catReaction?.speaker ?? ambientSpeaker) === 'tico'
+                          ? 'text-[#6a2182]'
+                          : 'text-[#1e4b85]'
                       }`}
                     >
-                      {ambientSpeaker === 'tico' ? 'ティコ' : 'ルヴェル'}
+                      {(catReaction?.speaker ?? ambientSpeaker) === 'tico' ? 'ティコ' : 'ルヴェル'}
                     </div>
                     <p className="m-0 text-[12px] font-bold leading-snug">
-                      {ambientSpeaker === 'tico' ? currentDialogue.tico : currentDialogue.ruveru}
+                      {catReaction
+                        ? catReaction.text
+                        : ambientSpeaker === 'tico'
+                          ? currentDialogue.tico
+                          : currentDialogue.ruveru}
                     </p>
                   </div>
                   {/* Speech bubble pointer triangle */}
                   <span
                     aria-hidden="true"
                     className={`absolute -bottom-[7px] w-3 h-3 rotate-45 border-r-2 border-b-2 ${
-                      ambientSpeaker === 'tico'
+                      (catReaction?.speaker ?? ambientSpeaker) === 'tico'
                         ? 'right-[28%] bg-[#fcf5ff] border-[#6e3a7c]'
                         : 'left-[28%] bg-[#f2f7ff] border-[#1e4b85]'
                     }`}

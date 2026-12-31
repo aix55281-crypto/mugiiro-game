@@ -538,3 +538,78 @@
 .animate-explorer-walk {
   animation: explorerWalk 4.2s ease-in-out infinite;
 }
+
+@keyframes catBreathe {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-1px) scaleY(1.03);
+  }
+}
+
+.animate-cat-breathe {
+  animation: catBreathe 2.8s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+@keyframes catHop {
+  0% {
+    transform: translateY(0px) scale(1, 0.94);
+  }
+  42% {
+    transform: translateY(-22px) scale(0.95, 1.07);
+  }
+  78% {
+    transform: translateY(-4px) scale(1.03, 0.96);
+  }
+  100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+}
+
+.animate-cat-hop {
+  animation: catHop 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transform-origin: bottom center;
+}
+
+@keyframes catEmoteFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.8);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -22px) scale(0.92);
+  }
+}
+
+.animate-cat-emote {
+  animation: catEmoteFloat 1.75s ease-out forwards;
+}
+
+@keyframes charCatReact {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  28% {
+    transform: translateY(-5px) rotate(-2deg);
+  }
+  62% {
+    transform: translateY(-2px) rotate(1.5deg);
+  }
+}
+
+.animate-char-cat-react {
+  animation: charCatReact 0.65s ease-out;
+  transform-origin: bottom center;
+}
+
