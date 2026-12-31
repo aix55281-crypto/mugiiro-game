@@ -53,7 +53,9 @@ import {
   isFruitMarketDay,
   isHerbMarketDay,
   isMarketOrBankOpen,
-  isNewspaperOfferUnlocked,
+  canCancelNewspaper,
+  getNewspaperDailyCost,
+  getNewspaperDailyQty,
   isSpecialtyMarketDay,
   isWeaponMarketDay,
   LOVE_PIECE_ITEM_ID,
@@ -128,7 +130,7 @@ interface TownPanelProps {
   onRepayDebt: (amount: number) => void;
   onInvest: (amount: number) => void;
   onBuyLottery: () => void;
-  onToggleNewspaper: () => void;
+  onCancelNewspaper: () => void;
   onExpandShelf: () => void;
   onExpandInventory: () => void;
   onExpandItemTypes: () => void;
@@ -301,7 +303,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onRepayDebt,
   onInvest,
   onBuyLottery,
-  onToggleNewspaper,
+  onCancelNewspaper,
   onExpandShelf,
   onExpandInventory,
   onExpandItemTypes,
@@ -2213,27 +2215,54 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
                       <div className="parchment-box rounded-[10px] px-3 py-2 flex flex-col gap-1.5 border-2 border-[#8c5a2b]/55 shrink-0">
                         <span className="text-[15px] leading-tight font-black text-[#3b1c0a]">新聞契約・宝くじ</span>
-                        <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-1.5">
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-black text-[#2c1509] leading-tight">イシュワルド新聞</div>
-                            <div className="text-[11px] font-bold text-[#6e4526] leading-tight">
-                              {state.newspaperSubscribed
-                                ? '毎朝自動で仕入中（64G→128G・当日限り翌朝廃棄）'
-                                : isNewspaperOfferUnlocked(state)
-                                  ? '契約で毎朝届く（※当日限り・残りは翌朝廃棄！）'
-                                  : 'お店の評判が上がると契約できます'}
+                        {(() => {
+                          const qty = getNewspaperDailyQty(state);
+                          const dailyCost = getNewspaperDailyCost(state);
+                          const daysLeft = state.newspaperContractDaysLeft ?? 0;
+                          const canCancel = canCancelNewspaper(state);
+                          return (
+                            <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-1.5">
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-black text-[#2c1509] leading-tight">イシュワルド新聞</div>
+                                <div className="text-[11px] font-bold text-[#6e4526] leading-tight">
+                                  {state.newspaperSubscribed
+                                    ? `毎朝${qty}部（1日${dailyCost.toLocaleString()}G・残${daysLeft}日・部数変更不可・翌朝廃棄）`
+                                    : '新聞社からの案内時のみ1ヵ月契約可（市場販売なし・翌朝廃棄）'}
+                                </div>
+                              </div>
+                              {state.newspaperSubscribed ? (
+                                canCancel ? (
+                                  <button
+                                    type="button"
+                                    onClick={onCancelNewspaper}
+                                    title={`資金が1日分(${dailyCost.toLocaleString()}G)未満のため中途解約できます`}
+                                    className="px-2.5 py-1 rounded-[5px] border-2 border-[#991b1b] bg-[#dc2626] text-white text-[12px] font-black cursor-pointer shrink-0 hover:brightness-110 whitespace-nowrap"
+                                  >
+                                    解約する
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    title={`1ヵ月契約中は原則解約できません（資金が1日分 ${dailyCost.toLocaleString()}G 未満のときのみ解約可）`}
+                                    className="px-2.5 py-1 rounded-[5px] border border-[#9ca3af] bg-[#d1d5db] text-[#6b7280] text-[11.5px] font-bold shrink-0 cursor-not-allowed select-none whitespace-nowrap"
+                                  >
+                                    契約中(残{daysLeft}日)
+                                  </button>
+                                )
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title="こちらからは自由に契約できません。新聞社からの案内をお待ちください。"
+                                  className="px-2.5 py-1 rounded-[5px] border border-[#9ca3af] bg-[#d1d5db] text-[#6b7280] text-[11.5px] font-bold shrink-0 cursor-not-allowed select-none whitespace-nowrap"
+                                >
+                                  案内待ち
+                                </button>
+                              )}
                             </div>
-                          </div>
-                          {(isNewspaperOfferUnlocked(state) || state.newspaperSubscribed) && (
-                            <button
-                              type="button"
-                              onClick={onToggleNewspaper}
-                              className={`parchment-pill-btn px-3 py-1 text-[12.5px] font-black cursor-pointer shrink-0 ${state.newspaperSubscribed ? 'is-active' : ''}`}
-                            >
-                              {state.newspaperSubscribed ? '契約中' : '契約する'}
-                            </button>
-                          )}
-                        </div>
+                          );
+                        })()}
                         <div className="flex items-center justify-between gap-2 rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2.5 py-1.5">
                           <div className="min-w-0">
                             <div className="text-[13px] font-black text-[#2c1509] leading-tight">月末ジャンボ宝くじ</div>

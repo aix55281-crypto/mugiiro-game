@@ -225,6 +225,8 @@ export interface GameState {
   tournamentEntered: boolean;
   hasLotteryTicket: boolean;
   newspaperSubscribed: boolean;
+  newspaperDailyQty?: number;
+  newspaperContractDaysLeft?: number;
   firuLv: number;
   sioLv: number;
   firuInjuryDays: number;
@@ -464,6 +466,8 @@ export function createInitialGameState(): GameState {
     tournamentEntered: false,
     hasLotteryTicket: false,
     newspaperSubscribed: false,
+    newspaperDailyQty: 0,
+    newspaperContractDaysLeft: 0,
     firuLv: 1,
     sioLv: 30,
     firuInjuryDays: 0,

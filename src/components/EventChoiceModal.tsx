@@ -5,7 +5,7 @@ import { RpgIcon } from './RpgIcon';
 
 interface EventChoiceModalProps {
   event: InteractiveEvent;
-  onChoose: (answer: 'yes' | 'no') => void;
+  onChoose: (answer: 'yes' | 'no', selectedQty?: number) => void;
   onFinish: () => void;
 }
 
@@ -16,11 +16,13 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
 }) => {
   const [lineIndex, setLineIndex] = useState(0);
   const [reaction, setReaction] = useState<DialogueLine | null>(null);
+  const [selectedQty, setSelectedQty] = useState<number>(event.quantityPicker?.defaultQty ?? 10);
 
   useEffect(() => {
     setLineIndex(0);
     setReaction(null);
-  }, [event.id]);
+    setSelectedQty(event.quantityPicker?.defaultQty ?? 10);
+  }, [event.id, event.quantityPicker?.defaultQty]);
 
   const isAtChoice = reaction === null && lineIndex >= event.lines.length - 1;
   const currentLine: DialogueLine = reaction ?? event.lines[Math.min(lineIndex, event.lines.length - 1)];
@@ -46,7 +48,7 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
 
   const handlePick = (answer: 'yes' | 'no') => {
     if (answer === 'yes' && event.yesDisabled) return;
-    onChoose(answer);
+    onChoose(answer, event.quantityPicker ? selectedQty : undefined);
     setReaction(answer === 'yes' ? event.yesReaction : event.noReaction);
   };
 
@@ -74,6 +76,8 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
     handleAdvance();
   };
 
+  const picker = event.quantityPicker;
+
   return (
     <div
       className={`absolute inset-0 z-50 bg-black/55 flex flex-col justify-between p-4 select-none ${
@@ -95,18 +99,80 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
       {/* Center Yes / No Choice Box (appears after conversation reaches the prompt line) */}
       <div className="flex-1 flex items-center justify-center">
         {isAtChoice && (
-          <div className="w-full max-w-[440px] rounded-[12px] bg-gradient-to-b from-[#1f2952]/95 to-[#121836]/95 border-[3px] border-[#e2be68] shadow-[0_14px_38px_rgba(0,0,0,0.75),inset_0_0_0_1px_rgba(255,235,170,0.22)] px-6 py-5 flex flex-col items-center gap-4 text-center">
-            <div className="text-[17px] font-extrabold text-[#fff8e6] leading-snug">
+          <div className="w-full max-w-[490px] rounded-[12px] bg-gradient-to-b from-[#1f2952]/95 to-[#121836]/95 border-[3px] border-[#e2be68] shadow-[0_14px_38px_rgba(0,0,0,0.75),inset_0_0_0_1px_rgba(255,235,170,0.22)] px-5 py-4 flex flex-col items-center gap-3 text-center">
+            <div className="text-[16.5px] font-extrabold text-[#fff8e6] leading-snug">
               {event.choicePrompt}
             </div>
+            {picker && (
+              <div className="w-full rounded-[8px] bg-[#0f172a]/85 border border-[#e2be68]/60 px-3 py-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 text-[12.5px] font-bold text-[#fde68a]">
+                  <span>{picker.label}</span>
+                  <span className="text-[#fef3c7] tabular-nums">
+                    契約後は変更不可
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {picker.presets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSelectedQty(preset)}
+                      className={`px-2 py-1 rounded-[5px] border text-[12px] font-extrabold cursor-pointer tabular-nums ${
+                        selectedQty === preset
+                          ? 'bg-[#d97706] border-[#fde68a] text-white'
+                          : 'bg-[#1e293b] border-slate-500 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      {preset}{picker.unit}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQty((q) => Math.max(picker.min, q - 5))}
+                    className="px-2 py-1 rounded bg-[#334155] border border-slate-400/70 text-white text-[12px] font-black cursor-pointer hover:brightness-110"
+                  >
+                    −5
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQty((q) => Math.max(picker.min, q - 1))}
+                    className="px-2.5 py-1 rounded bg-[#334155] border border-slate-400/70 text-white text-[12px] font-black cursor-pointer hover:brightness-110"
+                  >
+                    −1
+                  </button>
+                  <span className="min-w-[84px] text-[16px] font-black text-[#fde047] tabular-nums">
+                    {selectedQty} {picker.unit}/日
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQty((q) => Math.min(picker.max, q + 1))}
+                    className="px-2.5 py-1 rounded bg-[#334155] border border-slate-400/70 text-white text-[12px] font-black cursor-pointer hover:brightness-110"
+                  >
+                    +1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQty((q) => Math.min(picker.max, q + 5))}
+                    className="px-2 py-1 rounded bg-[#334155] border border-slate-400/70 text-white text-[12px] font-black cursor-pointer hover:brightness-110"
+                  >
+                    +5
+                  </button>
+                </div>
+                <div className="text-[11.5px] font-bold text-[#dbeafe] tabular-nums">
+                  {picker.summaryText(selectedQty)}
+                </div>
+              </div>
+            )}
             <div className="w-full grid grid-cols-2 gap-3.5">
               <button
                 type="button"
                 disabled={event.yesDisabled}
                 onClick={() => handlePick('yes')}
-                className="py-3 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[18px] font-black shadow-md cursor-pointer hover:brightness-110 active:translate-y-[1px] disabled:opacity-45 disabled:cursor-not-allowed flex flex-col items-center justify-center gap-0.5"
+                className="py-2.5 px-4 rounded-[8px] border-2 border-[#f6d97e] bg-gradient-to-b from-[#d97706] to-[#9a3412] text-[#fffbeb] text-[17.5px] font-black shadow-md cursor-pointer hover:brightness-110 active:translate-y-[1px] disabled:opacity-45 disabled:cursor-not-allowed flex flex-col items-center justify-center gap-0.5"
               >
-                <span>はい</span>
+                <span>はい{picker ? `（毎朝${selectedQty}${picker.unit}）` : ''}</span>
                 {event.yesNote && (
                   <span className="text-[11.5px] font-bold text-[#fef3c7] leading-tight">
                     {event.yesDisabled && event.yesDisabledReason ? event.yesDisabledReason : event.yesNote}
@@ -121,7 +187,7 @@ export const EventChoiceModal: React.FC<EventChoiceModalProps> = ({
               <button
                 type="button"
                 onClick={() => handlePick('no')}
-                className="py-3 px-4 rounded-[8px] border-2 border-[#cbd5e1]/75 bg-gradient-to-b from-[#334155] to-[#1e293b] text-[#f8fafc] text-[18px] font-black shadow-md cursor-pointer hover:brightness-110 active:translate-y-[1px] flex flex-col items-center justify-center gap-0.5"
+                className="py-2.5 px-4 rounded-[8px] border-2 border-[#cbd5e1]/75 bg-gradient-to-b from-[#334155] to-[#1e293b] text-[#f8fafc] text-[17.5px] font-black shadow-md cursor-pointer hover:brightness-110 active:translate-y-[1px] flex flex-col items-center justify-center gap-0.5"
               >
                 <span>いいえ</span>
               </button>

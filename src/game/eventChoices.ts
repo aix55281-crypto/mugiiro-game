@@ -4,7 +4,12 @@ import {
   isHerbMarketDay,
   isMarketOrBankOpen,
   isNewspaperOfferUnlocked,
-  toggleNewspaper,
+  NEWSPAPER_CONTRACT_DAYS,
+  NEWSPAPER_DEFAULT_DAILY_QTY,
+  NEWSPAPER_MARKET_ENTRY,
+  NEWSPAPER_MAX_DAILY_QTY,
+  NEWSPAPER_MIN_DAILY_QTY,
+  subscribeNewspaper,
 } from './gameEngine';
 
 export type TicoExpression = keyof typeof ASSET_PATHS.ticoExpressions;
@@ -20,6 +25,17 @@ export interface EventChoiceOutcome {
   sfx?: 'coin' | 'alchemy_ok' | 'action' | 'cursor';
 }
 
+export interface EventQuantityPickerConfig {
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  defaultQty: number;
+  presets: number[];
+  unitCost: number;
+  summaryText: (qty: number) => string;
+}
+
 export interface InteractiveEvent {
   id: string;
   badge: string;
@@ -28,9 +44,10 @@ export interface InteractiveEvent {
   yesNote?: string;
   yesDisabled?: boolean;
   yesDisabledReason?: string;
+  quantityPicker?: EventQuantityPickerConfig;
   yesReaction: DialogueLine;
   noReaction: DialogueLine;
-  onYes: (state: GameState) => EventChoiceOutcome;
+  onYes: (state: GameState, selectedQty?: number) => EventChoiceOutcome;
   onNo: (state: GameState) => EventChoiceOutcome;
 }
 
@@ -173,40 +190,54 @@ export function createFeverEvent(state: GameState): InteractiveEvent {
 }
 
 export function createNewspaperEvent(state: GameState): InteractiveEvent {
+  const unitCost = NEWSPAPER_MARKET_ENTRY.buyPrice;
   return {
     id: `newspaper_contract_${state.year}_${state.month}`,
-    badge: 'イシュワルド新聞・取り扱い契約のご案内',
+    badge: 'イシュワルド新聞・1ヵ月契約のご案内',
     lines: [
       {
         speaker: 'ruveru',
         expression: 'happy',
-        text: 'ティコ、お店の評判が上がってきたおかげで、イシュワルド新聞社の方から商品取り扱いの契約オファーが届きましたよ！',
+        text: 'ティコ、お店の評判が上がってきたおかげで、イシュワルド新聞社から1ヵ月契約のオファーが届きましたよ！',
       },
       {
         speaker: 'tico',
         expression: 'surprised',
-        text: 'わぁっ！あの人気の「イシュワルド新聞」をうちのお店でも仕入れて売れるようになるの！？',
+        text: 'わぁっ！市場には売っていない「イシュワルド新聞」をうちのお店でも扱えるようになるの！？',
       },
       {
         speaker: 'ruveru',
         expression: 'normal',
-        text: 'はい。契約すれば毎朝自動で「イシュワルド新聞」（仕入64G → 売値128G）を届けてくれます！ただし当日限りの商品なので、売れ残りは翌朝すべて廃棄されます。',
+        text: `はい。契約期間（${NEWSPAPER_CONTRACT_DAYS}日間）は毎朝決まった部数（仕入${unitCost}G→売値128G）が届きます。部数は今しか設定できず、途中解約はお金が足りない時だけです。売れ残りは翌朝すべて廃棄されるので気をつけてくださいね。`,
       },
     ],
-    choicePrompt: '「イシュワルド新聞」の仕入れ契約を結びますか？',
-    yesNote: '毎朝自動仕入（64G→128G・当日限り廃棄）',
+    choicePrompt: '「イシュワルド新聞」の1ヵ月契約を結びますか？',
+    yesNote: `1ヵ月（${NEWSPAPER_CONTRACT_DAYS}日）固定・市場販売なし・翌朝廃棄`,
+    quantityPicker: {
+      label: '毎朝の仕入れ部数を選択',
+      unit: '部',
+      min: NEWSPAPER_MIN_DAILY_QTY,
+      max: NEWSPAPER_MAX_DAILY_QTY,
+      defaultQty: NEWSPAPER_DEFAULT_DAILY_QTY,
+      presets: [5, 10, 15, 20, 30, 50],
+      unitCost,
+      summaryText: (qty) =>
+        `1日の仕入額 ${(qty * unitCost).toLocaleString()}G（${NEWSPAPER_CONTRACT_DAYS}日間目安 ${(qty * unitCost * NEWSPAPER_CONTRACT_DAYS).toLocaleString()}G）`,
+    },
     yesReaction: {
       speaker: 'tico',
       expression: 'happy',
-      text: 'お願いしまーす！毎朝自動で届くなら楽ちんだね！棚にも並べてどんどん売ろう〜！',
+      text: 'お願いしまーす！部数をよく考えて決めたし、棚に並べて毎日売り切るぞー！',
     },
     noReaction: {
       speaker: 'ruveru',
       expression: 'normal',
-      text: 'わかりました。気が向いたらいつでも銀行・外出メニューから契約できますよ。',
+      text: 'わかりました。こちらからは自由に申し込めないので、また新聞社から案内が来たときに考えましょう。',
     },
-    onYes: (prev) => ({
-      nextState: prev.newspaperSubscribed ? prev : toggleNewspaper(prev),
+    onYes: (prev, selectedQty) => ({
+      nextState: prev.newspaperSubscribed
+        ? prev
+        : subscribeNewspaper(prev, selectedQty ?? NEWSPAPER_DEFAULT_DAILY_QTY),
       sfx: 'alchemy_ok',
     }),
     onNo: (prev) => ({

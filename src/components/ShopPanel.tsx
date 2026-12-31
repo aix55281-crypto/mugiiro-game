@@ -2327,6 +2327,22 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     )}
                   </div>
                   {(() => {
+                    if (selectedDef.id === NEWSPAPER_ITEM_ID) {
+                      if (confirmDiscardShelf) return null;
+                      const label = state.newspaperSubscribed
+                        ? `契約:${state.newspaperDailyQty ?? 10}部/日(残${state.newspaperContractDaysLeft ?? 0}日)`
+                        : '契約限定品';
+                      return (
+                        <button
+                          type="button"
+                          disabled
+                          title="新聞の毎朝仕入れ部数は1ヵ月契約時のみ設定できます（市場販売なし・途中変更不可）"
+                          className="px-2 py-1 rounded-[5px] border border-[#9ca3af] bg-[#d1d5db] text-[#6b7280] text-[10.5px] font-bold leading-none whitespace-nowrap shrink-0 tabular-nums cursor-not-allowed select-none"
+                        >
+                          {label}
+                        </button>
+                      );
+                    }
                     const restockUnlocked = canItemAutoRestock(state, selectedDef.id);
                     if (restockUnlocked) {
                       const itemLimit = getEffectiveItemAutoRestockLimit(state, selectedDef.id);

@@ -225,12 +225,34 @@ export function isMarketFairOpen(market: MarketFairType, day: number): boolean {
 }
 
 export const NEWSPAPER_ITEM_ID = 2000;
+export const NEWSPAPER_CONTRACT_DAYS = 30;
+export const NEWSPAPER_DEFAULT_DAILY_QTY = 10;
+export const NEWSPAPER_MIN_DAILY_QTY = 1;
+export const NEWSPAPER_MAX_DAILY_QTY = 100;
 export const NEWSPAPER_MARKET_ENTRY = {
   itemId: NEWSPAPER_ITEM_ID,
   name: 'イシュワルド新聞',
   buyPrice: 64,
   market: 'normal' as MarketFairType,
 };
+
+export function getNewspaperDailyQty(state: GameState): number {
+  if (!state.newspaperSubscribed) return 0;
+  const raw = state.newspaperDailyQty;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(NEWSPAPER_MIN_DAILY_QTY, Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(raw)));
+  }
+  return NEWSPAPER_DEFAULT_DAILY_QTY;
+}
+
+export function getNewspaperDailyCost(state: GameState): number {
+  return getNewspaperDailyQty(state) * getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
+}
+
+export function canCancelNewspaper(state: GameState): boolean {
+  if (!state.newspaperSubscribed) return false;
+  return state.gold < getNewspaperDailyCost(state);
+}
 
 export function isNewspaperOfferUnlocked(state: GameState): boolean {
   const totalDays = (state.year - 1) * 360 + (state.month - 1) * 30 + state.day;
@@ -255,7 +277,6 @@ export function getAvailableMarketItems(state: GameState) {
   for (const m of SPEC_MARKET_ITEMS) push(m);
   for (const gm of getGoalMarketItems(state.goalStage ?? 0)) push(gm);
   for (const bm of getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? [])) push(bm);
-  if (state.newspaperSubscribed) push(NEWSPAPER_MARKET_ENTRY);
   return [...fairItems, ...normalItems];
 }
 
@@ -718,11 +739,12 @@ export function getMarketEntryForItem(
   state: GameState,
   itemId: number
 ): { market: MarketFairType; itemId: number; name: string; buyPrice: number } | null {
+  if (itemId === NEWSPAPER_ITEM_ID) return null;
   return (
     SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
     getGoalMarketItems(state.goalStage ?? 0).find((m) => m.itemId === itemId) ??
     getBossUnlockedMarketItems(state.defeatedBossAreaIds ?? []).find((m) => m.itemId === itemId) ??
-    (state.newspaperSubscribed && itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : null)
+    null
   );
 }
 
@@ -731,6 +753,7 @@ export function isAutoRestockUnlockedBySales(state: GameState, itemId: number): 
 }
 
 export function canItemAutoRestock(state: GameState, itemId: number): boolean {
+  if (itemId === NEWSPAPER_ITEM_ID) return false;
   return Boolean(getMarketEntryForItem(state, itemId)) || isAutoRestockUnlockedBySales(state, itemId);
 }
 
@@ -769,6 +792,7 @@ export function toggleItemAutoRestock(
   itemId: number,
   mode: 'cycle' | 'inc' | 'dec' = 'cycle'
 ): GameState {
+  if (itemId === NEWSPAPER_ITEM_ID) return state;
   const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
   if (!canItemAutoRestock(state, itemId)) {
     const sold = state.soldCounts[itemId] ?? 0;
@@ -1297,19 +1321,40 @@ export function buyLotteryTicket(state: GameState): GameState {
   };
 }
 
-export function toggleNewspaper(state: GameState): GameState {
-  const next = !state.newspaperSubscribed;
+export function subscribeNewspaper(state: GameState, dailyQty: number): GameState {
+  const clampedQty = Math.max(
+    NEWSPAPER_MIN_DAILY_QTY,
+    Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(dailyQty || NEWSPAPER_DEFAULT_DAILY_QTY))
+  );
+  const dailyCost =
+    clampedQty * getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
   const nextMarketStocks = { ...state.marketStocks };
-  if (next && (nextMarketStocks[NEWSPAPER_ITEM_ID] ?? 0) <= 0) {
-    nextMarketStocks[NEWSPAPER_ITEM_ID] = 30;
+  delete nextMarketStocks[NEWSPAPER_ITEM_ID];
+  return {
+    ...state,
+    newspaperSubscribed: true,
+    newspaperDailyQty: clampedQty,
+    newspaperContractDaysLeft: NEWSPAPER_CONTRACT_DAYS,
+    marketStocks: nextMarketStocks,
+    townMessage: `イシュワルド新聞の1ヵ月契約（${NEWSPAPER_CONTRACT_DAYS}日間・毎朝${clampedQty}部／1日${dailyCost.toLocaleString()}G）を結びました！（市場販売なし・数量変更不可）`,
+  };
+}
+
+export function cancelNewspaper(state: GameState): GameState {
+  if (!state.newspaperSubscribed) return state;
+  const dailyCost = getNewspaperDailyCost(state);
+  if (!canCancelNewspaper(state)) {
+    return {
+      ...state,
+      townMessage: `1ヵ月契約中は原則解約できません（資金が1日分 ${dailyCost.toLocaleString()}G 未満のときのみ解約可）。`,
+    };
   }
   return {
     ...state,
-    newspaperSubscribed: next,
-    marketStocks: nextMarketStocks,
-    townMessage: next
-      ? 'イシュワルド新聞の契約を結びました！毎朝自動で仕入れます（市場での追加購入も可能・仕入64G）。'
-      : 'イシュワルド新聞の取り扱い契約を解除しました。',
+    newspaperSubscribed: false,
+    newspaperDailyQty: 0,
+    newspaperContractDaysLeft: 0,
+    townMessage: '資金不足のため、イシュワルド新聞の1ヵ月契約を解約しました。',
   };
 }
 
@@ -1924,9 +1969,7 @@ export function closeDayAndStartNextMorning(
       marketStocks[bm.itemId] = specialBase;
     }
   }
-  if (state.newspaperSubscribed) {
-    marketStocks[NEWSPAPER_ITEM_ID] = normalDailyCap;
-  }
+  delete marketStocks[NEWSPAPER_ITEM_ID];
 
   // 7. After-closing Auto-Processing (consumes oldest batches first) -> Morning Expiration -> Fresh outputs / animals / restock
   let inventory: Record<number, number> = { ...state.inventory };
@@ -2109,37 +2152,52 @@ export function closeDayAndStartNextMorning(
   let autoRestockTotalCost = 0;
   const seenRestockIds = new Set<number>();
 
-  // Subscribed newspaper is ALWAYS auto-restocked every morning (after yesterday's leftover was discarded!)
-  // Default safer limit: 10部 (adjustable per-item) since unsold newspapers expire next morning!
-  if (state.newspaperSubscribed && (state.autoRestockItems?.[NEWSPAPER_ITEM_ID] ?? true) !== false) {
+  // Contracted newspaper: delivered directly every morning at the fixed quantity chosen at signing (1-month / 30-day contract, not sold in market).
+  let newspaperSubscribed = Boolean(state.newspaperSubscribed);
+  let newspaperDailyQty = newspaperSubscribed ? getNewspaperDailyQty(state) : 0;
+  let newspaperContractDaysLeft = newspaperSubscribed
+    ? Math.max(0, Math.round(state.newspaperContractDaysLeft ?? NEWSPAPER_CONTRACT_DAYS))
+    : 0;
+  if (newspaperSubscribed && newspaperContractDaysLeft > 0) {
     seenRestockIds.add(NEWSPAPER_ITEM_ID);
-    const customLimit = state.autoRestockItemLimits?.[NEWSPAPER_ITEM_ID];
-    const targetLimit =
-      typeof customLimit === 'number' && customLimit > 0
-        ? customLimit
-        : Math.min(10, state.autoRestockLimit > 0 ? state.autoRestockLimit : 10);
+    const targetLimit = newspaperDailyQty;
     const currentStock = inventory[NEWSPAPER_ITEM_ID] ?? 0;
     const needed = Math.max(0, targetLimit - currentStock);
-    const mStock = marketStocks[NEWSPAPER_ITEM_ID] ?? 0;
     const isNewType = currentStock <= 0;
     const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-    if (needed > 0 && mStock > 0 && (!isNewType || currentTypes < maxTypes)) {
+    if (needed > 0 && (!isNewType || currentTypes < maxTypes)) {
       const buyPrice = getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
       const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
       const freeSpace = Math.max(0, state.maxInventory - used);
       const affordable = Math.floor(gold / buyPrice);
-      const qty = Math.min(needed, mStock, freeSpace, affordable);
+      const qty = Math.min(needed, freeSpace, affordable);
       if (qty > 0) {
         const spent = qty * buyPrice;
         gold -= spent;
         inventory[NEWSPAPER_ITEM_ID] = currentStock + qty;
-        marketStocks[NEWSPAPER_ITEM_ID] = mStock - qty;
         discoveredItemIds = addDiscoveredItem(discoveredItemIds, NEWSPAPER_ITEM_ID);
         autoRestockTotalQty += qty;
         autoRestockTotalCost += spent;
-        notes.push(`新聞自動仕入れ: +${qty}部(-${spent.toLocaleString()}G)`);
+        if (qty < needed && affordable < needed) {
+          notes.push(`新聞契約仕入れ: +${qty}/${targetLimit}部(-${spent.toLocaleString()}G・資金不足のため銀行から解約可)`);
+        } else {
+          notes.push(`新聞契約仕入れ: +${qty}部(-${spent.toLocaleString()}G)`);
+        }
+      } else if (affordable <= 0) {
+        notes.push('資金不足のため本日の新聞契約仕入れを見送りました（銀行から解約可）');
       }
     }
+    newspaperContractDaysLeft = Math.max(0, newspaperContractDaysLeft - 1);
+    if (newspaperContractDaysLeft <= 0) {
+      newspaperSubscribed = false;
+      newspaperDailyQty = 0;
+      notes.push('イシュワルド新聞の1ヵ月契約が満了しました。');
+    }
+  } else if (newspaperSubscribed && newspaperContractDaysLeft <= 0) {
+    newspaperSubscribed = false;
+    newspaperDailyQty = 0;
+    newspaperContractDaysLeft = 0;
+    notes.push('イシュワルド新聞の1ヵ月契約が満了しました。');
   }
 
   const activeAutoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
@@ -2522,6 +2580,9 @@ export function closeDayAndStartNextMorning(
     inventory,
     inventoryBatches: reconcileInventoryBatches(inventoryBatches, inventory),
     marketStocks,
+    newspaperSubscribed,
+    newspaperDailyQty,
+    newspaperContractDaysLeft,
     townMessage: summary,
   };
   const areaCheck = checkAreaUnlocks(nextMorningState);
@@ -4508,8 +4569,20 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
         }
         if (merged[3001] === undefined) merged[3001] = cap;
         if (merged[3002] === undefined) merged[3002] = cap;
+        delete merged[NEWSPAPER_ITEM_ID];
         return merged;
       })(),
+      newspaperSubscribed: Boolean(parsed.newspaperSubscribed),
+      newspaperDailyQty: parsed.newspaperSubscribed
+        ? typeof parsed.newspaperDailyQty === 'number' && parsed.newspaperDailyQty > 0
+          ? Math.max(NEWSPAPER_MIN_DAILY_QTY, Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(parsed.newspaperDailyQty)))
+          : NEWSPAPER_DEFAULT_DAILY_QTY
+        : 0,
+      newspaperContractDaysLeft: parsed.newspaperSubscribed
+        ? typeof parsed.newspaperContractDaysLeft === 'number' && parsed.newspaperContractDaysLeft >= 0
+          ? Math.min(NEWSPAPER_CONTRACT_DAYS, Math.round(parsed.newspaperContractDaysLeft))
+          : NEWSPAPER_CONTRACT_DAYS
+        : 0,
       inventoryBatches: reconcileInventoryBatches(
         parsed.inventoryBatches && typeof parsed.inventoryBatches === 'object'
           ? parsed.inventoryBatches

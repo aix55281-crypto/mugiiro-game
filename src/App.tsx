@@ -72,7 +72,8 @@ import {
   toggleAnimalActive,
   toggleAutoProcessItem,
   toggleItemAutoRestock,
-  toggleNewspaper,
+  canCancelNewspaper,
+  cancelNewspaper,
   useAdventurerExpItem,
   useInventoryItem,
   withdrawFromBank,
@@ -508,13 +509,13 @@ export default function App() {
     game.pendingExpeditionReports?.length,
   ]);
 
-  const handleChooseEvent = useCallback((answer: 'yes' | 'no') => {
+  const handleChooseEvent = useCallback((answer: 'yes' | 'no', selectedQty?: number) => {
     const evt = activeEventRef.current;
     if (!evt) return;
     let nextOpenPanel: 'market' | 'outing' | null = null;
     let sfxKind: 'coin' | 'alchemy_ok' | 'action' | 'cursor' = 'cursor';
     setGame((prev) => {
-      const outcome = answer === 'yes' ? evt.onYes(prev) : evt.onNo(prev);
+      const outcome = answer === 'yes' ? evt.onYes(prev, selectedQty) : evt.onNo(prev);
       nextOpenPanel = outcome.openPanel ?? null;
       sfxKind = outcome.sfx ?? 'cursor';
       return outcome.nextState;
@@ -906,9 +907,12 @@ export default function App() {
     setGame((prev) => buyLotteryTicket(prev));
   }, []);
 
-  const handleToggleNewspaper = useCallback(() => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => toggleNewspaper(prev));
+  const handleCancelNewspaper = useCallback(() => {
+    setGame((prev) => {
+      if (!canCancelNewspaper(prev)) return prev;
+      playSfx('cursor', soundRef.current);
+      return cancelNewspaper(prev);
+    });
   }, []);
 
   const handleToggleManualNegotiation = useCallback(() => {
@@ -1277,7 +1281,7 @@ export default function App() {
                     onRepayDebt={handleRepayDebt}
                     onInvest={handleInvest}
                     onBuyLottery={handleBuyLottery}
-                    onToggleNewspaper={handleToggleNewspaper}
+                    onCancelNewspaper={handleCancelNewspaper}
                     onExpandShelf={handleExpandShelf}
                     onExpandInventory={handleExpandInventory}
                     onExpandItemTypes={handleExpandItemTypes}
