@@ -11,6 +11,7 @@ import { ASSET_PATHS, AutoProcessCount, GameState, ProcessBatchSize } from '../g
 import {
   AUTO_PROCESS_COUNT_MAX,
   AUTO_PROCESS_COUNT_MIN,
+  canFitProcessedOutput,
   getAutoProcessCount,
   getExpandAutoProcessSlotsCost,
   getMaxFeasibleProcessCount,
@@ -119,6 +120,15 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const plannedCount = procSpec.impossible
     ? 0
     : getMaxFeasibleProcessCount(state, stock, requiredInput);
+  const canFitType =
+    selectedItem && outDef
+      ? canFitProcessedOutput(
+          state,
+          selectedItem.id,
+          outDef.id,
+          plannedCount > 0 ? plannedCount * requiredInput : requiredInput
+        )
+      : true;
   const unitProfit =
     selectedItem && outDef
       ? outDef.price - selectedItem.price * requiredInput
@@ -661,7 +671,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                         {/* 5. Bold Non-Wrapping Execute CTA */}
                         <div
                           className={`w-full py-2 px-3 rounded-[8px] border-2 text-center shrink-0 ${
-                            unlocked && !procSpec.impossible && plannedCount > 0
+                            unlocked && !procSpec.impossible && plannedCount > 0 && canFitType
                               ? 'bg-gradient-to-b from-[#fde68a] via-[#f59e0b] to-[#d97706] border-[#4a2410] text-[#241005] shadow-[0_2px_0_#4a2410]'
                               : 'bg-[#e6d6bc] border-[#8c5a2b]/70 text-[#5a3316]'
                           }`}
@@ -675,6 +685,15 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           ) : plannedCount <= 0 ? (
                             <div className="text-[13.5px] font-black whitespace-nowrap">
                               HPまたは本日の残り時間が不足しています
+                            </div>
+                          ) : !canFitType ? (
+                            <div className="flex flex-col items-center leading-tight gap-0.5">
+                              <span className="text-[13.5px] font-black whitespace-nowrap">
+                                種類枠がいっぱい（新規商品のため空き枠が必要）
+                              </span>
+                              <span className="text-[11px] font-bold opacity-90 whitespace-nowrap">
+                                素材を全部使い切るか、大工で種類枠を増築してください
+                              </span>
                             </div>
                           ) : (
                             <div className="flex flex-col items-center leading-tight gap-0.5">

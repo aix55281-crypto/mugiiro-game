@@ -22,6 +22,7 @@ import {
   AREA_BOSS_MAP,
   AREA_MONSTERS,
   AreaDangerAssessment,
+  AreaDangerTier,
   assessAreaDanger,
   getAdventurerExpItemDef,
   getAreaAllDropKeys,
@@ -156,6 +157,23 @@ export function canHoldItemType(state: GameState, itemId: number): boolean {
   if ((state.inventory[itemId] ?? 0) > 0) return true;
   const maxTypes = state.maxItemTypes ?? 6;
   return getUsedItemTypes(state) < maxTypes;
+}
+
+export function canFitProcessedOutput(
+  state: Pick<GameState, 'inventory' | 'maxItemTypes'>,
+  inputItemId: number,
+  outputItemId: number,
+  consumedInputQty: number
+): boolean {
+  if ((state.inventory[outputItemId] ?? 0) > 0) return true;
+  const maxTypes = state.maxItemTypes ?? 6;
+  let usedTypesAfterInput = 0;
+  for (const [k, rawQty] of Object.entries(state.inventory)) {
+    const id = Number(k);
+    const qty = id === inputItemId ? Math.max(0, (rawQty || 0) - consumedInputQty) : (rawQty || 0);
+    if (qty > 0) usedTypesAfterInput += 1;
+  }
+  return usedTypesAfterInput < maxTypes;
 }
 
 const SHELF_EXPANSION_COSTS = [2000, 3500, 5500, 8500, 12500, 18000, 25000] as const;
@@ -1926,6 +1944,7 @@ export function closeDayAndStartNextMorning(
   let totalSynthesized = state.totalSynthesized;
   const autoProcParts: string[] = [];
   const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
+  const pendingNewOutputIds = new Set<number>();
   const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
   let remainingHpForAuto = Math.max(0, state.hp - 1);
   for (const autoItemId of autoIds) {
@@ -1947,20 +1966,27 @@ export function closeDayAndStartNextMorning(
         ? Math.min(maxByStock, maxByHp)
         : Math.min(targetCount, maxByStock, maxByHp);
     if (attempts <= 0) continue;
-    const outIsNewType = (inventory[outDef.id] ?? 0) <= 0;
-    if (outIsNewType) {
-      const curTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-      if (curTypes >= maxTypes) continue;
-    }
     const consumed = attempts * spec.requiredInput;
+    const remInput = Math.max(0, curStock - consumed);
+    const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0 || pendingNewOutputIds.has(outDef.id);
+    if (!outAlreadyHeld) {
+      let usedTypesAfterInput = pendingNewOutputIds.size;
+      for (const [k, n] of Object.entries(inventory)) {
+        const qty = Number(k) === autoItemId ? remInput : (n || 0);
+        if (qty > 0) usedTypesAfterInput += 1;
+      }
+      if (usedTypesAfterInput >= maxTypes) continue;
+    }
     let ok = 0;
     for (let k = 0; k < attempts; k++) {
       if (rng() * 100 < spec.successRate) ok += 1;
     }
-    const remInput = Math.max(0, curStock - consumed);
     if (remInput <= 0) delete inventory[autoItemId];
     else inventory[autoItemId] = remInput;
     if (ok > 0) {
+      if ((inventory[outDef.id] ?? 0) <= 0) {
+        pendingNewOutputIds.add(outDef.id);
+      }
       autoProcOutputs.push({ itemId: outDef.id, qty: ok });
       discoveredItemIds = addDiscoveredItem(discoveredItemIds, outDef.id);
       if (!synthesizedItemIds.includes(outDef.id)) {
@@ -3086,26 +3112,23 @@ export function performProcessing(
   const nextTime = state.timeMinutes + timeCost;
   const nextHp = Math.max(1, state.hp - hpCost);
 
+  if (!canFitProcessedOutput(state, itemId, outDef.id, consumedInput)) {
+    const maxTypes = state.maxItemTypes ?? 6;
+    return {
+      succeeded: false,
+      nextState: {
+        ...state,
+        processMessageLine1: `新規商品「${displayOutName}」を入れる種類枠がありません（${maxTypes}種まで）`,
+        processMessageLine2: '所持中の完成品になる加工や素材を使い切る加工なら実行可／大工で種類枠を増築できます。',
+        townMessage: `種類枠がいっぱいで新規商品「${displayOutName}」を加工できません（${maxTypes}種まで）。`,
+      },
+    };
+  }
+
   const nextInventory = {
     ...state.inventory,
     [itemId]: Math.max(0, stock - consumedInput),
   };
-  const outIsNewType = (nextInventory[outDef.id] ?? 0) <= 0;
-  if (outIsNewType) {
-    const usedTypesAfterInput = Object.values(nextInventory).filter((n) => (n || 0) > 0).length;
-    const maxTypes = state.maxItemTypes ?? 6;
-    if (usedTypesAfterInput >= maxTypes) {
-      return {
-        succeeded: false,
-        nextState: {
-          ...state,
-          processMessageLine1: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）`,
-          processMessageLine2: '大工で種類枠を増築するか、不要な商品を捨ててください。',
-          townMessage: `倉庫の種類枠がいっぱいで「${displayOutName}」を加工できません（${maxTypes}種類まで）。`,
-        },
-      };
-    }
-  }
   if (successCount > 0) {
     nextInventory[outDef.id] = (nextInventory[outDef.id] ?? 0) + successCount;
   }
@@ -4106,17 +4129,16 @@ export function runExploration(
           }
         }
       } else if (rng() * 100 < danger.estimatedInjuryRateOnLoss) {
-        const heavyChance =
-          danger.tier === 'dangerous' ? 0.7 : danger.tier === 'risky' ? 0.45 : danger.tier === 'suitable' ? 0.2 : 0;
+        const heavyChance = getHeavyInjuryChance(area.areaNumber, danger.tier);
         const isHeavy = rng() < heavyChance;
         if (isHeavy) {
           injured = 'heavy';
-          injuryDays = danger.tier === 'dangerous' ? 4 : 3;
+          injuryDays = danger.tier === 'dangerous' ? 3 : 2;
           medicalCost = Math.min(state.gold, Math.max(260, area.treatCost + area.areaNumber * 200));
           finalQty = qty > 0 ? Math.max(1, Math.floor(qty * 0.5)) : 0;
         } else {
           injured = 'light';
-          injuryDays = danger.tier === 'risky' || danger.tier === 'dangerous' ? 2 : 1;
+          injuryDays = danger.tier === 'dangerous' ? 2 : 1;
           medicalCost = Math.min(state.gold, Math.max(120, Math.round(area.treatCost * 0.75) + area.areaNumber * 80));
         }
       }
@@ -4188,7 +4210,7 @@ export function runExploration(
     };
   }
 
-  // Spec 7.1: 3-tier failure scaled by area danger (uninjured / light injury / heavy injury with temporary leave)
+  // Spec 7.1: 3-tier failure scaled by area danger (uses area-scaled estimatedInjuryRateOnLoss so early areas stay gentle)
   const failStats = getExplorerCombatStats(state, explorer);
   const failDanger = assessAreaDanger(
     explorer,
@@ -4198,11 +4220,7 @@ export function runExploration(
     failStats.totalPower,
     failStats.weapon !== null
   );
-  const failRoll = roll - successRate;
-  const uninjuredCutoff = failDanger.tier === 'safe' ? 32 : failDanger.tier === 'suitable' ? 18 : failDanger.tier === 'risky' ? 8 : 0;
-  const lightCutoff = failDanger.tier === 'safe' ? 60 : failDanger.tier === 'suitable' ? 38 : failDanger.tier === 'risky' ? 24 : 14;
-
-  if (failRoll <= uninjuredCutoff) {
+  if (rng() * 100 >= failDanger.estimatedInjuryRateOnLoss) {
     // Uninjured failure (Firu still has 50% chance to gain Lv+1)
     const lvUp = explorer === 'firu' && rng() < 0.5 ? 1 : 0;
     return {
@@ -4226,9 +4244,10 @@ export function runExploration(
     };
   }
 
-  if (failRoll <= lightCutoff) {
+  const isHeavyFail = rng() < getHeavyInjuryChance(area.areaNumber, failDanger.tier);
+  if (!isHeavyFail) {
     const lightCost = Math.min(state.gold, Math.max(120, Math.round(area.treatCost * 0.75) + area.areaNumber * 80));
-    const lightDays = failDanger.tier === 'risky' || failDanger.tier === 'dangerous' ? 2 : 1;
+    const lightDays = failDanger.tier === 'dangerous' ? 2 : 1;
     return {
       succeeded: false,
       foundItemId: null,
@@ -4253,7 +4272,7 @@ export function runExploration(
   }
 
   const heavyCost = Math.min(state.gold, Math.max(260, area.treatCost + area.areaNumber * 200));
-  const heavyDays = failDanger.tier === 'dangerous' ? 4 : 3;
+  const heavyDays = failDanger.tier === 'dangerous' ? 3 : 2;
   return {
     succeeded: false,
     foundItemId: null,
@@ -4275,6 +4294,14 @@ export function runExploration(
       townMessage: `${explorerName}が「${area.name}」で重傷！治療費 ${heavyCost.toLocaleString()} G＆${heavyDays}日間休養…`,
     },
   };
+}
+
+function getHeavyInjuryChance(areaNumber: number, tier: AreaDangerTier): number {
+  if (areaNumber <= 1) return 0; // Starter area never inflicts harsh multi-day heavy injuries
+  if (areaNumber === 2) {
+    return tier === 'dangerous' ? 0.25 : tier === 'risky' ? 0.12 : tier === 'suitable' ? 0.05 : 0;
+  }
+  return tier === 'dangerous' ? 0.5 : tier === 'risky' ? 0.28 : tier === 'suitable' ? 0.1 : 0;
 }
 
 export function restAtShop(state: GameState): GameState {

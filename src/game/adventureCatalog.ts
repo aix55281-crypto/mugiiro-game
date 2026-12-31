@@ -319,14 +319,14 @@ export const TRAINING_COURSES: TrainingCourseDef[] = [
 
 export const AREA_MONSTERS: Record<string, AreaMonsterDef[]> = {
   cape: [
-    { id: 'cape_crab', name: '岩甲ガニ', power: 16, expGain: 22, bonusDrops: [600, 605, 3001, 3003, 3101] },
-    { id: 'cape_slime', name: '潮スライム', power: 18, expGain: 24, bonusDrops: [500, 1505, 3002, 3004, 3101] },
-    { id: 'cape_bird', name: '海辺の暴れカモメ', power: 22, expGain: 28, bonusDrops: [610, 1510, 3005, 3101] },
+    { id: 'cape_crab', name: '岩甲ガニ', power: 11, expGain: 22, bonusDrops: [600, 605, 3001, 3003, 3101] },
+    { id: 'cape_slime', name: '潮スライム', power: 13, expGain: 24, bonusDrops: [500, 1505, 3002, 3004, 3101] },
+    { id: 'cape_bird', name: '海辺の暴れカモメ', power: 15, expGain: 28, bonusDrops: [610, 1510, 3005, 3101] },
   ],
   plains: [
-    { id: 'plains_boar', name: '草原イノシシ', power: 34, expGain: 34, bonusDrops: [467, 480, 3006, 3009, 3101] },
-    { id: 'plains_goblin', name: '平原ゴブリン', power: 40, expGain: 38, bonusDrops: [95, 110, 3007, 3010, 3012, 3102] },
-    { id: 'plains_wolf', name: '風駆けるオオカミ', power: 46, expGain: 42, bonusDrops: [840, 160, 3011, 3013, 3102] },
+    { id: 'plains_boar', name: '草原イノシシ', power: 28, expGain: 34, bonusDrops: [467, 480, 3006, 3009, 3101] },
+    { id: 'plains_goblin', name: '平原ゴブリン', power: 34, expGain: 38, bonusDrops: [95, 110, 3007, 3010, 3012, 3102] },
+    { id: 'plains_wolf', name: '風駆けるオオカミ', power: 40, expGain: 42, bonusDrops: [840, 160, 3011, 3013, 3102] },
   ],
   forest: [
     { id: 'forest_bee', name: 'メロウ大蜂', power: 62, expGain: 48, bonusDrops: [485, 635, 3014, 3015, 3102] },
@@ -557,12 +557,21 @@ export function getBossMarketUnlockMap(): Record<number, string> {
 }
 
 export const AREA_RECOMMENDED_LV: Record<string, number> = {
-  cape: 4,
-  plains: 12,
-  forest: 22,
-  mountain: 34,
-  cave: 46,
-  tower: 60,
+  cape: 1,
+  plains: 8,
+  forest: 18,
+  mountain: 30,
+  cave: 44,
+  tower: 58,
+};
+
+export const AREA_INJURY_SCALE: Record<string, number> = {
+  cape: 0.45,
+  plains: 0.65,
+  forest: 0.8,
+  mountain: 0.9,
+  cave: 1.0,
+  tower: 1.0,
 };
 
 export type AreaDangerTier = 'safe' | 'suitable' | 'risky' | 'dangerous';
@@ -595,25 +604,28 @@ export function assessAreaDanger(
 
   let tier: AreaDangerTier;
   let dangerLabel: string;
-  let estimatedInjuryRateOnLoss: number;
+  let baseInjuryRate: number;
 
   if (effectiveScore >= 6) {
     tier = 'safe';
     dangerLabel = '余裕';
-    estimatedInjuryRateOnLoss = 18;
+    baseInjuryRate = 8;
   } else if (effectiveScore >= -2) {
     tier = 'suitable';
     dangerLabel = '適正';
-    estimatedInjuryRateOnLoss = 42;
+    baseInjuryRate = 20;
   } else if (effectiveScore >= -10) {
     tier = 'risky';
     dangerLabel = 'やや危険';
-    estimatedInjuryRateOnLoss = 70;
+    baseInjuryRate = 42;
   } else {
     tier = 'dangerous';
     dangerLabel = '危険';
-    estimatedInjuryRateOnLoss = 92;
+    baseInjuryRate = 65;
   }
+
+  const areaScale = AREA_INJURY_SCALE[areaId] ?? 1.0;
+  const estimatedInjuryRateOnLoss = Math.max(3, Math.round(baseInjuryRate * areaScale));
 
   const weaponHintFiru = !hasWeapon && (tier === 'risky' || tier === 'dangerous') ? ' 武器があると安心かも！' : '';
   const weaponHintSio = !hasWeapon && (tier === 'risky' || tier === 'dangerous') ? ' 武器を支給してくれると助かる。' : '';
