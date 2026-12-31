@@ -1931,16 +1931,16 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                             {displayPrice}G
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-1 text-[13px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                        <div className="grid grid-cols-[62px_1fr_auto] items-center gap-1 text-[13px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
                           {isOutOfStock ? (
-                            <span className="bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[12px] font-extrabold leading-none">
+                            <span className="justify-self-start bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[12px] font-extrabold leading-none">
                               売切
                             </span>
                           ) : (
-                            <span>在庫{stock}</span>
+                            <span className="text-left">在庫{stock}</span>
                           )}
-                          <span>販売{sold}</span>
-                          <span className="text-[#8a4510]">需要{def.demand}</span>
+                          <span className="text-left">販売{sold}</span>
+                          <span className="text-right text-[#8a4510]">需要{def.demand}</span>
                         </div>
                       </div>
                     </button>
@@ -1983,8 +1983,8 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   title="タップで 1/2・2/2 ページ切替"
                   className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 rounded-[7px] hover:bg-[#f6e8cc]/35 transition-colors cursor-pointer overflow-hidden text-[#2c1509]"
                 >
-                  {/* Header: 46px Icon Pedestal + Title/Price & Category/Expiry/Processable Row + Page Toggle Pill */}
-                  <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+                  {/* Header: 46px Icon Pedestal + Title/Price/Status top row + full-width Category/Expiry/Processable bottom row */}
+                  <div className="flex items-start gap-2.5 shrink-0 min-w-0">
                     <div className="rpg-item-pedestal relative w-[46px] h-[46px] shrink-0 flex items-center justify-center p-0.5">
                       <img
                         src={selectedDef.icon}
@@ -2004,17 +2004,35 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       )}
                     </div>
 
-                    <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
-                      <div className="flex items-baseline justify-between gap-2 min-w-0">
-                        <span className="text-[21px] font-black leading-none truncate text-[#241005]">
+                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-[5px]">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-[20px] font-black leading-none truncate text-[#241005]">
                           {selectedDef.name}
                         </span>
-                        <span className="flex items-baseline gap-0.5 shrink-0 tabular-nums">
-                          <span className="text-[22px] font-black leading-none text-[#8f3f06]">
-                            {selectedDef.price.toLocaleString()}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="flex items-baseline gap-0.5 tabular-nums">
+                            <span className="text-[21px] font-black leading-none text-[#8f3f06]">
+                              {selectedDef.price.toLocaleString()}
+                            </span>
+                            <span className="text-[12.5px] font-extrabold text-[#7c3d0c]">G</span>
                           </span>
-                          <span className="text-[13px] font-extrabold text-[#7c3d0c]">G</span>
-                        </span>
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 inline-flex items-center gap-1 ${
+                              inspectorPage === 2
+                                ? 'bg-gradient-to-b from-[#274a78] to-[#173052] border-[#d8a952] text-[#fef08a]'
+                                : 'bg-gradient-to-b from-[#fff9e8] to-[#edd29b] border-[#9c6a27] text-[#3f1d09]'
+                            }`}
+                          >
+                            {inspectorPage === 1 ? (
+                              <>
+                                <RpgIcon name="book" className="w-3 h-3" />
+                                <span>1/2 ステータス ›</span>
+                              </>
+                            ) : (
+                              <span>‹ 2/2 説明</span>
+                            )}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
@@ -2062,23 +2080,6 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         )}
                       </div>
                     </div>
-
-                    <span
-                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-black leading-none whitespace-nowrap border-[1.5px] shadow-sm shrink-0 inline-flex items-center gap-1 ${
-                        inspectorPage === 2
-                          ? 'bg-gradient-to-b from-[#274a78] to-[#173052] border-[#d8a952] text-[#fef08a]'
-                          : 'bg-gradient-to-b from-[#fff9e8] to-[#edd29b] border-[#9c6a27] text-[#3f1d09]'
-                      }`}
-                    >
-                      {inspectorPage === 1 ? (
-                        <>
-                          <RpgIcon name="book" className="w-3 h-3" />
-                          <span>1/2 ステータス ›</span>
-                        </>
-                      ) : (
-                        <span>‹ 2/2 説明</span>
-                      )}
-                    </span>
                   </div>
 
                   {inspectorPage === 1 ? (
