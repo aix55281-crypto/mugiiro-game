@@ -1656,7 +1656,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   : 'お店はピカピカ！25未満キープで月末「清掃賞」Lv+1（タップで掃除＆執事管理へ）'
               }
               data-testid="shop-dirt-btn"
-              className={`absolute top-1.5 right-1.5 z-20 px-2 py-[3px] rounded-full border text-[10.5px] font-black shadow-md cursor-pointer flex items-center gap-1 leading-none transition-all hover:brightness-110 active:translate-y-[1px] tabular-nums whitespace-nowrap ${
+              className={`absolute bottom-1.5 right-1.5 z-20 px-2 py-[3px] rounded-full border text-[10.5px] font-black shadow-md cursor-pointer flex items-center gap-1 leading-none transition-all hover:brightness-110 active:translate-y-[1px] tabular-nums whitespace-nowrap ${
                 state.dirt >= 50
                   ? 'bg-[#7f1d1d]/92 border-[#fca5a5] text-[#fee2e2]'
                   : state.dirt >= 25
