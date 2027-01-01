@@ -358,6 +358,7 @@ interface ShopPanelProps {
   onNegotiateOffer: () => void;
   onDeclineOffer: () => void;
   onSelectShelf: (slotIndex: number) => void;
+  onSwapShelfSlots: (fromIndex: number, toIndex: number) => void;
   onOpenWarehouseForSlot: (slotIndex: number) => void;
   onRemoveFromShelf: (slotIndex: number) => void;
   onOpenProcessForItem: (itemId: number) => void;
@@ -974,6 +975,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onNegotiateOffer,
   onDeclineOffer,
   onSelectShelf,
+  onSwapShelfSlots,
   onOpenWarehouseForSlot,
   onRemoveFromShelf,
   onOpenProcessForItem,
@@ -985,6 +987,93 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onOpenGoalInfo,
 }) => {
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
+  const [shelfDrag, setShelfDrag] = useState<{
+    fromSlot: number;
+    itemId: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+    overSlot: number | null;
+  } | null>(null);
+  const shelfDragRef = useRef<typeof shelfDrag>(null);
+  const suppressShelfClickRef = useRef(false);
+
+  const findShelfSlotAtPoint = (clientX: number, clientY: number): number | null => {
+    const els = document.elementsFromPoint(clientX, clientY);
+    for (const el of els) {
+      const target = el.closest?.('[data-shelf-slot]') as HTMLElement | null;
+      if (target) {
+        const parsed = Number(target.dataset.shelfSlot);
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed < state.shelfCount) {
+          return parsed;
+        }
+      }
+    }
+    return null;
+  };
+
+  const handleShelfPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    slotIdx: number,
+    itemId: number
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture isn't supported
+    }
+    const next = {
+      fromSlot: slotIdx,
+      itemId,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      overSlot: slotIdx,
+    };
+    shelfDragRef.current = next;
+    setShelfDrag(next);
+  };
+
+  const handleShelfPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const cur = shelfDragRef.current;
+    if (!cur || cur.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
+    const active = cur.active || dist >= 8;
+    const overSlot = active ? findShelfSlotAtPoint(e.clientX, e.clientY) : cur.fromSlot;
+    const next = { ...cur, x: e.clientX, y: e.clientY, active, overSlot };
+    shelfDragRef.current = next;
+    setShelfDrag(next);
+  };
+
+  const finishShelfPointer = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const cur = shelfDragRef.current;
+    if (!cur || cur.pointerId !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    if (!cancelled && cur.active) {
+      suppressShelfClickRef.current = true;
+      const dropSlot = findShelfSlotAtPoint(e.clientX, e.clientY) ?? cur.overSlot;
+      if (dropSlot !== null && dropSlot !== cur.fromSlot && dropSlot < state.shelfCount) {
+        onSwapShelfSlots(cur.fromSlot, dropSlot);
+      }
+    } else if (cancelled && cur.active) {
+      suppressShelfClickRef.current = true;
+    }
+    shelfDragRef.current = null;
+    setShelfDrag(null);
+  };
   const [ambientSpeaker, setAmbientSpeaker] = useState<'tico' | 'ruveru'>('tico');
   const [catReaction, setCatReaction] = useState<{
     id: number;
@@ -1791,10 +1880,12 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   }
 
                   if (itemId === null || !SPEC_ITEM_MAP[itemId]) {
+                    const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
                     return (
                       <button
                         key={slotIdx}
                         type="button"
+                        data-shelf-slot={slotIdx}
                         onClick={() => {
                           if (state.selectedShelfIndex === slotIdx) {
                             onOpenWarehouseForSlot(slotIdx);
@@ -1802,12 +1893,12 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                             onSelectShelf(slotIdx);
                           }
                         }}
-                        className={`wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center text-[13.5px] font-bold text-amber-100 cursor-pointer ${
+                        className={`wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center text-[13.5px] font-bold text-amber-100 cursor-pointer transition-transform ${
                           isSelected ? 'is-selected' : ''
-                        }`}
+                        } ${isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''}`}
                       >
                         <span className="px-2.5 py-0.5 rounded bg-[#2a1306]/72 border border-amber-200/40">
-                          ＋ 棚{slotIdx + 1}に並べる
+                          {isDropTarget ? `ここに移動（棚${slotIdx + 1}）` : `＋ 棚${slotIdx + 1}に並べる`}
                         </span>
                       </button>
                     );
@@ -1843,22 +1934,35 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                             ? `残2×${shelfLots.soonQty}`
                             : shelfExp.shortText
                       : '';
+                  const isDragSource = Boolean(shelfDrag?.active && shelfDrag.fromSlot === slotIdx);
+                  const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
 
                   return (
                     <button
                       key={slotIdx}
                       type="button"
+                      data-shelf-slot={slotIdx}
                       role="option"
                       aria-selected={isSelected}
+                      onPointerDown={(e) => handleShelfPointerDown(e, slotIdx, itemId)}
+                      onPointerMove={handleShelfPointerMove}
+                      onPointerUp={(e) => finishShelfPointer(e, false)}
+                      onPointerCancel={(e) => finishShelfPointer(e, true)}
                       onClick={() => {
+                        if (suppressShelfClickRef.current) {
+                          suppressShelfClickRef.current = false;
+                          return;
+                        }
                         if (state.selectedShelfIndex === slotIdx) {
                           onOpenWarehouseForSlot(slotIdx);
                         } else {
                           onSelectShelf(slotIdx);
                         }
                       }}
-                      className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-grab active:cursor-grabbing touch-none select-none min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 transition-transform ${
                         isSelected ? 'is-selected' : ''
+                      } ${isDragSource ? 'opacity-45 scale-[0.97]' : ''} ${
+                        isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''
                       } ${saleEffect ? 'animate-shelf-sold-flash z-20' : ''}`}
                     >
                       {/* Floating -N個 +XXG badge when this shelf sells */}
@@ -2497,6 +2601,29 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
           ))}
         </div>
       </nav>
+
+      {/* Floating drag preview following finger/mouse while swapping shelf slots */}
+      {shelfDrag?.active && (() => {
+        const dragDef = getEffectiveItemDef(state, shelfDrag.itemId) ?? SPEC_ITEM_MAP[shelfDrag.itemId];
+        if (!dragDef) return null;
+        return (
+          <div
+            className="fixed pointer-events-none z-[100] -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-[#241005]/92 border-2 border-amber-300 shadow-[0_10px_24px_rgba(0,0,0,0.65)] scale-105"
+            style={{ left: shelfDrag.x, top: shelfDrag.y }}
+            aria-hidden="true"
+          >
+            <img
+              src={dragDef.icon}
+              alt=""
+              className="item-pixel w-9 h-9 object-contain shrink-0"
+              draggable={false}
+            />
+            <span className="text-[14px] font-black text-amber-100 whitespace-nowrap">
+              {dragDef.name}
+            </span>
+          </div>
+        );
+      })()}
     </section>
   );
 };

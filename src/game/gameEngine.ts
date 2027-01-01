@@ -624,6 +624,38 @@ export function removeItemFromShelf(state: GameState, slotIndex: number): GameSt
   };
 }
 
+export function swapShelfSlots(state: GameState, fromIndex: number, toIndex: number): GameState {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= state.shelfCount ||
+    toIndex >= state.shelfCount ||
+    fromIndex === toIndex
+  ) {
+    return state;
+  }
+  const fromId = state.shelfSlots[fromIndex];
+  const toId = state.shelfSlots[toIndex];
+  if (fromId === null && toId === null) return state;
+  const nextSlots = [...state.shelfSlots];
+  nextSlots[fromIndex] = toId;
+  nextSlots[toIndex] = fromId;
+  const fromName = fromId !== null ? (getEffectiveItemDef(state, fromId)?.name ?? SPEC_ITEM_MAP[fromId]?.name ?? '商品') : null;
+  const toName = toId !== null ? (getEffectiveItemDef(state, toId)?.name ?? SPEC_ITEM_MAP[toId]?.name ?? '商品') : null;
+  const townMessage =
+    fromName && toName
+      ? `棚${fromIndex + 1}「${fromName}」と棚${toIndex + 1}「${toName}」を入れ替えました。`
+      : fromName
+        ? `「${fromName}」を棚${fromIndex + 1}から棚${toIndex + 1}へ移動しました。`
+        : `「${toName}」を棚${toIndex + 1}から棚${fromIndex + 1}へ移動しました。`;
+  return {
+    ...state,
+    shelfSlots: nextSlots,
+    selectedShelfIndex: toIndex,
+    townMessage,
+  };
+}
+
 export type ShelfArrangeMode = 'soldout' | 'stock_desc' | 'price_desc' | 'demand_desc';
 
 export function autoReplaceSoldOutShelves(
@@ -2764,6 +2796,7 @@ function buildMonthlyReportAndApplyGoal(
   const maintenanceCost = state.monthlyMaintenanceCost ?? 0;
   const purchaseCost = state.monthlyPurchaseCost ?? 0;
   const operatingProfit = salesGold - maintenanceCost;
+  const finalNetProfit = salesGold - maintenanceCost - purchaseCost;
   const soldQty = state.monthlySoldQty ?? 0;
   const visitors = state.monthlyVisitors ?? 0;
   const buyers = state.monthlyBuyers ?? 0;
@@ -2787,6 +2820,7 @@ function buildMonthlyReportAndApplyGoal(
     maintenanceCost,
     operatingProfit,
     purchaseCost,
+    finalNetProfit,
     soldQty,
     visitors,
     buyers,

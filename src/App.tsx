@@ -54,6 +54,7 @@ import {
   PendingOffer,
   performProcessing,
   placeItemOnShelf,
+  swapShelfSlots,
   removeItemFromShelf,
   repayDebt,
   resetAllGameData,
@@ -657,6 +658,11 @@ export default function App() {
     setGame((prev) => removeItemFromShelf(prev, slotIndex));
   }, []);
 
+  const handleSwapShelfSlots = useCallback((fromIndex: number, toIndex: number) => {
+    playSfx('action', soundRef.current);
+    setGame((prev) => swapShelfSlots(prev, fromIndex, toIndex));
+  }, []);
+
   const handleAutoReplaceSoldOut = useCallback((mode: ShelfArrangeMode = 'soldout') => {
     playSfx('action', soundRef.current);
     setGame((prev) => autoReplaceSoldOutShelves(prev, mode));
@@ -1232,6 +1238,7 @@ export default function App() {
               onNegotiateOffer={handleNegotiateOffer}
               onDeclineOffer={handleDeclineOffer}
               onSelectShelf={handleSelectShelf}
+              onSwapShelfSlots={handleSwapShelfSlots}
               onOpenWarehouseForSlot={handleOpenWarehouseForSlot}
               onRemoveFromShelf={handleRemoveFromShelf}
               onOpenProcessForItem={handleOpenProcessForItem}

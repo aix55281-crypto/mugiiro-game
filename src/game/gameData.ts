@@ -59,6 +59,7 @@ export interface MonthlyReportData {
   maintenanceCost: number;
   operatingProfit: number;
   purchaseCost: number;
+  finalNetProfit?: number;
   soldQty: number;
   visitors: number;
   buyers: number;

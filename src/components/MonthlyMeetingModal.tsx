@@ -306,17 +306,24 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
                     {report.salesGold.toLocaleString()}G
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5">
-                  <span className="text-[16px] font-bold text-[#5c3618] whitespace-nowrap">営業もうけ</span>
-                  <span
-                    className={`text-[26px] font-black tabular-nums whitespace-nowrap ${
-                      report.operatingProfit >= 0 ? 'text-[#166534]' : 'text-[#b91c1c]'
-                    }`}
-                  >
-                    {report.operatingProfit >= 0 ? '+' : ''}
-                    {report.operatingProfit.toLocaleString()}G
-                  </span>
-                </div>
+                {(() => {
+                  const netProfit =
+                    report.finalNetProfit ??
+                    report.salesGold - report.maintenanceCost - report.purchaseCost;
+                  return (
+                    <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5">
+                      <span className="text-[16px] font-bold text-[#5c3618] whitespace-nowrap">純利益</span>
+                      <span
+                        className={`text-[26px] font-black tabular-nums whitespace-nowrap ${
+                          netProfit >= 0 ? 'text-[#166534]' : 'text-[#b91c1c]'
+                        }`}
+                      >
+                        {netProfit >= 0 ? '+' : ''}
+                        {netProfit.toLocaleString()}G
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5 text-[16px] font-bold">
                   <span className="text-[#5c3618] whitespace-nowrap">維持費 / 仕入</span>
                   <span className="tabular-nums text-[#8c3318] whitespace-nowrap">

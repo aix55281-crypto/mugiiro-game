@@ -645,17 +645,21 @@ export function buildMonthlyMeetingPhases(
     },
     {
       speaker: 'tico',
-      ticoExpr: report.operatingProfit >= 0 ? 'happy' : 'sad',
+      ticoExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'sad',
       ruveruExpr: 'normal',
       text: `今月もお疲れさまルヴェル！${report.salesGold.toLocaleString()}G も売れたんだよね？`,
     },
     {
       speaker: 'ruveru',
-      ticoExpr: report.operatingProfit >= 0 ? 'happy' : 'surprised',
-      ruveruExpr: report.operatingProfit >= 0 ? 'happy' : 'sweat',
-      text: top
-        ? `営業もうけは ${report.operatingProfit >= 0 ? '+' : ''}${report.operatingProfit.toLocaleString()}G！一番売れたのは「${top.name}」（${top.qty}個 / ${top.gold.toLocaleString()}G）でしたよ。`
-        : `営業もうけは ${report.operatingProfit >= 0 ? '+' : ''}${report.operatingProfit.toLocaleString()}G でした。来月は加工品や売れ筋を育てていきましょう！`,
+      ticoExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'surprised',
+      ruveruExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'sweat',
+      text: (() => {
+        const net = report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost;
+        const netLabel = `${net >= 0 ? '+' : ''}${net.toLocaleString()}G`;
+        return top
+          ? `純利益は ${netLabel}！一番売れたのは「${top.name}」（${top.qty}個 / ${top.gold.toLocaleString()}G）でしたよ。`
+          : `純利益は ${netLabel} でした。来月は加工品や売れ筋を育てていきましょう！`;
+      })(),
     },
   ];
 
