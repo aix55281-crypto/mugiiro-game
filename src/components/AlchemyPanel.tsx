@@ -164,16 +164,19 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
     return '';
   };
 
-  // Candidates for the dedicated Auto-Processing Shelf page (sorted: unlocked & ready first)
+  // Candidates for the dedicated Auto-Processing Shelf page (sorted: unlocked & ready first; excludes already-registered items)
   const autoCandidates = useMemo(() => {
-    const entries = ownedProcessable.map((def) => {
-      const itemLock = getProcessingLockStatus(state, def.id);
-      const itemSpec = getProcessSpec(def, state.tech, state);
-      const itemStock = state.inventory[def.id] ?? 0;
-      const targetDef = def.processingOutputId !== null ? SPEC_ITEM_MAP[def.processingOutputId] : null;
-      const canRun = !itemLock.locked && !itemSpec.impossible && itemStock >= itemSpec.requiredInput;
-      return { def, targetDef, itemLock, itemSpec, itemStock, canRun };
-    });
+    const alreadySet = new Set(autoIds);
+    const entries = ownedProcessable
+      .filter((def) => !alreadySet.has(def.id))
+      .map((def) => {
+        const itemLock = getProcessingLockStatus(state, def.id);
+        const itemSpec = getProcessSpec(def, state.tech, state);
+        const itemStock = state.inventory[def.id] ?? 0;
+        const targetDef = def.processingOutputId !== null ? SPEC_ITEM_MAP[def.processingOutputId] : null;
+        const canRun = !itemLock.locked && !itemSpec.impossible && itemStock >= itemSpec.requiredInput;
+        return { def, targetDef, itemLock, itemSpec, itemStock, canRun };
+      });
     entries.sort((a, b) => {
       if (a.canRun !== b.canRun) return a.canRun ? -1 : 1;
       if (a.itemLock.locked !== b.itemLock.locked) return a.itemLock.locked ? 1 : -1;
@@ -182,7 +185,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
     return autoFilter === 'ready'
       ? entries.filter((e) => !e.itemLock.locked && !e.itemSpec.impossible)
       : entries;
-  }, [ownedProcessable, state, autoFilter]);
+  }, [ownedProcessable, state, autoFilter, autoIds]);
 
   const handleAssignAutoItem = (itemId: number) => {
     onSetAutoProcessSlot(safeSelectedAutoSlot, itemId);
