@@ -2559,6 +2559,11 @@ export function closeDayAndStartNextMorning(
     expiredItems: expRes.expiredItems,
     expiredQty: expRes.totalExpiredQty,
     expiredValueGold: expRes.totalExpiredValue,
+    autoProcessedItems: autoProcOutputs.map((o) => ({
+      itemId: o.itemId,
+      name: SPEC_ITEM_MAP[o.itemId]?.name ?? '商品',
+      qty: o.qty,
+    })),
   };
 
   const nextMorningState: GameState = {

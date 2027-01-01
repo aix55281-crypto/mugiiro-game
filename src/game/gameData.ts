@@ -191,6 +191,11 @@ export interface DailyReport {
   expiredItems?: ExpiredItemSummary[];
   expiredQty?: number;
   expiredValueGold?: number;
+  autoProcessedItems?: Array<{
+    itemId: number;
+    name: string;
+    qty: number;
+  }>;
 }
 
 export interface GameState {

@@ -960,9 +960,28 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Bottom Notes & Morning Fair Info (includes Expiration Discard Alert!) */}
-                  {((rpt.expiredQty ?? 0) > 0 || rpt.notes.length > 0 || firstFairNote) && (
-                    <div className="rounded-[7px] bg-[#f7ebd4]/85 border border-[#d4b07e] px-2.5 py-1.5 shrink-0 flex flex-col gap-0.5 text-[12px] font-bold text-[#5a3316] leading-snug">
+                  {/* Bottom Notes & Morning Fair Info (includes Auto-Process Report & Expiration Discard Alert!) */}
+                  {((rpt.autoProcessedItems?.length ?? 0) > 0 || (rpt.expiredQty ?? 0) > 0 || rpt.notes.length > 0 || firstFairNote) && (
+                    <div className="rounded-[7px] bg-[#f7ebd4]/85 border border-[#d4b07e] px-2.5 py-1.5 shrink-0 flex flex-col gap-1 text-[12px] font-bold text-[#5a3316] leading-snug">
+                      {(rpt.autoProcessedItems?.length ?? 0) > 0 && (() => {
+                        const procItems = rpt.autoProcessedItems ?? [];
+                        const totalProcQty = procItems.reduce((s, p) => s + p.qty, 0);
+                        return (
+                          <div className="rounded px-1.5 py-1 bg-[#ecfdf5] border border-[#10b981]/60 text-[#065f46] tabular-nums flex flex-col gap-0.5">
+                            <div className="flex items-center justify-between gap-2 leading-tight">
+                              <span className="text-[11.5px] font-black whitespace-nowrap shrink-0">
+                                加工した商品
+                              </span>
+                              <span className="text-[11.5px] font-black whitespace-nowrap shrink-0">
+                                計{totalProcQty.toLocaleString()}個
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-bold text-[#064e3b] leading-tight break-words line-clamp-2">
+                              {procItems.map((p) => `${p.name}×${p.qty}`).join('・')}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {(rpt.expiredQty ?? 0) > 0 && (
                         <div className="rounded px-1.5 py-1 bg-[#fee2e2] border border-[#ef4444]/60 text-[#991b1b] tabular-nums flex flex-col gap-0.5">
                           <div className="flex items-center justify-between gap-2 leading-tight">
@@ -989,7 +1008,11 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         </div>
                       )}
                       {rpt.notes
-                        .filter((n) => !n.includes('期限切れ廃棄'))
+                        .filter(
+                          (n) =>
+                            !n.includes('期限切れ廃棄') &&
+                            !((rpt.autoProcessedItems?.length ?? 0) > 0 && n.includes('閉店後自動加工'))
+                        )
                         .slice(0, (rpt.expiredQty ?? 0) > 0 ? 1 : 2)
                         .map((n, i) => (
                           <div key={i} className="truncate">
