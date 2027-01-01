@@ -19,6 +19,7 @@ import {
   AnimalProductionMode,
   ASSET_PATHS,
   ExplorerId,
+  formatCompactCount,
   GameState,
   MAX_SHELF_SLOTS,
   ProcessBatchSize,
@@ -123,6 +124,7 @@ interface TownPanelProps {
   onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
   onUseItem: (itemId: number) => void;
   onDiscardItem: (itemId: number, qty: number | 'all') => void;
+  onRemoveEmptyInventorySlot: (itemId: number) => void;
   onInheritLovePiece: (itemId: number) => void;
   onRest: () => void;
   onDeposit: (amount: number) => void;
@@ -302,6 +304,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onPlaceOnShelf,
   onUseItem,
   onDiscardItem,
+  onRemoveEmptyInventorySlot,
   onInheritLovePiece,
   onDeposit,
   onWithdraw,
@@ -488,8 +491,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
     state.shelfSlots.filter((id): id is number => id !== null)
   );
   const allWarehouseItems = Object.entries(state.inventory)
-    .filter(([idStr, count]) => count > 0 && !onShelfItemIds.has(Number(idStr)))
-    .map(([idStr, count]) => ({ def: getEffectiveItemDef(state, Number(idStr)), count }))
+    .filter(([idStr]) => !onShelfItemIds.has(Number(idStr)))
+    .map(([idStr, count]) => ({ def: getEffectiveItemDef(state, Number(idStr)), count: Math.max(0, count || 0) }))
     .filter((entry): entry is { def: NonNullable<ReturnType<typeof getEffectiveItemDef>>; count: number } => !!entry.def);
   const warehouseTotalValue = allWarehouseItems.reduce((sum, e) => sum + e.def.price * e.count, 0);
   const warehouseItems = allWarehouseItems
@@ -920,8 +923,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1 border-b border-dashed border-[#d8be98] text-[15px] font-bold text-[#4a2c16]">
                       <span>売れた数</span>
-                      <span className="tabular-nums font-black text-[#3b1c0a]">
-                        {rpt.soldQty}個
+                      <span className="tabular-nums font-black text-[#3b1c0a]" title={`${rpt.soldQty.toLocaleString()}個`}>
+                        {formatCompactCount(rpt.soldQty)}個
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1 text-[15px] font-bold text-[#4a2c16]">
@@ -1552,8 +1555,14 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                               </div>
 
                               <div className="flex items-center gap-2 flex-wrap text-[12px] font-bold tabular-nums leading-none">
-                                <span className="px-1.5 py-[2px] rounded bg-[#3b1c0a] text-[#fde68a] font-black">
-                                  在庫 {count}個
+                                <span
+                                  className={`px-1.5 py-[2px] rounded font-black ${
+                                    count <= 0
+                                      ? 'bg-[#6b7280] text-white'
+                                      : 'bg-[#3b1c0a] text-[#fde68a]'
+                                  }`}
+                                >
+                                  {count <= 0 ? '在庫 0個（枠）' : `在庫 ${count}個`}
                                 </span>
                                 <span className="text-[#5c3018]">
                                   評価 <strong className="text-[#241005]">{totalVal.toLocaleString()}G</strong>
@@ -1561,8 +1570,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                 <span className="text-[#8a4510]">
                                   需要 {def.demand}
                                 </span>
-                                <span className="text-[#6e4526]">
-                                  累計販売 {sold}個
+                                <span className="text-[#6e4526]" title={`${sold.toLocaleString()}個`}>
+                                  累計販売 {formatCompactCount(sold)}個
                                 </span>
                                 {whExpFmt.tone !== 'none' && (
                                   <span
@@ -1645,7 +1654,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                               ＋ タップで棚{targetShelfSlot + 1}に並べる
                             </span>
                             <div className="flex items-center gap-1 flex-wrap justify-end">
-                              {useEffect && (
+                              {useEffect && count > 0 && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -1671,18 +1680,33 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                   ★ LP継承
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  playSfx('cursor', state.soundEnabled);
-                                  setDiscardTargetId((curr) => (curr === def.id ? null : def.id));
-                                }}
-                                title="この商品を捨てる"
-                                className="parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold text-[#8c1d18] cursor-pointer leading-none"
-                              >
-                                <RpgIcon name="trash" className="w-3.5 h-3.5 mr-0.5" />捨てる
-                              </button>
+                              {count <= 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playSfx('action', state.soundEnabled);
+                                    onRemoveEmptyInventorySlot(def.id);
+                                  }}
+                                  title="この商品の空き枠を倉庫から削除します"
+                                  className="parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold text-[#4b5563] cursor-pointer leading-none"
+                                >
+                                  <RpgIcon name="cross" className="w-3 h-3 mr-0.5" />枠を消す
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playSfx('cursor', state.soundEnabled);
+                                    setDiscardTargetId((curr) => (curr === def.id ? null : def.id));
+                                  }}
+                                  title="この商品を捨てる"
+                                  className="parchment-pill-btn px-2 py-0.5 text-[11.5px] font-bold text-[#8c1d18] cursor-pointer leading-none"
+                                >
+                                  <RpgIcon name="trash" className="w-3.5 h-3.5 mr-0.5" />捨てる
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2419,30 +2443,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       {autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS ? '最大まで増設済み！' : `${nextAutoSlotCost.toLocaleString()} G で増設する`}
                     </button>
                   </div>
-
-                  <div className="parchment-box rounded-[10px] px-4 py-3 col-span-2 flex items-center justify-between gap-4 border-2 border-[#059669]/45">
-                    <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[16.5px] font-black text-[#2c1509]"><RpgIcon name="broom" className="w-4 h-4 mr-1" />お店の掃除（汚れをリセット）</span>
-                        <span className={`text-[12px] font-black tabular-nums px-2 py-0.5 rounded-full ${state.dirt >= 25 ? 'bg-[#fee2e2] text-[#991b1b]' : 'bg-[#dcfce7] text-[#166534]'}`}>
-                          汚れ {state.dirt} / 100
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                        <div
-                          className={`h-full ${state.dirt >= 25 ? 'bg-rose-500' : 'bg-emerald-500'}`}
-                          style={{ width: `${Math.min(100, state.dirt)}%` }}
-                        />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onCleanDirt}
-                      className="parchment-pill-btn is-active px-6 py-2.5 text-[15px] font-black cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <RpgIcon name="broom" className="w-3.5 h-3.5 mr-0.5" />掃除する (HP-5)
-                    </button>
-                  </div>
                 </div>
               ) : (
                 <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
@@ -2506,8 +2506,70 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 執事ルヴェル・動物ON/OFF
               </span>
             )}
-            <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-2.5 overflow-y-auto">
-            <div className="parchment-box rounded-[10px] p-3 flex flex-col gap-2 shrink-0">
+            <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-2 overflow-y-auto">
+            {/* Shop Cleanliness & Cleaning Mechanics Card (Original Lemuore rules!) */}
+            <div className="parchment-box rounded-[10px] p-2.5 flex flex-col gap-1.5 border-2 border-[#059669]/55 shrink-0">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[15.5px] font-black text-[#2c1509] inline-flex items-center gap-1">
+                    <RpgIcon name="broom" className="w-4 h-4 shrink-0" />
+                    お店の清潔さ＆お掃除
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11.5px] font-black tabular-nums ${
+                      state.dirt >= 50
+                        ? 'bg-[#fee2e2] text-[#991b1b]'
+                        : state.dirt >= 25
+                          ? 'bg-[#fef3c7] text-[#92400e]'
+                          : 'bg-[#dcfce7] text-[#166534]'
+                    }`}
+                  >
+                    汚れ {state.dirt} / 100（魅力-{Math.floor(state.dirt / 2)}）
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-black whitespace-nowrap ${
+                      (state.monthlyCleanAwardEligible ?? true) && state.dirt < 25
+                        ? 'bg-[#e0f2fe] border border-[#0284c7] text-[#075985]'
+                        : 'bg-[#f3f4f6] border border-[#9ca3af] text-[#6b7280]'
+                    }`}
+                    title="1日〜29日のあいだ汚れ25未満をキープすると月末に清掃賞でティコのLvが+1！"
+                  >
+                    {(state.monthlyCleanAwardEligible ?? true) && state.dirt < 25
+                      ? '清掃賞キープ中(月末Lv+1)'
+                      : '清掃賞(今月対象外)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCleanDirt}
+                  className="parchment-pill-btn is-active px-4 py-1 text-[13px] font-black cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                >
+                  <RpgIcon name="broom" className="w-3.5 h-3.5" />
+                  今すぐ掃除 (HP-5)
+                </button>
+              </div>
+              <div className="h-2 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    state.dirt >= 50 ? 'bg-rose-500' : state.dirt >= 25 ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, state.dirt)}%` }}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-bold text-[#4a2410] leading-tight">
+                <div className="rounded bg-[#f5e6ca]/75 border border-[#c9a374]/70 px-1.5 py-1">
+                  <strong>汚れの増え方</strong>：普通客5人で+1／旅人(冒険者)は3倍汚れます
+                </div>
+                <div className="rounded bg-[#f5e6ca]/75 border border-[#c9a374]/70 px-1.5 py-1">
+                  <strong>ルヴェル掃除</strong>：毎晩 汚れを20%減(最低-3)
+                </div>
+                <div className="rounded bg-[#f5e6ca]/75 border border-[#c9a374]/70 px-1.5 py-1">
+                  <strong>ホウキ兎({state.animals.broom_rabbit ?? 0}頭)</strong>：毎朝 1頭で汚れ-2〜3
+                </div>
+              </div>
+            </div>
+
+            <div className="parchment-box rounded-[10px] p-2.5 flex flex-col gap-1.5 shrink-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[15.5px] font-black text-[#2c1509]"><RpgIcon name="hat" className="w-4 h-4 mr-1" />執事ルヴェルの毎晩のお仕事</span>
                 <button
@@ -2528,7 +2590,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 {(
                   [
                     { id: 'none', label: 'お休み' },
-                    { id: 'clean', label: '掃除(汚-5)' },
+                    { id: 'clean', label: '掃除(汚20%減)' },
                     { id: 'attract', label: '客寄(人+4)' },
                     { id: 'rest', label: '労い(名+1)' },
                     { id: 'develop', label: '研究(EXP+10)' },
@@ -3336,8 +3398,8 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                                 {found && <span className="text-[#7c3d0c] shrink-0 tabular-nums">{effDef.price.toLocaleString()}G</span>}
                               </div>
                               <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#6e4526] leading-tight">
-                                <span className="truncate tabular-nums">
-                                  {found ? `需${effDef.demand} / 売${sold} / ${RANK_LABELS[getItemRank(effDef)]}` : `${it.category}（未発見）`}
+                                <span className="truncate tabular-nums" title={found ? `累計販売 ${sold.toLocaleString()}個` : undefined}>
+                                  {found ? `需${effDef.demand} / 売${formatCompactCount(sold)} / ${RANK_LABELS[getItemRank(effDef)]}` : `${it.category}（未発見）`}
                                 </span>
                                 {canRepurchase ? (
                                   <span className="px-1 py-[1px] rounded bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[9.5px] font-black leading-none shrink-0 whitespace-nowrap">

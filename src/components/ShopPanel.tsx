@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ASSET_PATHS, GameState } from '../game/gameData';
+import { ASSET_PATHS, formatCompactCount, GameState } from '../game/gameData';
 import { CatEventType, CatSpotId, ShopCat } from './ShopCat';
 import { RpgIcon, RpgIconName } from './RpgIcon';
 import {
@@ -369,6 +369,7 @@ interface ShopPanelProps {
   onAutoReplaceSoldOut: (mode: ShelfArrangeMode) => void;
   onClearAllShelves: () => void;
   onToggleItemAutoRestock: (itemId: number, mode?: 'cycle' | 'inc' | 'dec') => void;
+  onCleanDirt: () => void;
   onOpenGoalInfo: () => void;
 }
 
@@ -986,6 +987,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onAutoReplaceSoldOut,
   onClearAllShelves,
   onToggleItemAutoRestock,
+  onCleanDirt,
   onOpenGoalInfo,
 }) => {
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
@@ -1640,6 +1642,33 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               className="absolute left-[44%] bottom-[38%] w-[82px] h-[82px] z-20 cursor-pointer bg-transparent border-0 p-0 rounded-md hover:bg-amber-200/10 focus-visible:outline-2 focus-visible:outline-amber-300"
             />
 
+            {/* Top-Right Compact Dirt & 1-Tap Clean Button (visible right inside the shop!) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (state.dirt > 0) onCleanDirt();
+                else onOpenPanel('special');
+              }}
+              title={
+                state.dirt > 0
+                  ? `汚れ ${state.dirt}/100（来客魅力-${Math.floor(state.dirt / 2)}）・タップでお掃除 (HP-5)／25未満キープで月末「清掃賞」Lv+1`
+                  : 'お店はピカピカ！25未満キープで月末「清掃賞」Lv+1（タップで掃除＆執事管理へ）'
+              }
+              data-testid="shop-dirt-btn"
+              className={`absolute top-1.5 right-1.5 z-20 px-2 py-[3px] rounded-full border text-[10.5px] font-black shadow-md cursor-pointer flex items-center gap-1 leading-none transition-all hover:brightness-110 active:translate-y-[1px] tabular-nums whitespace-nowrap ${
+                state.dirt >= 50
+                  ? 'bg-[#7f1d1d]/92 border-[#fca5a5] text-[#fee2e2]'
+                  : state.dirt >= 25
+                    ? 'bg-[#78350f]/92 border-[#fcd34d] text-[#fef3c7]'
+                    : 'bg-[#14532d]/88 border-[#86efac]/75 text-[#dcfce7]'
+              }`}
+            >
+              <RpgIcon name="broom" className="w-3 h-3 shrink-0" />
+              <span>汚れ {state.dirt}</span>
+              {state.dirt >= 1 && <span className="opacity-90">・掃除</span>}
+            </button>
+
             {/* Bottom-Left Status Stack: Active Expedition Badges + Clickable In-Progress Goal Badge */}
             {(activeStatusTags.length > 0 || (!goalEval.isCleared && !goalEval.allCompleted)) && (
               <div className="absolute bottom-1.5 left-1.5 z-20 flex flex-col items-start gap-1 max-w-[90%]">
@@ -2252,10 +2281,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                               </span>
                             </div>
 
-                            <div className="rounded-[6px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0">
+                            <div className="rounded-[6px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0" title={`${selectedSold.toLocaleString()}個`}>
                               <span className="text-[10.5px] font-black text-[#6e4526] leading-none whitespace-nowrap">累計販売</span>
                               <span className="text-[15.5px] font-black text-[#241005] leading-none whitespace-nowrap">
-                                {selectedSold}
+                                {formatCompactCount(selectedSold)}
                                 <span className="text-[10.5px] font-black ml-[1px]">個</span>
                               </span>
                             </div>

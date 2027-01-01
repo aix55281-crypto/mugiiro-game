@@ -613,3 +613,56 @@
   transform-origin: bottom center;
 }
 
+@keyframes barGrow {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.3;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.animate-bar-grow {
+  transform-origin: left center;
+  animation: barGrow 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes stampPop {
+  0% {
+    transform: scale(2.1) rotate(-18deg);
+    opacity: 0;
+  }
+  58% {
+    transform: scale(0.9) rotate(-8deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(1.06) rotate(-11deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-10deg);
+    opacity: 1;
+  }
+}
+
+.animate-stamp-pop {
+  animation: stampPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes slideFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-fade-up {
+  animation: slideFadeUp 0.42s ease-out both;
+}

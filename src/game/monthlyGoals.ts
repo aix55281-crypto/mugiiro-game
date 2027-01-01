@@ -622,7 +622,7 @@ export interface MeetingLine {
 }
 
 export interface MeetingPhaseScript {
-  id: 'overview' | 'analysis' | 'goal' | 'next';
+  id: 'overview' | 'margins' | 'stockout' | 'goal' | 'next';
   label: string;
   lines: MeetingLine[];
 }
@@ -631,9 +631,19 @@ export function buildMonthlyMeetingPhases(
   report: MonthlyReportData,
   state: GameState
 ): MeetingPhaseScript[] {
+  const net = report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost;
+  const netMargin =
+    report.netMarginPct ??
+    (report.salesGold > 0 ? Math.round((net / report.salesGold) * 1000) / 10 : 0);
+  const netLabel = `${net >= 0 ? '+' : ''}${net.toLocaleString()}G`;
   const top = report.topItems[0];
-  const rec0 = report.recommendations[0];
-  const rec1 = report.recommendations[1] ?? report.recommendations[0];
+  const itemMargins = report.itemMargins ?? [];
+  const bestMarginItem = [...itemMargins].sort((a, b) => b.marginPct - a.marginPct)[0];
+  const bestProfitItem = itemMargins[0];
+  const stockoutItems = report.stockoutItems ?? [];
+  const topMiss = stockoutItems[0];
+  const lostProfit = report.stockoutLostProfitGold ?? 0;
+  const lostQty = report.stockoutTotalQty ?? 0;
   const nextGoal = SHOP_GOALS[report.goalStageAfter] ?? null;
 
   const overviewLines: MeetingLine[] = [
@@ -641,55 +651,92 @@ export function buildMonthlyMeetingPhases(
       speaker: 'ruveru',
       ticoExpr: 'normal',
       ruveruExpr: 'normal',
-      text: `ティコ様、今月末の経営会議を始めましょう。温かいお茶と帳簿を用意してあります。`,
+      text: `ティコ様、今月の通信簿ができました！温かいお茶と一緒に、数字をかんたんに振り返りましょう。`,
     },
     {
       speaker: 'tico',
-      ticoExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'sad',
+      ticoExpr: net >= 0 ? 'happy' : 'sad',
       ruveruExpr: 'normal',
-      text: `今月もお疲れさまルヴェル！${report.salesGold.toLocaleString()}G も売れたんだよね？`,
+      text: `純利益は ${netLabel}！ねぇ「利益率 ${netMargin}%」ってどういう意味？`,
     },
     {
       speaker: 'ruveru',
-      ticoExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'surprised',
-      ruveruExpr: (report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost) >= 0 ? 'happy' : 'sweat',
-      text: (() => {
-        const net = report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost;
-        const netLabel = `${net >= 0 ? '+' : ''}${net.toLocaleString()}G`;
-        return top
-          ? `純利益は ${netLabel}！一番売れたのは「${top.name}」（${top.qty}個 / ${top.gold.toLocaleString()}G）でしたよ。`
-          : `純利益は ${netLabel} でした。来月は加工品や売れ筋を育てていきましょう！`;
-      })(),
+      ticoExpr: 'happy',
+      ruveruExpr: 'happy',
+      text:
+        net >= 0
+          ? `100G売れたうち、材料代や維持費をはらって「${Math.max(0, Math.round(netMargin))}Gがほんとに手元に残った」ってことですよ！${top ? `いちばん売れたのは「${top.name}」でした！` : ''}`
+          : `いまは仕入れや維持費のほうが少し多い状態ですね。でも下の棒グラフを見れば、どこを直せば黒字になるかすぐ分かりますよ！`,
     },
   ];
 
-  const analysisLines: MeetingLine[] = [
+  const marginLines: MeetingLine[] = [
     {
       speaker: 'tico',
       ticoExpr: 'surprised',
       ruveruExpr: 'normal',
-      text: 'ねぇルヴェル、来月もっとお金を稼ぐには何をどう売るのがいいの？',
+      text: 'たくさん売れた商品と、ほんとに儲かる商品ってちがうの？',
     },
     {
       speaker: 'ruveru',
       ticoExpr: 'normal',
       ruveruExpr: 'happy',
-      text: rec0
-        ? `分析の結果が出ました！「${rec0.title}」です。${rec0.detail}`
-        : 'まずは人気の高い商品を切らさずに並べ続けるのが一番の近道ですよ。',
+      text: bestMarginItem
+        ? `大正解！いちばん「儲けの割合（利益率）」が高いのは「${bestMarginItem.name}」で ${bestMarginItem.marginPct}%（1個+${bestMarginItem.unitProfit.toLocaleString()}G）でした！`
+        : 'はい！売値から「もとね（仕入値や原料代）」を引いた残りが、ほんとの儲けなんです。',
     },
     {
       speaker: 'tico',
       ticoExpr: 'happy',
       ruveruExpr: 'happy',
-      text: rec1 && rec1 !== rec0
-        ? `なるほど〜！あと「${rec1.title}」も試したらもっと儲かりそうだね！`
-        : 'よーし、メモしたよ！来月はもっと賢く仕入れて稼いじゃおう！',
+      text: bestProfitItem
+        ? `お金がいちばん増えたのは「${bestProfitItem.name}」（+${bestProfitItem.profitGold.toLocaleString()}G）だね！来月はこういうお宝商品をたくさん並べよう！`
+        : 'よし、これからは「もとね」と「利益率」を見ながら加工したり仕入れたりしよう！',
     },
   ];
 
+  const stockoutLines: MeetingLine[] =
+    lostQty > 0
+      ? [
+          {
+            speaker: 'tico',
+            ticoExpr: 'surprised',
+            ruveruExpr: 'sweat',
+            text: `えっ！？「売り切れ」だけで ${lostQty.toLocaleString()}個 も買いに来たのに帰っちゃったの！？`,
+          },
+          {
+            speaker: 'ruveru',
+            ticoExpr: 'normal',
+            ruveruExpr: 'normal',
+            text: `はい、本当は売上 ${(report.stockoutLostSalesGold ?? 0).toLocaleString()}G、純粋な儲けだけでも「+${lostProfit.toLocaleString()}G」増えていたチャンス（のびしろ）なんです！`,
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'happy',
+            ruveruExpr: 'happy',
+            text: topMiss
+              ? `特に「${topMiss.name}」は +${topMiss.missedProfitGold.toLocaleString()}G のチャンス！${topMiss.actionHint} よし、来月は絶対のがさないぞー！`
+              : 'つまり来月は同じお客さんでも、在庫を切らさなければもっと儲かるってことだね！ワクワクする〜！',
+          },
+        ]
+      : [
+          {
+            speaker: 'ruveru',
+            ticoExpr: 'happy',
+            ruveruExpr: 'happy',
+            text: 'すごい記録ですティコ様！今月は「売り切れによる逃した儲け」がゼロでした！',
+          },
+          {
+            speaker: 'tico',
+            ticoExpr: 'happy',
+            ruveruExpr: 'happy',
+            text: 'やったー！品ぞろえバッチリってことだね！来月もこのままピカピカの棚を守ろう！',
+          },
+        ];
+
   const clearedList = report.clearedGoals ?? [];
   const multiCount = clearedList.length;
+  const cleanNote = report.cleanAwardWon ? ' さらに1ヶ月お店をピカピカに保ったご褒美で「清掃賞（Lv+1）」もゲットしました！' : '';
   const goalLines: MeetingLine[] = report.goalCleared
     ? [
         {
@@ -697,31 +744,32 @@ export function buildMonthlyMeetingPhases(
           ticoExpr: 'surprised',
           ruveruExpr: 'happy',
           text:
-            multiCount >= 2
-              ? `そして大ニュースです！今月はなんと ${multiCount}件もの目標（${clearedList.map((g) => `「${g.title}」`).join('・')}）を一気に達成しました！`
-              : `そして嬉しいご報告です！目標「${report.clearedGoalTitle}」をみごと達成しました！`,
+            (multiCount >= 2
+              ? `大ニュースです！今月はなんと ${multiCount}件の目標（${clearedList.map((g) => `「${g.title}」`).join('・')}）を一気に達成！`
+              : `嬉しいご報告です！目標「${report.clearedGoalTitle}」をみごと達成しました！`) + cleanNote,
         },
         {
           speaker: 'tico',
           ticoExpr: 'happy',
           ruveruExpr: 'happy',
-          text: `やったー！！市場に ${report.unlockedMarketItems.slice(0, 4).map((m) => `「${m.name}」`).join('・')}${report.unlockedMarketItems.length > 4 ? ` など計${report.unlockedMarketItems.length}品` : ''} が入荷して、制限も一気に解除されたんだね！`,
+          text: `やったー！！市場に ${report.unlockedMarketItems.slice(0, 4).map((m) => `「${m.name}」`).join('・')}${report.unlockedMarketItems.length > 4 ? ` など計${report.unlockedMarketItems.length}品` : ''} が入荷して、楽しみが増えたね！`,
         },
         {
           speaker: 'ruveru',
           ticoExpr: 'blush',
           ruveruExpr: 'happy',
-          text: `はい！合計のご褒美 ${report.rewardGold.toLocaleString()}G${report.rewardFame > 0 ? ` と名声+${report.rewardFame}` : ''}${report.rewardTech > 0 ? ` と技術+${report.rewardTech}` : ''} を受け取ってください！`,
+          text: `合計のご褒美 ${report.rewardGold.toLocaleString()}G${report.rewardFame > 0 ? `・名声+${report.rewardFame}` : ''}${report.rewardTech > 0 ? `・技術+${report.rewardTech}` : ''} を受け取ってください！`,
         },
       ]
     : [
         {
           speaker: 'ruveru',
-          ticoExpr: 'normal',
-          ruveruExpr: 'normal',
-          text: nextGoal
-            ? `現在の目標「${nextGoal.title}」の進み具合を確認しましょう。`
-            : 'すべての経営目標を達成済みです！素晴らしい記録ですね！',
+          ticoExpr: report.cleanAwardWon ? 'happy' : 'normal',
+          ruveruExpr: report.cleanAwardWon ? 'happy' : 'normal',
+          text:
+            (nextGoal
+              ? `現在の目標「${nextGoal.title}」の進み具合を確認しましょう。`
+              : 'すべての経営目標を達成済みです！素晴らしい記録ですね！') + cleanNote,
         },
         {
           speaker: 'tico',
@@ -751,9 +799,10 @@ export function buildMonthlyMeetingPhases(
   ];
 
   return [
-    { id: 'overview', label: '① 今月の成績', lines: overviewLines },
-    { id: 'analysis', label: '② 儲けの分析', lines: analysisLines },
-    { id: 'goal', label: '③ 目標＆解禁', lines: goalLines },
-    { id: 'next', label: '④ 次の作戦', lines: nextLines },
+    { id: 'overview', label: '① 成績・利益率', lines: overviewLines },
+    { id: 'margins', label: '② 商品のもうけ', lines: marginLines },
+    { id: 'stockout', label: '③ 売り切れ分析', lines: stockoutLines },
+    { id: 'goal', label: '④ 目標＆ご褒美', lines: goalLines },
+    { id: 'next', label: '⑤ 来月の作戦', lines: nextLines },
   ];
 }

@@ -26,12 +26,54 @@ export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
 export type AnimalProductionMode = 'low' | 'normal' | 'max';
 export type MonthlyPolicyId = 'none' | 'aggressive' | 'alchemy' | 'saving';
 
+export function formatCompactCount(n: number): string {
+  const v = Math.floor(Number.isFinite(n) ? n : 0);
+  const abs = Math.abs(v);
+  if (abs >= 100_000_000) return `${Math.trunc(v / 100_000_000)}億`;
+  if (abs >= 10_000) return `${Math.trunc(v / 10_000)}万`;
+  if (abs >= 1_000) return `${Math.trunc(v / 1_000)}千`;
+  return String(v);
+}
+
 export interface ItemSaleSummary {
   itemId: number;
   name: string;
   icon: string;
   qty: number;
   gold: number;
+}
+
+export interface ItemMarginSummary {
+  itemId: number;
+  name: string;
+  icon: string;
+  qty: number;
+  salesGold: number;
+  unitSellPrice: number;
+  unitCost: number;
+  costSource: 'market' | 'material' | 'drop';
+  costGold: number;
+  profitGold: number;
+  unitProfit: number;
+  marginPct: number;
+}
+
+export interface StockoutStats {
+  missedTimes: number;
+  missedQty: number;
+  missedSalesGold: number;
+  missedProfitGold: number;
+}
+
+export interface StockoutItemSummary {
+  itemId: number;
+  name: string;
+  icon: string;
+  missedTimes: number;
+  missedQty: number;
+  missedSalesGold: number;
+  missedProfitGold: number;
+  actionHint: string;
 }
 
 export interface MonthlyRecommendation {
@@ -84,6 +126,21 @@ export interface MonthlyReportData {
   rewardGold: number;
   rewardFame: number;
   rewardTech: number;
+  netMarginPct?: number;
+  grossProfitGold?: number;
+  grossMarginPct?: number;
+  buyerRatePct?: number;
+  avgCustomerSpend?: number;
+  overallGrade?: 'S' | 'A' | 'B' | 'C';
+  itemMargins?: ItemMarginSummary[];
+  stockoutTotalTimes?: number;
+  stockoutTotalQty?: number;
+  stockoutLostSalesGold?: number;
+  stockoutLostProfitGold?: number;
+  stockoutItems?: StockoutItemSummary[];
+  expiredTotalQty?: number;
+  expiredTotalValueGold?: number;
+  cleanAwardWon?: boolean;
 }
 
 export interface LovePieceStats {
@@ -299,6 +356,11 @@ export interface GameState {
   monthlyBestDaySales: number;
   monthlyBestDayLabel: string;
   monthlyItemSales: Record<number, { qty: number; gold: number }>;
+  monthlyStockoutStats?: Record<number, StockoutStats>;
+  monthlyExpiredQty?: number;
+  monthlyExpiredValueGold?: number;
+  dirtSubPoints?: number;
+  monthlyCleanAwardEligible?: boolean;
   pendingMonthlyReport: MonthlyReportData | null;
   lastMonthlyReport: MonthlyReportData | null;
   firuExp: number;
@@ -395,8 +457,8 @@ export const ANIMAL_DEFS: AnimalDef[] = [
   { id: 'cow', name: '牛', price: 600, effectText: '毎朝 ミルクを生産' },
   { id: 'sheep', name: '羊', price: 800, effectText: '毎朝 羊毛を生産' },
   { id: 'guard_dog', name: '番犬', price: 1000, effectText: '泥棒を撃退' },
-  { id: 'lucky_cat', name: '幸運猫', price: 1500, effectText: '来客率アップ' },
-  { id: 'broom_rabbit', name: 'ホウキ兎', price: 1200, effectText: '毎朝 汚れを掃除' },
+  { id: 'lucky_cat', name: '幸運猫', price: 1500, effectText: '来客魅力+2/頭（最大+12）' },
+  { id: 'broom_rabbit', name: 'ホウキ兎', price: 1200, effectText: '毎朝 汚れ-2〜3/頭（自動掃除）' },
   { id: 'horse', name: 'ファシミア馬', price: 3000, effectText: '毎朝 預金収入' },
   { id: 'elephant', name: '象', price: 5000, effectText: '毎朝 象牙を生産' },
 ];
@@ -545,6 +607,11 @@ export function createInitialGameState(): GameState {
     monthlyBestDaySales: 0,
     monthlyBestDayLabel: '',
     monthlyItemSales: {},
+    monthlyStockoutStats: {},
+    monthlyExpiredQty: 0,
+    monthlyExpiredValueGold: 0,
+    dirtSubPoints: 0,
+    monthlyCleanAwardEligible: true,
     pendingMonthlyReport: null,
     lastMonthlyReport: null,
     firuExp: 0,

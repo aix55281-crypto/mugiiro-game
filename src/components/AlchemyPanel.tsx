@@ -7,7 +7,13 @@ import {
   getLotBreakdown,
   getShortestDaysLeft,
 } from '../game/expiration';
-import { ASSET_PATHS, AutoProcessCount, GameState, ProcessBatchSize } from '../game/gameData';
+import {
+  ASSET_PATHS,
+  AutoProcessCount,
+  formatCompactCount,
+  GameState,
+  ProcessBatchSize,
+} from '../game/gameData';
 import {
   AUTO_PROCESS_COUNT_MAX,
   AUTO_PROCESS_COUNT_MIN,
@@ -509,7 +515,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             {isOutRevealed ? (
                               <>
                                 <span>完成品 <strong className="text-[#2c1509]">{outStock}個</strong></span>
-                                <span>累計販売 <strong className="text-[#2c1509]">{outSold}個</strong></span>
+                                <span title={`${outSold.toLocaleString()}個`}>累計販売 <strong className="text-[#2c1509]">{formatCompactCount(outSold)}個</strong></span>
                               </>
                             ) : (
                               <span className="text-[#92400e]">未発見のレシピ</span>
@@ -896,8 +902,11 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                 ↳ {synthesizedSet.has(targetDef.id) ? targetDef.name : '？？？'}
                               </span>
                               <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums shrink-0 whitespace-nowrap">
-                                <span className={isLowStock ? 'text-[#b91c1c] font-black' : 'text-[#5a3316]'}>
-                                  素{slotStock}{isLowStock ? '!' : ''}
+                                <span
+                                  className="px-1 py-[1px] rounded bg-[#e0f2fe] border border-[#0284c7]/50 text-[#075985] text-[10px] font-black"
+                                  title="商品棚・倉庫の在庫とは別枠で原料を自動仕入し、費用のみかかります"
+                                >
+                                  専用仕入
                                 </span>
                                 <span className="text-[#6e4526]">
                                   完{synthesizedSet.has(targetDef.id) ? slotOutStock : '?'}

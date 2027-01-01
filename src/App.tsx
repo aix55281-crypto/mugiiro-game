@@ -36,6 +36,7 @@ import {
   deleteSaveSlot,
   depositToBank,
   discardInventoryItem,
+  removeEmptyInventorySlot,
   dispatchBossChallenge,
   dispatchExploration,
   dispatchTraining,
@@ -741,6 +742,11 @@ export default function App() {
     setGame((prev) => cleanShopDirt(prev));
   }, []);
 
+  const handleRemoveEmptyInventorySlot = useCallback((itemId: number) => {
+    playSfx('action', soundRef.current);
+    setGame((prev) => removeEmptyInventorySlot(prev, itemId));
+  }, []);
+
   const handleBuyAnimal = useCallback((animalId: AnimalId) => {
     playSfx('animal', soundRef.current);
     setGame((prev) => buyAnimal(prev, animalId));
@@ -1247,6 +1253,7 @@ export default function App() {
               onAutoReplaceSoldOut={handleAutoReplaceSoldOut}
               onClearAllShelves={handleClearAllShelves}
               onToggleItemAutoRestock={handleToggleItemAutoRestock}
+              onCleanDirt={handleCleanDirt}
               onOpenGoalInfo={handleOpenGoalInfo}
             />
           </div>
@@ -1291,6 +1298,7 @@ export default function App() {
                     onPlaceOnShelf={handlePlaceOnShelf}
                     onUseItem={handleUseItem}
                     onDiscardItem={handleDiscardItem}
+                    onRemoveEmptyInventorySlot={handleRemoveEmptyInventorySlot}
                     onInheritLovePiece={handleInheritLovePiece}
                     onRest={handleRest}
                     onDeposit={handleDeposit}

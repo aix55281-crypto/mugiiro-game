@@ -345,7 +345,7 @@ export function advanceMorningExpiration(
 
     const keptSum = kept.reduce((s, b) => s + b.qty, 0);
     if (keptSum <= 0) {
-      delete nextInventory[id];
+      nextInventory[id] = 0;
     } else {
       nextInventory[id] = keptSum;
       nextBatches[id] = kept;

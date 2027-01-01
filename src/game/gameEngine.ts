@@ -12,11 +12,14 @@ import {
   GameState,
   INITIAL_ANIMAL_ACTIVE,
   INITIAL_ANIMALS,
+  ItemMarginSummary,
   MAX_SHELF_SLOTS,
   MonthlyPolicyId,
   MonthlyReportData,
   ProcessBatchSize,
   RuveruTask,
+  StockoutItemSummary,
+  StockoutStats,
 } from './gameData';
 import {
   AREA_BOSS_MAP,
@@ -857,6 +860,78 @@ export function getDirectWholesaleUnitPrice(state: GameState, itemId: number): n
   return Math.max(1, Math.min(def.price - 1, Math.round(def.price * 0.8)));
 }
 
+export function autoPlaceOnEmptyShelfSlots(
+  shelfSlots: Array<number | null>,
+  shelfCount: number,
+  itemIds: number[]
+): { nextSlots: Array<number | null>; placedSlots: Array<{ itemId: number; slotIndex: number }> } {
+  const nextSlots = [...shelfSlots];
+  const placedSlots: Array<{ itemId: number; slotIndex: number }> = [];
+  for (const itemId of itemIds) {
+    if (!itemId || !SPEC_ITEM_MAP[itemId]) continue;
+    let alreadyOnShelf = false;
+    for (let i = 0; i < shelfCount; i++) {
+      if (nextSlots[i] === itemId) {
+        alreadyOnShelf = true;
+        break;
+      }
+    }
+    if (alreadyOnShelf) continue;
+    let emptyIdx = -1;
+    for (let i = 0; i < shelfCount; i++) {
+      if (nextSlots[i] === null) {
+        emptyIdx = i;
+        break;
+      }
+    }
+    if (emptyIdx === -1) break;
+    nextSlots[emptyIdx] = itemId;
+    placedSlots.push({ itemId, slotIndex: emptyIdx });
+  }
+  return { nextSlots, placedSlots };
+}
+
+export function getEstimatedItemUnitCost(
+  state: Pick<GameState, 'tech' | 'goalStage' | 'monthlyPolicy' | 'defeatedBossAreaIds'>,
+  itemId: number
+): { unitCost: number; source: 'market' | 'material' | 'drop' } {
+  const catalogEntry =
+    SPEC_MARKET_ITEMS.find((m) => m.itemId === itemId) ??
+    getGoalMarketItems(99).find((m) => m.itemId === itemId) ??
+    getBossUnlockedMarketItems(Object.keys(AREA_BOSS_MAP)).find((m) => m.itemId === itemId) ??
+    (itemId === NEWSPAPER_ITEM_ID ? NEWSPAPER_MARKET_ENTRY : undefined);
+  if (catalogEntry) {
+    return {
+      unitCost: getEffectiveMarketBuyPrice(catalogEntry.itemId, catalogEntry.buyPrice),
+      source: 'market',
+    };
+  }
+  // Trace up to 3 processing steps backwards to find raw material cost
+  let curId = itemId;
+  let multiplier = 1;
+  const visited = new Set<number>([curId]);
+  for (let depth = 0; depth < 3; depth++) {
+    const parent = SPEC_ITEMS.find((it) => it.processingOutputId === curId);
+    if (!parent || visited.has(parent.id)) break;
+    visited.add(parent.id);
+    const spec = getProcessSpec(parent, state.tech, state);
+    const req = Math.max(1, spec.impossible ? 1 : spec.requiredInput);
+    multiplier *= req;
+    const parentMarket =
+      SPEC_MARKET_ITEMS.find((m) => m.itemId === parent.id) ??
+      getGoalMarketItems(99).find((m) => m.itemId === parent.id) ??
+      getBossUnlockedMarketItems(Object.keys(AREA_BOSS_MAP)).find((m) => m.itemId === parent.id);
+    if (parentMarket) {
+      return {
+        unitCost: getEffectiveMarketBuyPrice(parentMarket.itemId, parentMarket.buyPrice) * multiplier,
+        source: 'material',
+      };
+    }
+    curId = parent.id;
+  }
+  return { unitCost: 0, source: 'drop' };
+}
+
 export function toggleItemAutoRestock(
   state: GameState,
   itemId: number,
@@ -1360,16 +1435,31 @@ export function discardInventoryItem(
   const removeQty = qty === 'all' ? stock : Math.min(stock, Math.max(1, Math.floor(qty)));
   const remaining = stock - removeQty;
   const nextInventory = { ...state.inventory };
-  if (remaining <= 0) {
-    delete nextInventory[itemId];
-  } else {
-    nextInventory[itemId] = remaining;
-  }
+  nextInventory[itemId] = remaining;
   return {
     ...state,
     inventory: nextInventory,
     inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
-    townMessage: `「${def?.name ?? '商品'}」を ${removeQty}個 捨てました（残り ${remaining}個）。`,
+    townMessage: `「${def?.name ?? '商品'}」を ${removeQty}個 捨てました（残り ${remaining}個・枠は残っています）。`,
+  };
+}
+
+export function removeEmptyInventorySlot(state: GameState, itemId: number): GameState {
+  if ((state.inventory[itemId] ?? 0) > 0) return state;
+  if (!Object.prototype.hasOwnProperty.call(state.inventory, itemId)) return state;
+  const def = SPEC_ITEM_MAP[itemId];
+  const nextInventory = { ...state.inventory };
+  delete nextInventory[itemId];
+  const nextAutoRestockItems = { ...(state.autoRestockItems ?? {}) };
+  delete nextAutoRestockItems[itemId];
+  const nextAutoRestockItemLimits = { ...(state.autoRestockItemLimits ?? {}) };
+  delete nextAutoRestockItemLimits[itemId];
+  return {
+    ...state,
+    inventory: nextInventory,
+    autoRestockItems: nextAutoRestockItems,
+    autoRestockItemLimits: nextAutoRestockItemLimits,
+    townMessage: `倉庫から「${def?.name ?? '商品'}」の空き枠を片付けました。`,
   };
 }
 
@@ -1564,19 +1654,19 @@ export function simulateCustomerTick(
   const attrs = computeStoreAttributes(state);
   const pickedCat = CATEGORIES[Math.floor(rng() * CATEGORIES.length)];
   const catAttr = attrs[pickedCat.key];
-  const luckyCatBonus = Math.min(30, (state.animals?.lucky_cat ?? 0) * 5);
-  const policyAttractBonus = state.monthlyPolicy === 'aggressive' ? 8 : 0;
+  const luckyCatBonus = Math.min(12, (state.animals?.lucky_cat ?? 0) * 2);
+  const policyAttractBonus = state.monthlyPolicy === 'aggressive' ? 6 : 0;
   const attraction = Math.min(
-    55,
+    50,
     Math.floor(state.fame / 25) +
-      Math.floor(state.popularity / 5) +
+      Math.floor(state.popularity / 6) +
       catAttr +
       luckyCatBonus +
       policyAttractBonus -
       Math.floor(state.dirt / 2)
   );
-  const arrivalRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 12 : 0);
-  if (attraction + arrivalRoll < 82) {
+  const arrivalRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 10 : 0);
+  if (attraction + arrivalRoll < 86) {
     return {
       nextState: state,
       arrived: false,
@@ -1621,6 +1711,40 @@ export function simulateCustomerTick(
     }
   }
 
+  // Original Lemuore dirt progression: ordinary guest = 5 visits per +1 dirt (+20 subpoints),
+  // adventurer/traveler (旅人) dirties the shop 3x faster (+60 subpoints)!
+  const prevSub = state.dirtSubPoints ?? 0;
+  const addedSub = finalCat.cust === '旅人' ? 60 : 20;
+  const totalSub = prevSub + addedSub;
+  const dirtDelta = Math.floor(totalSub / 100);
+  const nextDirtSubPoints = totalSub % 100;
+  const nextDirt = Math.min(100, state.dirt + dirtDelta);
+
+  // Helper to accumulate stockout opportunity losses (missed visits, qty, sales, pure profit)
+  let stockoutChanged = false;
+  let nextStockoutStats: Record<number, StockoutStats> | null = null;
+  const recordStockout = (itemId: number, missedQty: number, unitSellPrice: number) => {
+    if (missedQty <= 0) return;
+    if (!nextStockoutStats) {
+      nextStockoutStats = { ...(state.monthlyStockoutStats ?? {}) };
+    }
+    const { unitCost } = getEstimatedItemUnitCost(state, itemId);
+    const unitProfit = Math.max(0, unitSellPrice - unitCost);
+    const prev = nextStockoutStats[itemId] ?? {
+      missedTimes: 0,
+      missedQty: 0,
+      missedSalesGold: 0,
+      missedProfitGold: 0,
+    };
+    nextStockoutStats[itemId] = {
+      missedTimes: prev.missedTimes + 1,
+      missedQty: prev.missedQty + missedQty,
+      missedSalesGold: prev.missedSalesGold + missedQty * unitSellPrice,
+      missedProfitGold: prev.missedProfitGold + missedQty * unitProfit,
+    };
+    stockoutChanged = true;
+  };
+
   // Count active stocked shelves (*sinakazu_sirabe)
   let stockedShelfCount = 0;
   for (let i = 0; i < state.shelfCount; i++) {
@@ -1629,10 +1753,43 @@ export function simulateCustomerTick(
   }
 
   if (stockedShelfCount === 0) {
+    // Even if every shelf is empty, evaluate sold-out placed items so opportunity loss is accurately tracked!
+    for (let i = 0; i < state.shelfCount; i++) {
+      const sid = state.shelfSlots[i];
+      if (sid === null) continue;
+      const chosen = getEffectiveItemDef(state, sid);
+      if (!chosen) continue;
+      const tierMismatch =
+        (!isWealthy && chosen.tier === '上級') || (isWealthy && chosen.tier === '下級');
+      const sold = state.soldCounts[chosen.id] ?? 0;
+      const processed = isProcessedProduct(chosen.id);
+      let buyRate = Math.min(
+        90,
+        Math.max(
+          5,
+          Math.floor(15 / 100) +
+            Math.floor(sold / 50) +
+            Math.floor(attrs[finalCat.key] / 10) +
+            chosen.demand +
+            (processed ? 6 : -8)
+        )
+      );
+      if (chosen.category !== finalCat.label) buyRate = Math.floor((buyRate * 3) / 4);
+      if (tierMismatch) buyRate = Math.floor(buyRate * 0.35);
+      if (1 + Math.floor(rng() * 100) <= buyRate) {
+        const qRoll = rng();
+        const desired = qRoll < 0.65 ? 1 : qRoll < 0.92 ? 2 : 3;
+        recordStockout(chosen.id, desired, chosen.price);
+        break;
+      }
+    }
     return {
       nextState: {
         ...state,
+        dirt: nextDirt,
+        dirtSubPoints: nextDirtSubPoints,
         todayVisitors: state.todayVisitors + 1,
+        ...(stockoutChanged && nextStockoutStats ? { monthlyStockoutStats: nextStockoutStats } : {}),
       },
       arrived: true,
       bought: false,
@@ -1648,19 +1805,19 @@ export function simulateCustomerTick(
   // Original *sinakazu_sirabe attempts: 3 for 1-2 stocked shelves, 4 for 3+, +2 during fever (capped at 5)
   const shelfAttemptsBase = stockedShelfCount + (state.feverDays > 0 ? 2 : 0);
   const maxAttempts = Math.min(5, shelfAttemptsBase <= 2 ? 3 : 4);
-  const maxCartTypes = state.feverDays > 0 ? 3 : isWealthy ? 2 : rng() < 0.25 ? 2 : 1;
+  const maxCartTypes = state.feverDays > 0 ? 3 : isWealthy ? 2 : rng() < 0.2 ? 2 : 1;
 
   // Original *go32: Draw across 8..10 shelf slots so empty/unbuilt slots naturally miss until expanded!
   const finalCatAttr = attrs[finalCat.key];
   const slotDrawPool = Math.min(MAX_SHELF_SLOTS, Math.max(8, state.shelfCount + 1));
   const cartMap = new Map<number, CartLine>();
+  const checkedStockoutIds = new Set<number>();
   for (let attempt = 0; attempt < maxAttempts && cartMap.size < maxCartTypes; attempt++) {
     const slotIdx = Math.floor(rng() * slotDrawPool);
     if (slotIdx >= state.shelfCount) continue;
     const itemId = state.shelfSlots[slotIdx];
     if (itemId === null || cartMap.has(itemId)) continue;
     const stock = state.inventory[itemId] ?? 0;
-    if (stock <= 0) continue;
     const chosen = getEffectiveItemDef(state, itemId);
     if (!chosen) continue;
 
@@ -1670,16 +1827,17 @@ export function simulateCustomerTick(
 
     const sold = state.soldCounts[chosen.id] ?? 0;
     const processed = isProcessedProduct(chosen.id);
-    // Original *go33 buy rate formula
+    const stockForRate = stock > 0 ? stock : 15;
+    // Original *go33 buy rate formula (slightly toned down early-game for cozy pacing)
     let buyRate = Math.min(
-      95,
+      90,
       Math.max(
         5,
-        Math.floor(stock / 100) +
+        Math.floor(stockForRate / 100) +
           Math.floor(sold / 50) +
           Math.floor(finalCatAttr / 10) +
           chosen.demand +
-          (processed ? 8 : -6)
+          (processed ? 6 : -8)
       )
     );
     // Category mismatch penalty (*go33 line 1984: *3/4)
@@ -1690,43 +1848,60 @@ export function simulateCustomerTick(
       buyRate = Math.floor(buyRate * 0.35);
     }
     // Expiring soon (残1日, excluding daily newspaper): automatic 見切り品 15% OFF & +18% buy boost!
-    const isDiscounted = isItemDiscountedExpiring(state.inventoryBatches, chosen.id, stock);
+    const isDiscounted = stock > 0 && isItemDiscountedExpiring(state.inventoryBatches, chosen.id, stock);
     if (isDiscounted) {
-      buyRate = Math.min(98, buyRate + 18);
+      buyRate = Math.min(96, buyRate + 18);
     }
     if (1 + Math.floor(rng() * 100) > buyRate) continue;
 
-    // Original weighted quantity distribution tuned to keep small-basket high-traffic feel
-    let qty = 1;
+    // Original weighted quantity distribution tuned for balanced early pacing
+    let desiredQty = 1;
     const invBonus =
       (state.investment >= 5000 ? 1 : 0) +
       (state.investment >= 20000 ? 1 : 0) +
       (state.investment >= 100000 ? 2 : 0);
     const bulkRoll = 1 + Math.floor(rng() * 100) + (state.feverDays > 0 ? 10 : 0) + invBonus;
-    if (bulkRoll >= 96 && state.fame >= 40) {
+    if (stock > 0 && bulkRoll >= 96 && state.fame >= 40) {
       const div = 5 + Math.floor(rng() * 20);
-      qty = Math.max(2, Math.min(stock, 8, Math.floor(stock / div)));
+      desiredQty = Math.max(2, Math.min(8, Math.floor(stock / div)));
     } else {
       const qRoll = rng();
-      if (state.fame < 50 && !isWealthy && state.feverDays <= 0) {
-        if (qRoll < 0.58) qty = 1;
-        else if (qRoll < 0.88) qty = 2;
-        else if (qRoll < 0.98) qty = 3;
-        else qty = 4;
+      if (state.fame < 30 && !isWealthy && state.feverDays <= 0) {
+        if (qRoll < 0.70) desiredQty = 1;
+        else if (qRoll < 0.94) desiredQty = 2;
+        else desiredQty = 3;
+      } else if (state.fame < 55 && !isWealthy && state.feverDays <= 0) {
+        if (qRoll < 0.58) desiredQty = 1;
+        else if (qRoll < 0.88) desiredQty = 2;
+        else if (qRoll < 0.98) desiredQty = 3;
+        else desiredQty = 4;
       } else if (isWealthy || state.feverDays > 0 || state.monthlyPolicy === 'aggressive') {
-        if (qRoll < 0.40) qty = 1;
-        else if (qRoll < 0.72) qty = 2;
-        else if (qRoll < 0.90) qty = 3;
-        else if (qRoll < 0.97) qty = 4;
-        else qty = 5;
+        if (qRoll < 0.42) desiredQty = 1;
+        else if (qRoll < 0.74) desiredQty = 2;
+        else if (qRoll < 0.91) desiredQty = 3;
+        else if (qRoll < 0.97) desiredQty = 4;
+        else desiredQty = 5;
       } else {
-        if (qRoll < 0.48) qty = 1;
-        else if (qRoll < 0.78) qty = 2;
-        else if (qRoll < 0.94) qty = 3;
-        else qty = 4;
+        if (qRoll < 0.50) desiredQty = 1;
+        else if (qRoll < 0.80) desiredQty = 2;
+        else if (qRoll < 0.95) desiredQty = 3;
+        else desiredQty = 4;
       }
     }
-    qty = Math.min(stock, qty);
+
+    if (stock <= 0) {
+      if (!checkedStockoutIds.has(chosen.id)) {
+        checkedStockoutIds.add(chosen.id);
+        recordStockout(chosen.id, desiredQty, chosen.price);
+      }
+      continue;
+    }
+
+    const qty = Math.min(stock, desiredQty);
+    if (desiredQty > qty && !checkedStockoutIds.has(chosen.id)) {
+      checkedStockoutIds.add(chosen.id);
+      recordStockout(chosen.id, desiredQty - qty, chosen.price);
+    }
 
     // Original *go42 bonus tip/markup table for items >= 20G
     // Only the actual expiring batch qty (FIFO) gets the 15% OFF 見切り discount; fresh lots stay full price!
@@ -1754,19 +1929,18 @@ export function simulateCustomerTick(
     });
   }
 
-  // Original *go3: Travelers track in extra mud slightly more often than other guests
-  const dirtDelta =
-    finalCat.cust === '旅人' ? (rng() < 0.12 ? 1 : 0) : rng() < 0.04 ? 1 : 0;
-  const nextDirt = Math.min(100, state.dirt + dirtDelta);
+  const stateWithVisit: GameState = {
+    ...state,
+    dirt: nextDirt,
+    dirtSubPoints: nextDirtSubPoints,
+    todayVisitors: state.todayVisitors + 1,
+    ...(stockoutChanged && nextStockoutStats ? { monthlyStockoutStats: nextStockoutStats } : {}),
+  };
 
   const cart = Array.from(cartMap.values());
   if (cart.length === 0) {
     return {
-      nextState: {
-        ...state,
-        dirt: nextDirt,
-        todayVisitors: state.todayVisitors + 1,
-      },
+      nextState: stateWithVisit,
       arrived: true,
       bought: false,
       pendingOffer: null,
@@ -1803,26 +1977,21 @@ export function simulateCustomerTick(
       soldQty: totalQty,
       earnedGold: earned,
       nextState: {
-        ...state,
-        dirt: nextDirt,
-        todayVisitors: state.todayVisitors + 1,
+        ...stateWithVisit,
         townMessage: `${finalCat.cust}が「${displayName}（計${totalQty}個）」を ${earned.toLocaleString()} G で希望！交渉しますか？`,
       },
     };
   }
 
-  const finalized = finalizeOfferSale(
-    { ...state, dirt: nextDirt, todayVisitors: state.todayVisitors + 1 },
-    {
-      id: 0,
-      customerType: finalCat.cust,
-      isWealthy,
-      cart,
-      totalQty,
-      offerTotal: earned,
-      stage: 0,
-    }
-  );
+  const finalized = finalizeOfferSale(stateWithVisit, {
+    id: 0,
+    customerType: finalCat.cust,
+    isWealthy,
+    cart,
+    totalQty,
+    offerTotal: earned,
+    stage: 0,
+  });
 
   return {
     arrived: true,
@@ -1853,15 +2022,14 @@ export function simulateCustomerWave(
   state: GameState,
   rng: () => number = Math.random
 ): CustomerWaveOutcome {
-  let waveSize = 2;
-  if (state.manualNegotiation) {
-    waveSize = 1;
-  } else {
-    if (state.fame < 20 && state.shelfCount <= 3 && state.feverDays <= 0) {
-      waveSize = rng() < 0.45 ? 2 : 1;
-    }
-    if (state.fame >= 80 || state.popularity >= 55) {
-      waveSize += rng() < 0.55 ? 1 : 0;
+  let waveSize = 1;
+  if (!state.manualNegotiation) {
+    if (state.fame >= 80 || state.popularity >= 65) {
+      waveSize = rng() < 0.35 ? 3 : 2;
+    } else if (state.fame >= 45 || state.popularity >= 45) {
+      waveSize = rng() < 0.5 ? 2 : 1;
+    } else if (state.fame >= 25 || state.shelfCount >= 4) {
+      waveSize = rng() < 0.25 ? 2 : 1;
     }
     if (state.feverDays > 0) waveSize += 1;
   }
@@ -2049,14 +2217,20 @@ export function closeDayAndStartNextMorning(
   );
   let discoveredItemIds = [...(state.discoveredItemIds ?? [])];
   let synthesizedItemIds = [...(state.synthesizedItemIds ?? [])];
-  let dirt = Math.min(100, state.dirt + 1);
+  // Original Lemuore: no flat overnight dirt — dirt comes strictly from customer foot traffic!
+  let dirt = state.dirt;
+  // Clean Award check (original getsumatu.html): dirt must stay < 25 across Days 1-29 (Day 30 exempt)
+  const monthlyCleanAwardEligible =
+    !isMonthEndClosing && state.dirt >= 25 ? false : (state.monthlyCleanAwardEligible ?? true);
   const animals = state.animals ?? INITIAL_ANIMALS;
   const activeFlags = { ...INITIAL_ANIMAL_ACTIVE, ...(state.animalActive ?? {}) };
   const maxTypes = state.maxItemTypes ?? 6;
   const notes: string[] = [];
 
-  // 7a. After-closing Automatic Processing (uses oldest batches BEFORE expiration!)
+  // 7a. After-closing Automatic Processing (DEDICATED SEPARATE PROCUREMENT:
+  //     raw ingredients are bought strictly for processing and NEVER enter shelves or warehouse!)
   let totalSynthesized = state.totalSynthesized;
+  let autoProcPurchaseCost = 0;
   const autoProcParts: string[] = [];
   const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
   const pendingNewOutputIds = new Set<number>();
@@ -2072,32 +2246,32 @@ export function closeDayAndStartNextMorning(
     const spec = getProcessSpec(def, tech, state);
     if (spec.impossible || spec.requiredInput <= 0) continue;
     const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
-    const curStock = inventory[autoItemId] ?? 0;
-    const maxByStock = Math.floor(curStock / spec.requiredInput);
+    const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
+    const costPerAttempt = spec.requiredInput * unitMatCost;
     const maxByHp = Math.floor(remainingHpForAuto / (spec.requiredInput * hpPerInput));
+    const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
     const targetCount = getAutoProcessCount(state, autoItemId);
     const attempts =
       targetCount === 'max'
-        ? Math.min(maxByStock, maxByHp)
-        : Math.min(targetCount, maxByStock, maxByHp);
+        ? Math.min(20, maxByHp, maxByGold)
+        : Math.min(targetCount, maxByHp, maxByGold);
     if (attempts <= 0) continue;
-    const consumed = attempts * spec.requiredInput;
-    const remInput = Math.max(0, curStock - consumed);
     const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0 || pendingNewOutputIds.has(outDef.id);
     if (!outAlreadyHeld) {
-      let usedTypesAfterInput = pendingNewOutputIds.size;
-      for (const [k, n] of Object.entries(inventory)) {
-        const qty = Number(k) === autoItemId ? remInput : (n || 0);
-        if (qty > 0) usedTypesAfterInput += 1;
+      let usedTypes = pendingNewOutputIds.size;
+      for (const n of Object.values(inventory)) {
+        if ((n || 0) > 0) usedTypes += 1;
       }
-      if (usedTypesAfterInput >= maxTypes) continue;
+      if (usedTypes >= maxTypes) continue;
     }
+    const consumed = attempts * spec.requiredInput;
+    const matCost = attempts * costPerAttempt;
+    gold -= matCost;
+    autoProcPurchaseCost += matCost;
     let ok = 0;
     for (let k = 0; k < attempts; k++) {
       if (rng() * 100 < spec.successRate) ok += 1;
     }
-    if (remInput <= 0) delete inventory[autoItemId];
-    else inventory[autoItemId] = remInput;
     if (ok > 0) {
       if ((inventory[outDef.id] ?? 0) <= 0) {
         pendingNewOutputIds.add(outDef.id);
@@ -2171,15 +2345,16 @@ export function closeDayAndStartNextMorning(
   }
   inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
   let rabbitCleaned = 0;
-  if (activeFlags.broom_rabbit) {
+  if (activeFlags.broom_rabbit && (animals.broom_rabbit ?? 0) > 0 && dirt > 0) {
+    const beforeRabbit = dirt;
     for (let i = 0; i < (animals.broom_rabbit ?? 0); i++) {
-      if (rng() < 1 / 3 && dirt > 0) {
-        dirt = Math.max(0, dirt - 1);
-        rabbitCleaned++;
-      }
+      if (dirt <= 0) break;
+      const cleanPower = 2 + (rng() < 0.5 ? 1 : 0);
+      dirt = Math.max(0, dirt - cleanPower);
     }
+    rabbitCleaned = beforeRabbit - dirt;
     if (rabbitCleaned > 0) {
-      animalProduceParts.push(`掃除(-${rabbitCleaned})`);
+      animalProduceParts.push(`ホウキ兎掃除(-${rabbitCleaned})`);
     }
   }
   let horseIncome = 0;
@@ -2195,9 +2370,15 @@ export function closeDayAndStartNextMorning(
   const lastMorningAnimalNote =
     animalProduceParts.length > 0 ? animalProduceParts.join('・') : null;
 
-  // Ruveru nightly butler support (*ruveru_*) - tech no longer inflates every night!
-  if (state.ruveruTask === 'clean') {
-    dirt = Math.max(0, dirt - 5);
+  // Ruveru nightly butler support (*ruveru_*) - authentic 4/5 dirt reduction!
+  if (state.ruveruTask === 'clean' && dirt > 0) {
+    const beforeRuveru = dirt;
+    const reduced = Math.min(Math.floor(dirt * 0.8), dirt - 3);
+    dirt = Math.max(0, reduced);
+    const cleaned = beforeRuveru - dirt;
+    if (cleaned > 0) {
+      notes.push(`ルヴェル夜間掃除: 汚れ-${cleaned}（${beforeRuveru}→${dirt}）`);
+    }
   } else if (state.ruveruTask === 'attract') {
     popularity = Math.min(100, popularity + 4);
   } else if (state.ruveruTask === 'rest') {
@@ -2214,12 +2395,14 @@ export function closeDayAndStartNextMorning(
   if (lastMorningAnimalNote) {
     notes.push(`今朝の動物生産: ${lastMorningAnimalNote}`);
   }
-  if (autoProcParts.length > 0) {
-    notes.push(`閉店後自動加工: ${autoProcParts.join('・')}`);
+  if (autoProcParts.length > 0 || autoProcPurchaseCost > 0) {
+    notes.push(
+      `閉店後自動加工: ${autoProcParts.length > 0 ? autoProcParts.join('・') : '加工失敗'}（専用原料仕入-${autoProcPurchaseCost.toLocaleString()}G）`
+    );
   }
 
   let autoRestockTotalQty = 0;
-  let autoRestockTotalCost = 0;
+  let autoRestockTotalCost = autoProcPurchaseCost;
   const seenRestockIds = new Set<number>();
 
   // Contracted newspaper: delivered directly every morning at the fixed quantity chosen at signing (1-month / 30-day contract, not sold in market).
@@ -2270,17 +2453,15 @@ export function closeDayAndStartNextMorning(
     notes.push('イシュワルド新聞の1ヵ月契約が満了しました。');
   }
 
-  const activeAutoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
+  // Regular auto-restock applies ONLY to items placed on shelves or in warehouse with stock > 0!
+  // Auto-process items are handled independently in step 7a (separate virtual procurement).
   const restockCandidateIds: number[] = [];
   for (let i = 0; i < state.shelfCount; i++) {
     const itemId = state.shelfSlots[i];
     if (itemId) restockCandidateIds.push(itemId);
   }
-  for (const autoItemId of activeAutoIds) {
-    if (autoItemId) restockCandidateIds.push(autoItemId);
-  }
+  const stoppedEmptyNames: string[] = [];
 
-  let autoProcRestockQty = 0;
   for (const itemId of restockCandidateIds) {
     if (!itemId || seenRestockIds.has(itemId)) continue;
     seenRestockIds.add(itemId);
@@ -2288,22 +2469,19 @@ export function closeDayAndStartNextMorning(
     const regularLimit = canItemAutoRestock(state, itemId)
       ? getEffectiveItemAutoRestockLimit(state, itemId)
       : 0;
-    const autoProcTarget = getAutoProcessRestockTarget(state, itemId);
-    const targetLimit = Math.max(regularLimit, autoProcTarget);
-    if (targetLimit <= 0) continue;
+    if (regularLimit <= 0) continue;
 
     const currentStock = inventory[itemId] ?? 0;
-    if (currentStock >= targetLimit) continue;
+    // User rule: stop auto-ordering once both shelf and warehouse have no stock left (0)!
     if (currentStock <= 0) {
-      const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-      if (currentTypes >= maxTypes) continue;
+      stoppedEmptyNames.push(SPEC_ITEM_MAP[itemId]?.name ?? `商品#${itemId}`);
+      continue;
     }
+    if (currentStock >= regularLimit) continue;
 
-    let remainingNeeded = targetLimit - currentStock;
+    let remainingNeeded = regularLimit - currentStock;
     const rawMarketDef = getMarketEntryForItem(state, itemId);
     const unlockedBySales = isAutoRestockUnlockedBySales(state, itemId);
-    const isAutoOrderGuaranteed = autoProcTarget > 0;
-    let boughtForThisItem = 0;
 
     // 1. Prefer open market stock first (deducting marketStocks)
     if (
@@ -2327,14 +2505,13 @@ export function closeDayAndStartNextMorning(
           discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
           autoRestockTotalQty += qty;
           autoRestockTotalCost += spent;
-          boughtForThisItem += qty;
           remainingNeeded -= qty;
         }
       }
     }
 
-    // 2. Cover remaining demand via wholesale route when unlocked by 100 sales OR required by active auto-processing
-    if (remainingNeeded > 0 && (unlockedBySales || isAutoOrderGuaranteed)) {
+    // 2. Cover remaining demand via wholesale route when unlocked by 100 sales
+    if (remainingNeeded > 0 && unlockedBySales) {
       const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
       const freeSpace = Math.max(0, state.maxInventory - used);
       const buyPrice = getDirectWholesaleUnitPrice(state, itemId);
@@ -2348,22 +2525,17 @@ export function closeDayAndStartNextMorning(
           discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
           autoRestockTotalQty += qty;
           autoRestockTotalCost += spent;
-          boughtForThisItem += qty;
           remainingNeeded -= qty;
         }
       }
     }
-
-    if (boughtForThisItem > 0 && autoProcTarget > regularLimit) {
-      autoProcRestockQty += boughtForThisItem;
-    }
   }
+  const regularRestockCost = autoRestockTotalCost - autoProcPurchaseCost;
   if (autoRestockTotalQty > 0) {
-    notes.push(
-      autoProcRestockQty > 0
-        ? `自動仕入れ: 計${autoRestockTotalQty}個(-${autoRestockTotalCost.toLocaleString()}G・自動加工分含む)`
-        : `自動仕入れ: 計${autoRestockTotalQty}個(-${autoRestockTotalCost.toLocaleString()}G)`
-    );
+    notes.push(`自動仕入れ: 計${autoRestockTotalQty}個(-${regularRestockCost.toLocaleString()}G)`);
+  }
+  if (stoppedEmptyNames.length > 0) {
+    notes.push(`自動仕入停止(在庫0): ${stoppedEmptyNames.slice(0, 3).join('・')}${stoppedEmptyNames.length > 3 ? 'ほか' : ''}`);
   }
 
   // 9. Spec Calendar Events (1/11/21 Tournament, 10/20/30 Results, 25 Tax & Newspaper, 29 Lottery, 30 Monthly Award)
@@ -2667,6 +2839,9 @@ export function closeDayAndStartNextMorning(
     monthlyDaysCount: nextMonthlyDaysCount,
     monthlyBestDaySales: nextMonthlyBestDaySales,
     monthlyBestDayLabel: nextMonthlyBestDayLabel,
+    monthlyExpiredQty: (state.monthlyExpiredQty ?? 0) + expRes.totalExpiredQty,
+    monthlyExpiredValueGold: (state.monthlyExpiredValueGold ?? 0) + expRes.totalExpiredValue,
+    monthlyCleanAwardEligible,
     monthlyNetProfit,
     lastMonthNetProfit,
     lastDailyReport: report,
@@ -2764,6 +2939,30 @@ export function closeDayAndStartNextMorning(
           ],
         };
         extraNotes.push(outcome.nextState.townMessage);
+
+        // Auto-enter Boss Battle immediately when ALL items in this area are discovered!
+        const bossAlreadyDefeated = (workingState.defeatedBossAreaIds ?? []).includes(mission.areaId);
+        if (
+          outcome.newlyDiscovered &&
+          !bossAlreadyDefeated &&
+          AREA_BOSS_MAP[mission.areaId] &&
+          isAreaBossUnlocked(workingState, mission.areaId)
+        ) {
+          const bossRes = resolveBossChallengeReturn(workingState, expKey, mission.areaId, rng);
+          const autoBossReport: ExpeditionReturnReport = {
+            ...bossRes.report,
+            id: `autoboss_${expKey}_${workingState.year}_${workingState.month}_${workingState.day}_${mission.areaId}`,
+            summaryMessage: `全アイテム発見！そのままボス「${bossRes.report.monsterName ?? ''}」戦に突入！ ${bossRes.report.summaryMessage}`,
+          };
+          workingState = {
+            ...bossRes.nextState,
+            pendingExpeditionReports: [
+              ...(bossRes.nextState.pendingExpeditionReports ?? []),
+              autoBossReport,
+            ],
+          };
+          extraNotes.push(autoBossReport.summaryMessage);
+        }
       }
     }
   }
@@ -2872,6 +3071,109 @@ function buildMonthlyReportAndApplyGoal(
     maintenanceCost
   );
 
+  // Per-item profit & profit margin analytics
+  const itemMargins: ItemMarginSummary[] = [];
+  let sumEstimatedCostGold = 0;
+  for (const [idStr, entry] of Object.entries(state.monthlyItemSales ?? {})) {
+    const itemId = Number(idStr);
+    const qty = entry?.qty ?? 0;
+    const itemSales = entry?.gold ?? 0;
+    if (!Number.isFinite(itemId) || qty <= 0) continue;
+    const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+    if (!def) continue;
+    const { unitCost, source } = getEstimatedItemUnitCost(state, itemId);
+    const costGold = unitCost * qty;
+    sumEstimatedCostGold += costGold;
+    const profitGold = itemSales - costGold;
+    const unitSellPrice = Math.round(itemSales / qty);
+    const unitProfit = Math.round(profitGold / qty);
+    const marginPct = itemSales > 0 ? Math.round((profitGold / itemSales) * 1000) / 10 : 0;
+    itemMargins.push({
+      itemId,
+      name: def.name,
+      icon: def.icon,
+      qty,
+      salesGold: itemSales,
+      unitSellPrice,
+      unitCost,
+      costSource: source,
+      costGold,
+      profitGold,
+      unitProfit,
+      marginPct,
+    });
+  }
+  itemMargins.sort((a, b) => b.profitGold - a.profitGold || b.marginPct - a.marginPct);
+
+  const grossProfitGold = salesGold - sumEstimatedCostGold;
+  const grossMarginPct = salesGold > 0 ? Math.round((grossProfitGold / salesGold) * 1000) / 10 : 0;
+  const netMarginPct = salesGold > 0 ? Math.round((finalNetProfit / salesGold) * 1000) / 10 : 0;
+  const buyerRatePct = visitors > 0 ? Math.round((buyers / visitors) * 1000) / 10 : 0;
+  const avgCustomerSpend = buyers > 0 ? Math.round(salesGold / buyers) : 0;
+  const overallGrade: 'S' | 'A' | 'B' | 'C' =
+    finalNetProfit >= 20000 && netMarginPct >= 40
+      ? 'S'
+      : finalNetProfit >= 5000 && netMarginPct >= 22
+        ? 'A'
+        : finalNetProfit >= 0
+          ? 'B'
+          : 'C';
+
+  // Stockout opportunity loss analytics
+  const stockoutItems: StockoutItemSummary[] = [];
+  let stockoutTotalTimes = 0;
+  let stockoutTotalQty = 0;
+  let stockoutLostSalesGold = 0;
+  let stockoutLostProfitGold = 0;
+  for (const [idStr, st] of Object.entries(state.monthlyStockoutStats ?? {})) {
+    const itemId = Number(idStr);
+    if (!st || st.missedQty <= 0) continue;
+    const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+    if (!def) continue;
+    stockoutTotalTimes += st.missedTimes;
+    stockoutTotalQty += st.missedQty;
+    stockoutLostSalesGold += st.missedSalesGold;
+    stockoutLostProfitGold += st.missedProfitGold;
+
+    const avgDailyMiss = Math.max(1, Math.ceil(st.missedQty / daysCount));
+    const sold = state.soldCounts[itemId] ?? 0;
+    const isProc = isProcessedProduct(itemId);
+    let actionHint = '在庫を多めに並べておこう！';
+    if (isProc) {
+      actionHint = '「自動加工」に登録して毎晩作ろう！';
+    } else if (sold >= AUTO_RESTOCK_UNLOCK_SOLD) {
+      actionHint = `自動仕入をあと+${avgDailyMiss * 2}個ほど増やそう！`;
+    } else if (getMarketEntryForItem(state, itemId)) {
+      actionHint = `あと${Math.max(1, AUTO_RESTOCK_UNLOCK_SOLD - sold)}個売って自動仕入を解放！`;
+    } else {
+      actionHint = '探索・牧場でコツコツ補充しよう！';
+    }
+    stockoutItems.push({
+      itemId,
+      name: def.name,
+      icon: def.icon,
+      missedTimes: st.missedTimes,
+      missedQty: st.missedQty,
+      missedSalesGold: st.missedSalesGold,
+      missedProfitGold: st.missedProfitGold,
+      actionHint,
+    });
+  }
+  stockoutItems.sort(
+    (a, b) => b.missedProfitGold - a.missedProfitGold || b.missedQty - a.missedQty
+  );
+
+  // Original Lemuore Clean Award (getsumatu.html): dirt kept < 25 across Days 1-29 => Tico Lv+1!
+  const cleanAwardWon = (state.monthlyCleanAwardEligible ?? true) && state.dirt < 25;
+  let nextLevel = state.level;
+  let nextMaxHp = state.maxHp;
+  if (cleanAwardWon) {
+    nextLevel += 1;
+    nextMaxHp += 5;
+    nextFame += 2;
+    nextTech += 1;
+  }
+
   const monthLabel = labelOverride ?? `${state.year}年目 ${state.month}月`;
   const report: MonthlyReportData = {
     id: `mr_${state.year}_${state.month}_${state.day}_${goalStageAfter}`,
@@ -2900,6 +3202,21 @@ function buildMonthlyReportAndApplyGoal(
     rewardGold: totalRewardGold,
     rewardFame: totalRewardFame,
     rewardTech: totalRewardTech,
+    netMarginPct,
+    grossProfitGold,
+    grossMarginPct,
+    buyerRatePct,
+    avgCustomerSpend,
+    overallGrade,
+    itemMargins,
+    stockoutTotalTimes,
+    stockoutTotalQty,
+    stockoutLostSalesGold,
+    stockoutLostProfitGold,
+    stockoutItems,
+    expiredTotalQty: state.monthlyExpiredQty ?? 0,
+    expiredTotalValueGold: state.monthlyExpiredValueGold ?? 0,
+    cleanAwardWon,
   };
 
   return {
@@ -2907,6 +3224,8 @@ function buildMonthlyReportAndApplyGoal(
     gold: nextGold,
     fame: nextFame,
     tech: nextTech,
+    level: nextLevel,
+    maxHp: nextMaxHp,
     goalStage: goalStageAfter,
     marketStocks: nextMarketStocks,
     unlockedAreaIds: Array.from(nextUnlockedAreas),
@@ -2922,9 +3241,13 @@ function buildMonthlyReportAndApplyGoal(
     monthlyBestDaySales: 0,
     monthlyBestDayLabel: '',
     monthlyItemSales: {},
+    monthlyStockoutStats: {},
+    monthlyExpiredQty: 0,
+    monthlyExpiredValueGold: 0,
+    monthlyCleanAwardEligible: true,
     townMessage: goalCleared
-      ? `月末会議で ${clearedGoals.length}件の目標を達成！報酬+${totalRewardGold.toLocaleString()}G＆新商品が入荷しました！`
-      : `${monthLabel}の月末経営会議を開きました。`,
+      ? `月末会議で ${clearedGoals.length}件の目標を達成！報酬+${totalRewardGold.toLocaleString()}G＆新商品が入荷しました！${cleanAwardWon ? ' ★清掃賞でLv+1！' : ''}`
+      : `${monthLabel}の月末経営会議を開きました。${cleanAwardWon ? ' ★清掃賞でLv+1！' : ''}`,
   };
 }
 
@@ -3042,19 +3365,25 @@ export function buyFromMarket(state: GameState, itemId: number, qty: number): Ga
     ...state.inventory,
     [itemId]: (state.inventory[itemId] ?? 0) + actualQty,
   };
+  const autoShelf = autoPlaceOnEmptyShelfSlots(state.shelfSlots, state.shelfCount, [itemId]);
+  const placedNote =
+    autoShelf.placedSlots.length > 0
+      ? `（棚${autoShelf.placedSlots[0].slotIndex + 1}に自動配置）`
+      : '';
   return {
     ...state,
     gold: state.gold - cost,
     todayPurchaseCost: (state.todayPurchaseCost ?? 0) + cost,
     monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + cost,
     discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, itemId),
+    shelfSlots: autoShelf.nextSlots,
     inventory: nextInventory,
     inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
     marketStocks: {
       ...state.marketStocks,
       [itemId]: mStock - actualQty,
     },
-    townMessage: `市場で「${mDef.name}」を${actualQty}個仕入れました（-${cost.toLocaleString()} G）。`,
+    townMessage: `市場で「${mDef.name}」を${actualQty}個仕入れました（-${cost.toLocaleString()} G）${placedNote}。`,
   };
 }
 
@@ -3081,6 +3410,7 @@ export function buyAllFromMarket(
   let skippedType = 0;
   let skippedGold = 0;
   let skippedSpace = 0;
+  const boughtItemIds: number[] = [];
 
   for (const itemId of itemIds) {
     const mDef = availableMap.get(itemId);
@@ -3113,6 +3443,7 @@ export function buyAllFromMarket(
     boughtKinds += 1;
     boughtTotalQty += actualQty;
     totalCost += cost;
+    boughtItemIds.push(itemId);
   }
 
   if (boughtTotalQty <= 0) {
@@ -3127,16 +3458,23 @@ export function buyAllFromMarket(
     return { ...state, townMessage: `一括購入できませんでした：${reason}` };
   }
 
+  const autoShelf = autoPlaceOnEmptyShelfSlots(state.shelfSlots, state.shelfCount, boughtItemIds);
+  const placedNote =
+    autoShelf.placedSlots.length > 0
+      ? `（空き棚に${autoShelf.placedSlots.length}品を自動配置）`
+      : '';
+
   return {
     ...state,
     gold,
     todayPurchaseCost: (state.todayPurchaseCost ?? 0) + totalCost,
     monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + totalCost,
     discoveredItemIds,
+    shelfSlots: autoShelf.nextSlots,
     inventory,
     inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, inventory),
     marketStocks,
-    townMessage: `市場で ${boughtKinds}品（計 ${boughtTotalQty}個）をまとめて仕入れました（-${totalCost.toLocaleString()} G）！`,
+    townMessage: `市場で ${boughtKinds}品（計 ${boughtTotalQty}個）をまとめて仕入れました（-${totalCost.toLocaleString()} G）${placedNote}！`,
   };
 }
 
@@ -3197,15 +3535,21 @@ export function buyFromEncyclopedia(
     ...state.inventory,
     [itemId]: (state.inventory[itemId] ?? 0) + actualQty,
   };
+  const autoShelf = autoPlaceOnEmptyShelfSlots(state.shelfSlots, state.shelfCount, [itemId]);
+  const placedNote =
+    autoShelf.placedSlots.length > 0
+      ? `（棚${autoShelf.placedSlots[0].slotIndex + 1}に自動配置）`
+      : '';
   return {
     ...state,
     gold: state.gold - cost,
     todayPurchaseCost: (state.todayPurchaseCost ?? 0) + cost,
     monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + cost,
     discoveredItemIds: addDiscoveredItem(state.discoveredItemIds, itemId),
+    shelfSlots: autoShelf.nextSlots,
     inventory: nextInventory,
     inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
-    townMessage: `図鑑から「${def.name}」を${actualQty}個再仕入れしました（-${cost.toLocaleString()} G）。`,
+    townMessage: `図鑑から「${def.name}」を${actualQty}個再仕入れしました（-${cost.toLocaleString()} G）${placedNote}。`,
   };
 }
 
@@ -4927,10 +5271,28 @@ export function createMidGameTestState(): GameState {
     monthlyBestDaySales: 3850,
     monthlyBestDayLabel: '1年目 4月 21日',
     monthlyItemSales: {
+      381: { qty: 180, gold: 4580 },
+      405: { qty: 120, gold: 5160 },
       410: { qty: 142, gold: 9650 },
       760: { qty: 118, gold: 9120 },
       3009: { qty: 26, gold: 5840 },
       200: { qty: 94, gold: 4520 },
+    },
+    monthlyStockoutStats: {
+      381: { missedTimes: 18, missedQty: 34, missedSalesGold: 816, missedProfitGold: 612 },
+      410: { missedTimes: 14, missedQty: 26, missedSalesGold: 1768, missedProfitGold: 728 },
+      3009: { missedTimes: 9, missedQty: 12, missedSalesGold: 2688, missedProfitGold: 2688 },
+      200: { missedTimes: 7, missedQty: 15, missedSalesGold: 720, missedProfitGold: 240 },
+    },
+    monthlyExpiredQty: 6,
+    monthlyExpiredValueGold: 280,
+    dirtSubPoints: 40,
+    monthlyCleanAwardEligible: true,
+    animals: {
+      ...INITIAL_ANIMALS,
+      chicken: 1,
+      lucky_cat: 1,
+      broom_rabbit: 1,
     },
     dailyHistory: [
       { dateLabel: '1年目 4月 22日', salesGold: 2120, netProfit: 1620, visitors: 28 },

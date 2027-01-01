@@ -134,7 +134,7 @@ export const CommandModal: React.FC<CommandModalProps> = ({
             </div>
             <div className="flex justify-between">
               <span>累計販売数</span>
-              <span className="tabular-nums">{state.totalSoldCount} 個</span>
+              <span className="tabular-nums">{formatCompactCount(state.totalSoldCount)} 個</span>
             </div>
             <div className="flex justify-between">
               <span>累計売上</span>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { RpgIcon } from './RpgIcon';
 import {
   ASSET_PATHS,
+  formatCompactCount,
   GameState,
   MonthlyPolicyId,
   MonthlyReportData,
@@ -14,6 +15,28 @@ import {
   MONTHLY_POLICIES,
   SHOP_GOALS,
 } from '../game/monthlyGoals';
+
+function useCountUp(target: number, resetKey: string, durationMs = 520): number {
+  const [val, setVal] = useState(0);
+  useEffect(() => {
+    let rafId = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setVal(Math.round(target * eased));
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setVal(target);
+      }
+    };
+    setVal(0);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, resetKey, durationMs]);
+  return val;
+}
 
 interface MonthlyMeetingModalProps {
   report: MonthlyReportData;
@@ -29,6 +52,7 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
   const phases = useMemo(() => buildMonthlyMeetingPhases(report, state), [report, state]);
   const [phaseIdx, setPhaseIdx] = useState(0);
   const [lineIdx, setLineIdx] = useState(0);
+  const [marginSort, setMarginSort] = useState<'profit' | 'margin' | 'sales'>('profit');
   const [selectedPolicy, setSelectedPolicy] = useState<Exclude<MonthlyPolicyId, 'none'>>(() =>
     state.monthlyPolicy === 'alchemy' || state.monthlyPolicy === 'saving'
       ? state.monthlyPolicy
@@ -48,6 +72,52 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
 
   const evalAfter = evaluateGoalProgress({ ...state, goalStage: report.goalStageAfter });
   const nextGoal = SHOP_GOALS[report.goalStageAfter] ?? null;
+
+  const netProfit =
+    report.finalNetProfit ?? report.salesGold - report.maintenanceCost - report.purchaseCost;
+  const netMarginPct =
+    report.netMarginPct ??
+    (report.salesGold > 0 ? Math.round((netProfit / report.salesGold) * 1000) / 10 : 0);
+  const grossMarginPct = report.grossMarginPct ?? 0;
+  const buyerRatePct =
+    report.buyerRatePct ??
+    (report.visitors > 0 ? Math.round((report.buyers / report.visitors) * 1000) / 10 : 0);
+  const avgCustomerSpend =
+    report.avgCustomerSpend ??
+    (report.buyers > 0 ? Math.round(report.salesGold / report.buyers) : 0);
+  const overallGrade: 'S' | 'A' | 'B' | 'C' =
+    report.overallGrade ??
+    (netProfit >= 20000 && netMarginPct >= 40
+      ? 'S'
+      : netProfit >= 5000 && netMarginPct >= 22
+        ? 'A'
+        : netProfit >= 0
+          ? 'B'
+          : 'C');
+  const itemMargins = report.itemMargins ?? [];
+  const sortedItemMargins = useMemo(() => {
+    const arr = [...itemMargins];
+    if (marginSort === 'margin') arr.sort((a, b) => b.marginPct - a.marginPct || b.profitGold - a.profitGold);
+    else if (marginSort === 'sales') arr.sort((a, b) => b.salesGold - a.salesGold || b.profitGold - a.profitGold);
+    else arr.sort((a, b) => b.profitGold - a.profitGold || b.marginPct - a.marginPct);
+    return arr;
+  }, [itemMargins, marginSort]);
+  const stockoutItems = report.stockoutItems ?? [];
+  const stockoutTotalTimes = report.stockoutTotalTimes ?? 0;
+  const stockoutTotalQty = report.stockoutTotalQty ?? 0;
+  const stockoutLostSalesGold = report.stockoutLostSalesGold ?? 0;
+  const stockoutLostProfitGold = report.stockoutLostProfitGold ?? 0;
+
+  const animSales = useCountUp(report.salesGold, `${report.id}-${currentPhase.id}-sales`);
+  const animNet = useCountUp(netProfit, `${report.id}-${currentPhase.id}-net`);
+  const animLostProfit = useCountUp(
+    stockoutLostProfitGold,
+    `${report.id}-${currentPhase.id}-lost`
+  );
+  const animPotentialNet = useCountUp(
+    netProfit + stockoutLostProfitGold,
+    `${report.id}-${currentPhase.id}-pot`
+  );
 
   const advance = () => {
     if (lineIdx < currentPhase.lines.length - 1) {
@@ -229,27 +299,27 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
         </g>
       </svg>
 
-      {/* HEADER: Title + 4 Phase Navigation Pills */}
-      <header className="relative z-30 h-[50px] shrink-0 px-4 bg-gradient-to-b from-[#4d2612]/95 to-[#2b1409]/95 border-b-[3px] border-[#d6a449] flex items-center justify-between gap-2 shadow-lg">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* HEADER: Title + 5 Phase Navigation Pills */}
+      <header className="relative z-30 h-[50px] shrink-0 px-3 bg-gradient-to-b from-[#4d2612]/95 to-[#2b1409]/95 border-b-[3px] border-[#d6a449] flex items-center justify-between gap-2 shadow-lg">
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
           <RpgIcon name="flame" className="w-5 h-5" />
           <div className="flex flex-col leading-tight min-w-0">
-            <span className="text-[12.5px] font-bold text-[#f6d98e] tracking-wide">
+            <span className="text-[11px] font-bold text-[#f6d98e] tracking-wide whitespace-nowrap">
               {report.monthLabel}
             </span>
-            <span className="text-[19px] font-black text-[#fff8e8] tracking-wider whitespace-nowrap">
+            <span className="text-[17px] font-black text-[#fff8e8] tracking-wider whitespace-nowrap">
               月末経営会議
             </span>
           </div>
         </div>
 
-        <nav className="flex items-center gap-1.5 shrink-0" aria-label="会議アジェンダ">
+        <nav className="flex items-center gap-1 shrink-0" aria-label="会議アジェンダ">
           {phases.map((p, idx) => (
             <button
               key={p.id}
               type="button"
               onClick={() => handleJumpPhase(idx)}
-              className={`px-3 py-1 rounded-full text-[13.5px] font-extrabold border-2 transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-2 py-1 rounded-full text-[11.5px] font-extrabold border-2 transition-all cursor-pointer whitespace-nowrap ${
                 idx === phaseIdx
                   ? 'bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border-[#3d1c0a] text-[#2c1509] shadow-sm scale-[1.03]'
                   : idx < phaseIdx
@@ -286,183 +356,481 @@ export const MonthlyMeetingModal: React.FC<MonthlyMeetingModalProps> = ({
 
         {/* Center: Expanded Parchment Meeting Board (~675px wide x full height) */}
         <div className="relative z-10 flex-1 min-w-0 h-full self-stretch rounded-[12px] border-[4px] border-[#4a2410] bg-gradient-to-b from-[#fbf1de] to-[#edd8b3] shadow-[0_14px_36px_rgba(0,0,0,0.68),inset_0_0_0_2px_#d8b36a] flex flex-col overflow-hidden text-[#2c1509]">
-          {/* Phase 0: Monthly Overview & TOP 3 */}
-          {currentPhase.id === 'overview' && (
-            <div className="flex-1 min-h-0 p-4 flex flex-col justify-between gap-3 overflow-y-auto">
-              <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
-                <span className="text-[20px] font-black text-[#3b1c0a]">
-                  <RpgIcon name="book" className="w-4 h-4 mr-1" />{report.monthLabel}の営業まとめ
-                </span>
-                <span className="text-[13.5px] font-bold text-[#6e4526] bg-[#fffaf0] px-3 py-0.5 rounded-full border border-[#c9a374]">
-                  集計 {report.daysCount}日分
-                </span>
-              </div>
-
-              {/* Unified Ledger Grid */}
-              <div className="rounded-[10px] bg-[#fffaf0] border-2 border-[#9e6e3e] px-4 py-3 grid grid-cols-2 gap-x-6 gap-y-2.5">
-                <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5">
-                  <span className="text-[16px] font-bold text-[#5c3618] whitespace-nowrap">総売上</span>
-                  <span className="text-[26px] font-black tabular-nums text-[#3b1c0a] whitespace-nowrap">
-                    {report.salesGold.toLocaleString()}G
+          {/* Phase 0: Overview, Profit Margin & Animated "100G Coin Breakdown" */}
+          {currentPhase.id === 'overview' && (() => {
+            const totalForBar = Math.max(1, report.salesGold, report.maintenanceCost + report.purchaseCost);
+            const profitPctBar = netProfit > 0 ? Math.max(0, Math.min(100, (netProfit / totalForBar) * 100)) : 0;
+            const purchasePctBar = Math.max(0, Math.min(100, (report.purchaseCost / totalForBar) * 100));
+            const maintPctBar = Math.max(0, Math.min(100, (report.maintenanceCost / totalForBar) * 100));
+            const keepPer100 = Math.round(netMarginPct);
+            const gradeColors =
+              overallGrade === 'S'
+                ? 'bg-[#fef3c7] border-[#d97706] text-[#92400e]'
+                : overallGrade === 'A'
+                  ? 'bg-[#dcfce7] border-[#16a34a] text-[#166534]'
+                  : overallGrade === 'B'
+                    ? 'bg-[#dbeafe] border-[#2563eb] text-[#1e40af]'
+                    : 'bg-[#fee2e2] border-[#dc2626] text-[#991b1b]';
+            return (
+              <div className="flex-1 min-h-0 p-3 flex flex-col justify-between gap-2 overflow-y-auto animate-slide-fade-up">
+                <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-1.5 shrink-0 gap-2">
+                  <span className="text-[18px] font-black text-[#3b1c0a] flex items-center gap-1">
+                    <RpgIcon name="book" className="w-4 h-4" />
+                    {report.monthLabel}の成績＆利益率
                   </span>
-                </div>
-                {(() => {
-                  const netProfit =
-                    report.finalNetProfit ??
-                    report.salesGold - report.maintenanceCost - report.purchaseCost;
-                  return (
-                    <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5">
-                      <span className="text-[16px] font-bold text-[#5c3618] whitespace-nowrap">純利益</span>
-                      <span
-                        className={`text-[26px] font-black tabular-nums whitespace-nowrap ${
-                          netProfit >= 0 ? 'text-[#166534]' : 'text-[#b91c1c]'
-                        }`}
-                      >
-                        {netProfit >= 0 ? '+' : ''}
-                        {netProfit.toLocaleString()}G
-                      </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11.5px] font-bold text-[#6e4526] bg-[#fffaf0] px-2.5 py-0.5 rounded-full border border-[#c9a374]">
+                      集計 {report.daysCount}日
+                    </span>
+                    <div
+                      key={`${report.id}-grade`}
+                      className={`px-2.5 py-0.5 rounded-[8px] border-2 font-black text-[16px] leading-none shadow-sm animate-stamp-pop ${gradeColors}`}
+                    >
+                      評価 {overallGrade}
                     </div>
-                  );
-                })()}
-                <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5 text-[16px] font-bold">
-                  <span className="text-[#5c3618] whitespace-nowrap">維持費 / 仕入</span>
-                  <span className="tabular-nums text-[#8c3318] whitespace-nowrap">
-                    -{report.maintenanceCost.toLocaleString()} / -{report.purchaseCost.toLocaleString()}G
+                  </div>
+                </div>
+
+                {/* Top KPI Hero Strip */}
+                <div className="grid grid-cols-3 gap-2 shrink-0">
+                  <div className="rounded-[9px] bg-[#fffaf0] border-2 border-[#c9a374] px-3 py-1.5 flex flex-col">
+                    <span className="text-[11px] font-bold text-[#6e4526]">総売上（売れたお金）</span>
+                    <span className="text-[21px] font-black tabular-nums text-[#3b1c0a] leading-tight">
+                      {animSales.toLocaleString()}G
+                    </span>
+                  </div>
+                  <div className="rounded-[9px] bg-[#fffaf0] border-2 border-[#16a34a]/70 px-3 py-1.5 flex flex-col">
+                    <span className="text-[11px] font-bold text-[#5c3618]">純利益（残ったお金）</span>
+                    <span
+                      className={`text-[21px] font-black tabular-nums leading-tight ${
+                        netProfit >= 0 ? 'text-[#166534]' : 'text-[#b91c1c]'
+                      }`}
+                    >
+                      {netProfit >= 0 ? '+' : ''}
+                      {animNet.toLocaleString()}G
+                    </span>
+                  </div>
+                  <div className="rounded-[9px] bg-[#fef3c7] border-2 border-[#d97706] px-3 py-1.5 flex flex-col">
+                    <span className="text-[11px] font-bold text-[#92400e]">純利益率（手残り%）</span>
+                    <span
+                      className={`text-[21px] font-black tabular-nums leading-tight ${
+                        netMarginPct >= 0 ? 'text-[#92400e]' : 'text-[#b91c1c]'
+                      }`}
+                    >
+                      {netMarginPct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* Kid-Friendly Animated 100G Coin Breakdown Stacked Bar */}
+                <div className="rounded-[9px] bg-[#fffaf0] border-2 border-[#9e6e3e] px-3 py-2 flex flex-col gap-1.5 shrink-0">
+                  <div className="flex items-center justify-between gap-2 text-[12px] font-black">
+                    <span className="text-[#3b1c0a]">
+                      100G売れたら、いくら手元に残る？（お金の内わけ）
+                    </span>
+                    <span className="text-[#166534] tabular-nums">
+                      粗利益率 {grossMarginPct.toFixed(1)}% ・{' '}
+                      {keepPer100 >= 0 ? `手残り 約${keepPer100}G` : `赤字 約${Math.abs(keepPer100)}G`}
+                    </span>
+                  </div>
+                  <div className="h-[18px] w-full rounded-full bg-[#e6d5b8] overflow-hidden border border-[#8f6036] flex">
+                    {profitPctBar > 0 && (
+                      <div
+                        className="h-full bg-gradient-to-r from-[#22c55e] to-[#16a34a] animate-bar-grow"
+                        style={{ width: `${profitPctBar}%` }}
+                        title={`純利益 ${netProfit.toLocaleString()}G`}
+                      />
+                    )}
+                    <div
+                      className="h-full bg-gradient-to-r from-[#f59e0b] to-[#d97706] animate-bar-grow"
+                      style={{ width: `${purchasePctBar}%`, animationDelay: '0.12s' }}
+                      title={`仕入・依頼 ${report.purchaseCost.toLocaleString()}G`}
+                    />
+                    <div
+                      className="h-full bg-gradient-to-r from-[#94a3b8] to-[#64748b] animate-bar-grow"
+                      style={{ width: `${maintPctBar}%`, animationDelay: '0.24s' }}
+                      title={`維持費 ${report.maintenanceCost.toLocaleString()}G`}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums flex-wrap">
+                    <span className="flex items-center gap-1 text-[#166534]">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#16a34a] inline-block" />
+                      のこった利益 {netProfit >= 0 ? `+${netProfit.toLocaleString()}G` : `${netProfit.toLocaleString()}G`}
+                    </span>
+                    <span className="flex items-center gap-1 text-[#92400e]">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#d97706] inline-block" />
+                      仕入・依頼 -{report.purchaseCost.toLocaleString()}G
+                    </span>
+                    <span className="flex items-center gap-1 text-[#475569]">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#64748b] inline-block" />
+                      維持費 -{report.maintenanceCost.toLocaleString()}G
+                    </span>
+                  </div>
+                </div>
+
+                {/* Compact Operational Metrics */}
+                <div className="grid grid-cols-4 gap-1.5 text-[11.5px] font-bold tabular-nums shrink-0">
+                  <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2 py-1 flex flex-col items-center">
+                    <span className="text-[10px] text-[#6e4526]">買上率</span>
+                    <span className="text-[14.5px] font-black text-[#1e40af]">{buyerRatePct.toFixed(1)}%</span>
+                  </div>
+                  <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2 py-1 flex flex-col items-center">
+                    <span className="text-[10px] text-[#6e4526]">客単価</span>
+                    <span className="text-[14.5px] font-black text-[#3b1c0a]">{avgCustomerSpend.toLocaleString()}G</span>
+                  </div>
+                  <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2 py-1 flex flex-col items-center" title={`${report.soldQty.toLocaleString()}個`}>
+                    <span className="text-[10px] text-[#6e4526]">売れた数</span>
+                    <span className="text-[14.5px] font-black text-[#3b1c0a]">{formatCompactCount(report.soldQty)}個</span>
+                  </div>
+                  <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-2 py-1 flex flex-col items-center">
+                    <span className="text-[10px] text-[#6e4526]">来店/購入</span>
+                    <span className="text-[13.5px] font-black text-[#3b1c0a]">
+                      {report.visitors}/{report.buyers}人
+                    </span>
+                  </div>
+                </div>
+
+                {/* TOP 3 Best Sellers with actual profit & margin */}
+                <div className="flex flex-col gap-1 shrink-0">
+                  <span className="text-[13.5px] font-extrabold text-[#4a2610] flex items-center gap-1">
+                    <RpgIcon name="trophy" className="w-3.5 h-3.5" />
+                    よく売れた商品ベスト3（儲けつき）
+                  </span>
+                  {report.topItems.length === 0 ? (
+                    <div className="rounded-[9px] bg-[#fffaf0]/80 border border-[#c9a374] px-3 py-3 text-center text-[13.5px] font-bold text-[#6e4526]">
+                      まだ販売データがありません。お店を開けて売れるとランキングが出ます！
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      {report.topItems.map((item, idx) => {
+                        const mInfo = itemMargins.find((m) => m.itemId === item.itemId);
+                        return (
+                          <div
+                            key={item.itemId}
+                            className="rounded-[9px] bg-[#fffaf0] border-2 border-[#c9a374] px-2 py-1.5 flex items-center gap-2 shadow-sm min-w-0"
+                          >
+                            <div className="relative shrink-0">
+                              <img
+                                src={item.icon}
+                                alt=""
+                                className="pixel-art w-9 h-9 object-contain"
+                                draggable={false}
+                              />
+                              <span
+                                className={`absolute -top-1 -left-1 px-1 rounded text-[9px] font-black leading-tight ${
+                                  idx === 0
+                                    ? 'bg-[#f59e0b] text-white'
+                                    : idx === 1
+                                      ? 'bg-[#94a3b8] text-white'
+                                      : 'bg-[#b45309] text-white'
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                            </div>
+                            <div className="min-w-0 flex-1 flex flex-col leading-tight">
+                              <span className="text-[12.5px] font-black text-[#3b1c0a] truncate">
+                                {item.name}
+                              </span>
+                              <span className="text-[10.5px] font-bold text-[#6e4526] tabular-nums truncate" title={`${item.qty.toLocaleString()}個`}>
+                                {formatCompactCount(item.qty)}個 / {item.gold.toLocaleString()}G
+                              </span>
+                              {mInfo && (
+                                <span className="text-[10.5px] font-black text-[#166534] tabular-nums truncate">
+                                  儲+{mInfo.profitGold.toLocaleString()}G ({mInfo.marginPct}%)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Phase 1: Per-Item Profit & Margin Analysis */}
+          {currentPhase.id === 'margins' && (
+            <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-hidden animate-slide-fade-up">
+              <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-1.5 shrink-0 gap-2">
+                <div className="flex flex-col leading-tight">
+                  <span className="text-[17.5px] font-black text-[#3b1c0a] flex items-center gap-1">
+                    <RpgIcon name="chart" className="w-4 h-4" />
+                    商品ごとの「ほんとの儲け＆利益率」
+                  </span>
+                  <span className="text-[10.5px] font-bold text-[#6e4526]">
+                    売値から「もとね（仕入値・原料代）」を引いたのが、ほんとの儲けです！
                   </span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 border-b border-dashed border-[#d8be98] pb-1.5 text-[16px] font-bold">
-                  <span className="text-[#5c3618] whitespace-nowrap">売れた数</span>
-                  <span className="tabular-nums text-[#3b1c0a] whitespace-nowrap">{report.soldQty}個</span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 text-[16px] font-bold">
-                  <span className="text-[#5c3618] whitespace-nowrap">来店 / 購入</span>
-                  <span className="tabular-nums text-[#3b1c0a] whitespace-nowrap">
-                    {report.visitors}人 / {report.buyers}人
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 text-[16px] font-bold">
-                  <span className="text-[#5c3618] whitespace-nowrap">最高売上日</span>
-                  <span className="tabular-nums text-[#9a4b0b] whitespace-nowrap">
-                    {report.bestDaySales > 0 ? `${report.bestDaySales.toLocaleString()}G` : '—'}
-                  </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {(
+                    [
+                      { id: 'profit', label: 'もうけ順' },
+                      { id: 'margin', label: '利益率順' },
+                      { id: 'sales', label: '売上順' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setMarginSort(s.id)}
+                      className={`px-2 py-0.5 rounded-full border text-[11px] font-black cursor-pointer ${
+                        marginSort === s.id
+                          ? 'bg-[#5c3018] border-[#3b1c0a] text-[#fde68a]'
+                          : 'bg-[#fffaf0] border-[#c9a374] text-[#5c3618]'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* TOP 3 Best Sellers */}
-              <div className="flex flex-col gap-2">
-                <span className="text-[16px] font-extrabold text-[#4a2610]">
-                  <RpgIcon name="trophy" className="w-4 h-4 mr-1" />よく売れた商品ベスト3
-                </span>
-                {report.topItems.length === 0 ? (
-                  <div className="rounded-[9px] bg-[#fffaf0]/80 border border-[#c9a374] px-4 py-4 text-center text-[15.5px] font-bold text-[#6e4526]">
-                    まだ販売データがありません。お店を開けて売れるとここにランキングが出ます！
+              <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-1.5">
+                {sortedItemMargins.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-[14.5px] font-bold text-[#6e4526]">
+                    まだ販売データがありません。お店で売ると商品ごとの利益率が分析されます！
                   </div>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {report.topItems.map((item, idx) => (
+                  sortedItemMargins.map((m, idx) => {
+                    const sourceBadge =
+                      m.costSource === 'material'
+                        ? { label: '原料', cls: 'bg-[#eef2ff] border-[#4f46e5] text-[#312e81]' }
+                        : m.costSource === 'drop'
+                          ? { label: '探索・牧場', cls: 'bg-[#ecfdf5] border-[#059669] text-[#065f46]' }
+                          : { label: '市場仕入', cls: 'bg-[#fef3c7] border-[#d97706] text-[#92400e]' };
+                    const tierBadge =
+                      m.marginPct >= 60
+                        ? { label: '超お宝', cls: 'bg-[#f59e0b] text-white' }
+                        : m.marginPct >= 35
+                          ? { label: '優秀', cls: 'bg-[#16a34a] text-white' }
+                          : { label: '数で勝負', cls: 'bg-[#64748b] text-white' };
+                    return (
                       <div
-                        key={item.itemId}
-                        className="rounded-[9px] bg-[#fffaf0] border-2 border-[#c9a374] px-2.5 py-2.5 flex flex-col items-center gap-1.5 text-center shadow-sm"
+                        key={m.itemId}
+                        className="rounded-[9px] bg-[#fffaf0] border-2 border-[#c9a374] px-2.5 py-1.5 flex items-center gap-2.5 shadow-sm shrink-0"
                       >
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[12.5px] font-black leading-none ${
-                            idx === 0
-                              ? 'bg-[#f59e0b] text-white'
-                              : idx === 1
-                                ? 'bg-[#94a3b8] text-white'
-                                : 'bg-[#b45309] text-white'
-                          }`}
-                        >
-                          {idx + 1}位
-                        </span>
                         <img
-                          src={item.icon}
+                          src={m.icon}
                           alt=""
-                          className="pixel-art w-11 h-11 object-contain"
+                          className="pixel-art w-9 h-9 object-contain shrink-0"
                           draggable={false}
                         />
-                        <span className="text-[15.5px] font-extrabold text-[#3b1c0a] leading-tight line-clamp-1 w-full">
-                          {item.name}
-                        </span>
-                        <span className="text-[14.5px] font-black tabular-nums text-[#8a4510] leading-none">
-                          {item.qty}個 / {item.gold.toLocaleString()}G
-                        </span>
+                        <div className="min-w-0 flex-1 flex flex-col gap-1">
+                          <div className="flex items-center justify-between gap-2 min-w-0 leading-tight">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[13.5px] font-black text-[#3b1c0a] truncate">
+                                {m.name}
+                              </span>
+                              <span className={`px-1.5 py-[1px] rounded border text-[9.5px] font-black shrink-0 ${sourceBadge.cls}`}>
+                                {sourceBadge.label}
+                              </span>
+                              <span className={`px-1.5 py-[1px] rounded text-[9.5px] font-black shrink-0 ${tierBadge.cls}`}>
+                                {tierBadge.label}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[13.5px] font-black tabular-nums whitespace-nowrap shrink-0 ${
+                                m.profitGold >= 0 ? 'text-[#166534]' : 'text-[#b91c1c]'
+                              }`}
+                            >
+                              {m.profitGold >= 0 ? '+' : ''}
+                              {m.profitGold.toLocaleString()}G
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10.5px] font-bold text-[#6e4526] tabular-nums leading-none">
+                            <span title={`${m.qty.toLocaleString()}個`}>{formatCompactCount(m.qty)}個</span>
+                            <span>売 {m.salesGold.toLocaleString()}G</span>
+                            <span>原価 {m.costGold.toLocaleString()}G</span>
+                            <span className="text-[#166534] font-black">(1個+{m.unitProfit}G)</span>
+                            <div className="flex-1 h-2 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#b08350]/60 min-w-[60px]">
+                              <div
+                                className={`h-full animate-bar-grow ${
+                                  m.marginPct >= 60
+                                    ? 'bg-gradient-to-r from-[#f59e0b] to-[#d97706]'
+                                    : m.marginPct >= 35
+                                      ? 'bg-gradient-to-r from-[#22c55e] to-[#16a34a]'
+                                      : 'bg-gradient-to-r from-[#60a5fa] to-[#3b82f6]'
+                                }`}
+                                style={{
+                                  width: `${Math.max(4, Math.min(100, m.marginPct))}%`,
+                                  animationDelay: `${idx * 0.05}s`,
+                                }}
+                              />
+                            </div>
+                            <span className="font-black text-[#3b1c0a] w-[42px] text-right">
+                              {m.marginPct.toFixed(1)}%
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })
                 )}
               </div>
             </div>
           )}
 
-          {/* Phase 1: Actionable Profit Analysis */}
-          {currentPhase.id === 'analysis' && (
-            <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto">
-              <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
-                <span className="text-[20px] font-black text-[#3b1c0a]">
-                  <RpgIcon name="bulb" className="w-4 h-4 mr-1" />ルヴェルの「もっと儲かる！」分析
-                </span>
-                <span className="text-[13.5px] font-bold text-[#6e4526]">
-                  実データに基づく作戦メモ
-                </span>
-              </div>
+          {/* Phase 2: Stockout Opportunity Loss ("のびしろ宝箱") & Waste Check */}
+          {currentPhase.id === 'stockout' && (() => {
+            const potentialNet = netProfit + stockoutLostProfitGold;
+            const maxBar = Math.max(1, Math.abs(potentialNet), Math.abs(netProfit));
+            const curPct = Math.max(0, Math.min(100, (Math.max(0, netProfit) / maxBar) * 100));
+            const potPct = Math.max(0, Math.min(100, (Math.max(0, potentialNet) / maxBar) * 100));
+            return (
+              <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-hidden animate-slide-fade-up">
+                <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-1.5 shrink-0">
+                  <span className="text-[17.5px] font-black text-[#3b1c0a] flex items-center gap-1">
+                    <RpgIcon name="bulb" className="w-4 h-4" />
+                    売り切れ分析（あとこれだけ儲かった！のびしろ）
+                  </span>
+                  <span className="text-[11px] font-bold text-[#6e4526] bg-[#fffaf0] px-2 py-0.5 rounded-full border border-[#c9a374] tabular-nums">
+                    売切 {stockoutTotalTimes}回 / {formatCompactCount(stockoutTotalQty)}個
+                  </span>
+                </div>
 
-              <div className="flex flex-col gap-2.5 flex-1 justify-center">
-                {report.recommendations.map((rec, idx) => (
-                  <div
-                    key={`${rec.kind}-${idx}`}
-                    className="rounded-[10px] bg-[#fffaf0] border-2 border-[#b08350] px-3.5 py-3 flex items-start gap-3 shadow-sm"
-                  >
-                    <div className="w-14 h-14 rounded-[8px] bg-[#f4e4c7] border border-[#c9a374] flex items-center justify-center shrink-0">
-                      {rec.itemIcon ? (
-                        <img
-                          src={rec.itemIcon}
-                          alt=""
-                          className="pixel-art w-11 h-11 object-contain"
-                          draggable={false}
-                        />
-                      ) : (
-                        <span className="text-[26px]" aria-hidden="true">
-                          <RpgIcon name="chart" className="w-5 h-5" />
+                {stockoutTotalQty > 0 ? (
+                  <>
+                    {/* Motivating Potential Profit Comparison Card */}
+                    <div className="rounded-[10px] bg-gradient-to-r from-[#fffbeb] via-[#fef3c7] to-[#fffbeb] border-2 border-[#d97706] px-3 py-2 flex flex-col gap-1.5 shrink-0 shadow-sm">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[12.5px] font-black text-[#92400e]">
+                          もし売り切れがゼロだったら…？
                         </span>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded bg-[#5c3018] text-[#fde68a] text-[12px] font-black leading-none shrink-0">
-                          {rec.kind === 'top_seller'
-                            ? '主力商品'
-                            : rec.kind === 'margin'
-                              ? 'おすすめ仕入'
-                              : rec.kind === 'process'
-                                ? '加工チャンス'
-                                : 'お店メモ'}
-                        </span>
-                        <span className="text-[16.5px] font-black text-[#3b1c0a] leading-snug">
-                          {rec.title}
-                        </span>
+                        <div className="flex items-center gap-2 text-[12px] font-black tabular-nums">
+                          <span className="text-[#78350f]">逃した売上 {stockoutLostSalesGold.toLocaleString()}G</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#16a34a] text-white text-[13px]">
+                            逃した儲け +{animLostProfit.toLocaleString()}G
+                          </span>
+                        </div>
                       </div>
-                      <p className="m-0 text-[15px] font-bold text-[#5a3316] leading-relaxed">
-                        {rec.detail}
-                      </p>
+                      <div className="flex flex-col gap-1 text-[11px] font-bold tabular-nums">
+                        <div className="flex items-center gap-2">
+                          <span className="w-[82px] shrink-0 text-[#4a2610]">今月の純利益</span>
+                          <div className="flex-1 h-3 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#b08350]/60">
+                            <div
+                              className="h-full bg-[#64748b] animate-bar-grow"
+                              style={{ width: `${curPct}%` }}
+                            />
+                          </div>
+                          <span className="w-[74px] text-right font-black text-[#3b1c0a]">
+                            {netProfit >= 0 ? '+' : ''}
+                            {netProfit.toLocaleString()}G
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="w-[82px] shrink-0 text-[#166534] font-black">売切0なら！</span>
+                          <div className="flex-1 h-3 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#16a34a]/60">
+                            <div
+                              className="h-full bg-gradient-to-r from-[#22c55e] to-[#f59e0b] animate-bar-grow"
+                              style={{ width: `${potPct}%`, animationDelay: '0.15s' }}
+                            />
+                          </div>
+                          <span className="w-[74px] text-right font-black text-[#166534]">
+                            {potentialNet >= 0 ? '+' : ''}
+                            {animPotentialNet.toLocaleString()}G
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
-          {/* Phase 2: Goal Evaluation & Unlocks */}
+                    {/* Per-Item Stockout Ranking */}
+                    <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-1.5">
+                      {stockoutItems.map((st, idx) => (
+                        <div
+                          key={st.itemId}
+                          className="rounded-[9px] bg-[#fffaf0] border-2 border-[#c9a374] px-2.5 py-1.5 flex items-center gap-2.5 shadow-sm shrink-0"
+                        >
+                          <div className="relative shrink-0">
+                            <img
+                              src={st.icon}
+                              alt=""
+                              className="pixel-art w-9 h-9 object-contain"
+                              draggable={false}
+                            />
+                            <span className="absolute -top-1 -left-1 px-1 rounded bg-[#dc2626] text-white text-[9px] font-black leading-tight">
+                              {idx + 1}
+                            </span>
+                          </div>
+                          <div className="min-w-0 flex-1 flex flex-col gap-0.5 leading-tight">
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <span className="text-[13.5px] font-black text-[#3b1c0a] truncate">
+                                {st.name}
+                              </span>
+                              <span className="text-[13px] font-black text-[#b45309] tabular-nums whitespace-nowrap shrink-0">
+                                本当は +{st.missedProfitGold.toLocaleString()}G 儲かった！
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#6e4526] tabular-nums flex-wrap">
+                              <span>
+                                {st.missedTimes}回売切 / 逃した数 {formatCompactCount(st.missedQty)}個 / 逃した売上 {st.missedSalesGold.toLocaleString()}G
+                              </span>
+                              <span className="px-1.5 py-[1px] rounded bg-[#e0f2fe] border border-[#0284c7]/50 text-[#075985] font-black">
+                                {st.actionHint}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1 rounded-[10px] bg-gradient-to-b from-[#ecfdf5] to-[#d1fae5] border-2 border-[#16a34a] p-5 flex flex-col items-center justify-center gap-2 text-center">
+                    <RpgIcon name="trophy" className="w-10 h-10 text-[#16a34a]" />
+                    <div className="text-[20px] font-black text-[#14532d]">
+                      売り切れゼロ！パーフェクト在庫管理！
+                    </div>
+                    <p className="m-0 text-[13.5px] font-bold text-[#166534]">
+                      来たお客さん全員に商品を渡せました！この調子で品ぞろえを守りましょう！
+                    </p>
+                  </div>
+                )}
+
+                {/* Compact Expiration Waste Check Footer */}
+                <div className="rounded-[7px] bg-[#fffaf0]/90 border border-[#c9a374] px-3 py-1 flex items-center justify-between gap-2 text-[11.5px] font-bold shrink-0">
+                  <span className="text-[#5c3618] flex items-center gap-1">
+                    <RpgIcon name="hourglass" className="w-3.5 h-3.5" />
+                    今月の期限切れ廃棄チェック
+                  </span>
+                  {(report.expiredTotalQty ?? 0) > 0 ? (
+                    <span className="text-[#b91c1c] font-black tabular-nums">
+                      廃棄 {formatCompactCount(report.expiredTotalQty ?? 0)}個（売値 {(report.expiredTotalValueGold ?? 0).toLocaleString()}G 相当）
+                    </span>
+                  ) : (
+                    <span className="text-[#166534] font-black">
+                      廃棄ゼロ！ムダなしバッチリ！
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Phase 3: Goal Evaluation, Unlocks & Clean Award */}
           {currentPhase.id === 'goal' && (
-            <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto">
-              <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-2 shrink-0">
-                <span className="text-[20px] font-black text-[#3b1c0a]">
+            <div className="flex-1 min-h-0 p-3 flex flex-col gap-2 overflow-y-auto animate-slide-fade-up">
+              <div className="flex items-center justify-between border-b-2 border-[#c9a374] pb-1.5 shrink-0">
+                <span className="text-[18px] font-black text-[#3b1c0a]">
                   <RpgIcon name="target" className="w-4 h-4 mr-1" />経営目標＆ご褒美・解禁
                 </span>
-                <span className="text-[14px] font-black text-[#7c3d0c] tabular-nums">
+                <span className="text-[13px] font-black text-[#7c3d0c] tabular-nums">
                   達成 {report.goalStageAfter} / {SHOP_GOALS.length}
                 </span>
               </div>
+
+              {report.cleanAwardWon && (
+                <div className="rounded-[9px] bg-gradient-to-r from-[#dcfce7] via-[#bbf7d0] to-[#dcfce7] border-2 border-[#16a34a] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 shadow-sm">
+                  <span className="text-[13.5px] font-black text-[#14532d] flex items-center gap-1">
+                    <RpgIcon name="broom" className="w-4 h-4" />
+                    清掃賞受賞！1ヶ月間 汚れ25未満キープ！
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#16a34a] text-white text-[12px] font-black whitespace-nowrap">
+                    ティコ Lv+1 / 最大HP+5 / 名声+2 / 技術+1
+                  </span>
+                </div>
+              )}
 
               {report.goalCleared ? (
                 <div className="flex-1 flex flex-col justify-between gap-2.5">
