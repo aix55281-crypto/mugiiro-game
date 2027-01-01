@@ -5,6 +5,7 @@ import { RpgIcon, RpgIconName } from './RpgIcon';
 import {
   AUTO_RESTOCK_LIMIT_STEPS,
   AUTO_RESTOCK_UNLOCK_SOLD,
+  INSTANT_RESTOCK_UNLOCK_SOLD,
   canItemAutoRestock,
   formatDateJa,
   formatDailyAvgSales,
@@ -2542,6 +2543,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       const itemLimit = getEffectiveItemAutoRestockLimit(state, selectedDef.id);
                       const restockCost = getDirectWholesaleUnitPrice(state, selectedDef.id);
                       const maxRestockStep = AUTO_RESTOCK_LIMIT_STEPS[AUTO_RESTOCK_LIMIT_STEPS.length - 1];
+                      const instantUnlocked = selectedSold >= INSTANT_RESTOCK_UNLOCK_SOLD;
                       return (
                         <div className="inline-flex items-center gap-0.5 shrink-0">
                           {!confirmDiscardShelf && (
@@ -2549,8 +2551,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                               type="button"
                               disabled={itemLimit <= 0}
                               onClick={() => onToggleItemAutoRestock(selectedDef.id, 'dec')}
-                              aria-label="自動仕入れ数を減らす"
-                              title="自動仕入れ上限を下げる"
+                              aria-label="自動発注を減らす"
                               className="parchment-pill-btn px-1.5 py-1 text-[12px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               −
@@ -2559,20 +2560,23 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => onToggleItemAutoRestock(selectedDef.id, 'cycle')}
-                            title={`毎朝の自動仕入れ上限数 (仕入単価 ${restockCost.toLocaleString()}G・10刻み〜最大${maxRestockStep}個)`}
+                            title={
+                              instantUnlocked
+                                ? `単価 ${restockCost.toLocaleString()}G・売切で即日補充`
+                                : `単価 ${restockCost.toLocaleString()}G`
+                            }
                             className={`parchment-pill-btn px-2 py-1 text-[12px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                               itemLimit > 0 ? 'is-active' : 'opacity-75'
                             }`}
                           >
-                            自動:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
+                            {instantUnlocked ? '即日' : '自動'}:{itemLimit > 0 ? `${itemLimit}個` : 'OFF'}
                           </button>
                           {!confirmDiscardShelf && (
                             <button
                               type="button"
                               disabled={itemLimit >= maxRestockStep}
                               onClick={() => onToggleItemAutoRestock(selectedDef.id, 'inc')}
-                              aria-label="自動仕入れ数を増やす"
-                              title="自動仕入れ上限を上げる"
+                              aria-label="自動発注を増やす"
                               className="parchment-pill-btn px-1.5 py-1 text-[12px] font-black leading-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               +

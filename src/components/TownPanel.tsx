@@ -2606,19 +2606,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             <div className="parchment-box rounded-[10px] p-2.5 flex flex-col gap-1.5 shrink-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[15.5px] font-black text-[#2c1509]"><RpgIcon name="hat" className="w-4 h-4 mr-1" />執事ルヴェルの毎晩のお仕事</span>
-                <button
-                  type="button"
-                  onClick={onCycleAutoRestock}
-                  className="parchment-pill-btn is-active px-3 py-1 text-[13px] font-extrabold cursor-pointer"
-                  title="タップで全商品の自動仕入れ上限を一括変更"
-                >
-                  一括自動仕入:{' '}
-                  {state.autoRestockLimit <= 0
-                    ? 'OFF'
-                    : state.autoRestockLimit >= 999
-                      ? '最大'
-                      : `${state.autoRestockLimit}個`}
-                </button>
               </div>
               <div className="grid grid-cols-5 gap-1.5">
                 {(
@@ -2894,49 +2881,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         onClick={() => onChangeBatchSize(opt.value)}
                         className={`parchment-pill-btn px-2.5 py-1 text-[14px] font-bold cursor-pointer ${
                           state.processBatchSize === opt.value ? 'is-active' : ''
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="parchment-box rounded-[6px] px-3 py-2 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[15px] font-bold whitespace-nowrap">毎朝の自動仕入れ上限（棚の商品）</span>
-                    <span className="text-[12.5px] font-black text-[#7c3d0c] tabular-nums whitespace-nowrap">
-                      現在:{' '}
-                      {state.autoRestockLimit <= 0
-                        ? 'OFF'
-                        : state.autoRestockLimit >= 999
-                          ? '最大'
-                          : `${state.autoRestockLimit}個`}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {(
-                      [
-                        { value: 0, label: 'OFF' },
-                        { value: 10, label: '10' },
-                        { value: 20, label: '20' },
-                        { value: 30, label: '30' },
-                        { value: 40, label: '40' },
-                        { value: 50, label: '50' },
-                        { value: 80, label: '80' },
-                        { value: 100, label: '100' },
-                        { value: 150, label: '150' },
-                        { value: 200, label: '200' },
-                        { value: 300, label: '300' },
-                        { value: 500, label: '500' },
-                        { value: 999, label: '最大' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => onSetAutoRestockLimit(opt.value)}
-                        className={`parchment-pill-btn px-2 py-1 text-[12.5px] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
-                          state.autoRestockLimit === opt.value ? 'is-active' : ''
                         }`}
                       >
                         {opt.label}

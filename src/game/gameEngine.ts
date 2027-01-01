@@ -766,6 +766,7 @@ export function clearAllShelves(state: GameState): GameState {
 }
 
 export const AUTO_RESTOCK_UNLOCK_SOLD = 100;
+export const INSTANT_RESTOCK_UNLOCK_SOLD = 500;
 export const ENCYCLOPEDIA_BUY_UNLOCK_SOLD = 999;
 
 export const AUTO_RESTOCK_LIMIT_STEPS = [0, 10, 20, 30, 40, 50, 80, 100, 150, 200, 300, 500] as const;
@@ -785,6 +786,10 @@ export function getMarketEntryForItem(
 
 export function isAutoRestockUnlockedBySales(state: GameState, itemId: number): boolean {
   return (state.soldCounts[itemId] ?? 0) >= AUTO_RESTOCK_UNLOCK_SOLD;
+}
+
+export function isInstantRestockUnlockedBySales(state: GameState, itemId: number): boolean {
+  return (state.soldCounts[itemId] ?? 0) >= INSTANT_RESTOCK_UNLOCK_SOLD;
 }
 
 /**
@@ -974,8 +979,8 @@ export function toggleItemAutoRestock(
     },
     townMessage:
       nextLimit <= 0
-        ? `「${def?.name ?? '商品'}」の自動仕入れを OFF にしました。`
-        : `「${def?.name ?? '商品'}」の自動仕入れ上限を ${nextLimit}個 に設定しました。`,
+        ? `「${def?.name ?? '商品'}」の自動発注を OFF にしました。`
+        : `「${def?.name ?? '商品'}」の自動発注を ${nextLimit}個 に設定しました。`,
   };
 }
 
@@ -1236,23 +1241,107 @@ export function finalizeOfferSale(state: GameState, offer: PendingOffer): GameSt
       ? `${offer.cart[0].itemName}×${offer.cart[0].qty}`
       : `${offer.cart[0].itemName}ほか計${offer.cart.length}品(${totalActualQty}個)`;
 
+  let nextGold = state.gold + offer.offerTotal;
+  const nextMarketStocks = { ...state.marketStocks };
+  let instantRestockCost = 0;
+  let instantRestockParts: string[] = [];
+  const tempStateForRestock: GameState = {
+    ...state,
+    soldCounts: nextSoldCounts,
+  };
+  const maxInv = state.maxInventory;
+
+  for (const line of offer.cart) {
+    const itemId = line.itemId;
+    if (itemId === NEWSPAPER_ITEM_ID) continue;
+    const afterStock = nextInventory[itemId] ?? 0;
+    if (afterStock > 0) continue; // Only trigger when sold out!
+    if ((nextSoldCounts[itemId] ?? 0) < INSTANT_RESTOCK_UNLOCK_SOLD) continue;
+    if (!canItemAutoRestock(tempStateForRestock, itemId)) continue;
+    const targetLimit = getEffectiveItemAutoRestockLimit(tempStateForRestock, itemId);
+    if (targetLimit <= 0) continue;
+
+    let needed = Math.max(0, targetLimit - afterStock);
+    if (needed <= 0) continue;
+    let boughtForItem = 0;
+    let costForItem = 0;
+
+    // 1. Prefer open market stock first (exact remaining qty, never exceeding targetLimit)
+    const rawMarketDef = getMarketEntryForItem(tempStateForRestock, itemId);
+    if (
+      needed > 0 &&
+      rawMarketDef &&
+      isMarketFairOpen(rawMarketDef.market, state.day) &&
+      (nextMarketStocks[itemId] ?? 0) > 0
+    ) {
+      const used = Object.values(nextInventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+      const freeSpace = Math.max(0, maxInv - used);
+      const buyPrice = getEffectiveMarketBuyPrice(rawMarketDef.itemId, rawMarketDef.buyPrice);
+      if (buyPrice > 0 && freeSpace > 0) {
+        const supplyCap = nextMarketStocks[itemId] ?? 0;
+        const affordable = Math.floor(Math.max(0, nextGold) / buyPrice);
+        const qty = Math.min(needed, freeSpace, supplyCap, affordable);
+        if (qty > 0) {
+          const spent = qty * buyPrice;
+          nextGold -= spent;
+          nextInventory[itemId] = (nextInventory[itemId] ?? 0) + qty;
+          nextMarketStocks[itemId] = supplyCap - qty;
+          boughtForItem += qty;
+          costForItem += spent;
+          needed -= qty;
+        }
+      }
+    }
+
+    // 2. Cover remaining via direct wholesale route
+    if (needed > 0) {
+      const used = Object.values(nextInventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+      const freeSpace = Math.max(0, maxInv - used);
+      const buyPrice = getDirectWholesaleUnitPrice(tempStateForRestock, itemId);
+      if (buyPrice > 0 && freeSpace > 0) {
+        const affordable = Math.floor(Math.max(0, nextGold) / buyPrice);
+        const qty = Math.min(needed, freeSpace, affordable);
+        if (qty > 0) {
+          const spent = qty * buyPrice;
+          nextGold -= spent;
+          nextInventory[itemId] = (nextInventory[itemId] ?? 0) + qty;
+          boughtForItem += qty;
+          costForItem += spent;
+          needed -= qty;
+        }
+      }
+    }
+
+    if (boughtForItem > 0) {
+      instantRestockCost += costForItem;
+      const itemName = SPEC_ITEM_MAP[itemId]?.name ?? `商品#${itemId}`;
+      instantRestockParts.push(`${itemName}+${boughtForItem}(-${costForItem.toLocaleString()}G)`);
+    }
+  }
+
+  const instantNote =
+    instantRestockParts.length > 0 ? `【即日補充】${instantRestockParts.join('・')}` : '';
+
   return {
     ...state,
-    gold: state.gold + offer.offerTotal,
+    gold: nextGold,
     popularity: nextPopularity,
     feverDays: nextFeverDays,
     hinpu: nextHinpu,
     todaySales: state.todaySales + offer.offerTotal,
     todaySoldQty: state.todaySoldQty + totalActualQty,
     todayBuyers: state.todayBuyers + 1,
+    todayPurchaseCost: (state.todayPurchaseCost ?? 0) + instantRestockCost,
+    monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + instantRestockCost,
     totalSoldCount: state.totalSoldCount + totalActualQty,
     totalEarnedGold: state.totalEarnedGold + offer.offerTotal,
     inventory: nextInventory,
     inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInventory),
+    marketStocks: nextMarketStocks,
     soldCounts: nextSoldCounts,
     todayItemSales: nextTodayItemSales,
     monthlyItemSales: nextMonthlyItemSales,
-    townMessage: `${offer.isWealthy ? '富裕' : ''}${offer.customerType}が「${summaryLabel}」を ${offer.offerTotal.toLocaleString()} G で購入！${feverNote}`,
+    townMessage: `${offer.isWealthy ? '富裕' : ''}${offer.customerType}が「${summaryLabel}」を ${offer.offerTotal.toLocaleString()} G で購入！${feverNote}${instantNote}`,
   };
 }
 
@@ -2250,11 +2339,7 @@ export function closeDayAndStartNextMorning(
     const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
     const costPerAttempt = spec.requiredInput * unitMatCost;
     const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
-    const targetCount = getAutoProcessCount(state, autoItemId);
-    const attempts =
-      targetCount === 'max'
-        ? Math.min(slotCap, maxByGold)
-        : Math.min(targetCount, slotCap, maxByGold);
+    const attempts = Math.min(slotCap, maxByGold);
     if (attempts <= 0) continue;
     const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0 || pendingNewOutputIds.has(outDef.id);
     if (!outAlreadyHeld) {

@@ -824,14 +824,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotLock = getProcessingLockStatus(state, def.id);
                       const slotSpec = getProcessSpec(def, state.tech, state);
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
-                      const slotCount = getAutoProcessCount(state, def.id);
                       const slotCap = getAutoProcessSlotCap(state, slotIdx);
-                      const slotCountLabel =
-                        slotCount === 'max'
-                          ? `上限${slotCap}`
-                          : slotCount > slotCap
-                            ? `${slotCount}(上限${slotCap})`
-                            : `${slotCount}/${slotCap}`;
+                      const slotCountLabel = `${slotCap}個`;
 
                       return (
                         <div
@@ -947,165 +941,30 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
               </div>
             </div>
 
-            {/* RIGHT PANE: Count Settings for Selected Slot + Candidate Picker */}
+            {/* RIGHT PANE: Selected Slot Cap Summary + Candidate Picker */}
             <div className="parchment-box rounded-[10px] border-[2.5px] border-[#6b3b19] p-2.5 flex flex-col gap-2 min-h-0 min-w-0 overflow-hidden shadow-md">
-              {/* 1. Dedicated Count Control Box (Selected Slot, Expanded Presets & Custom Input) */}
-              <div className="rounded-[8px] bg-[#eef5ff] border-2 border-[#1e3a5f]/45 p-2 flex flex-col gap-1.5 shrink-0">
-                <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[12px] font-black text-[#1e3a5f] truncate">
+              {/* Compact Magic Cap Summary (no manual count settings; upgraded per-slot at carpenter!) */}
+              {(() => {
+                const slotCap = getAutoProcessSlotCap(state, safeSelectedAutoSlot);
+                const slotSpec = selectedAutoDef ? getProcessSpec(selectedAutoDef, state.tech, state) : null;
+                const unitMatCost = selectedAutoDef ? getDirectWholesaleUnitPrice(state, selectedAutoDef.id) : 0;
+                const estCost =
+                  slotSpec && !slotSpec.impossible && slotSpec.requiredInput > 0
+                    ? slotCap * slotSpec.requiredInput * unitMatCost
+                    : 0;
+                return (
+                  <div className="rounded-[8px] bg-[#eef5ff] border-2 border-[#1e3a5f]/40 px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0 text-[11.5px] font-bold text-[#1e3a5f] tabular-nums">
+                    <span className="truncate">
                       {selectedAutoDef && selectedAutoTargetDef
-                        ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」`
-                        : `枠${safeSelectedAutoSlot + 1}（未登録）`}
+                        ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」: ${slotCap}個/晩`
+                        : `枠${safeSelectedAutoSlot + 1}（未登録）: ${slotCap}個/晩`}
                     </span>
-                    {selectedAutoCount !== null && (
-                      <span className="px-1.5 py-[1px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-tight tabular-nums whitespace-nowrap shrink-0">
-                        {formatAutoCountLabel(selectedAutoCount)}
-                      </span>
-                    )}
+                    <span className="text-[10.5px] text-[#075985] whitespace-nowrap shrink-0">
+                      {estCost > 0 ? `-${estCost.toLocaleString()}G/晩` : '大工で増築'}
+                    </span>
                   </div>
-                  {selectedAutoCount !== null && autoIds.length >= 2 && (
-                    <button
-                      type="button"
-                      onClick={() => onSetAllAutoProcessCounts(selectedAutoCount)}
-                      className="px-2 py-0.5 rounded bg-[#1e3a5f] hover:bg-[#162d4b] text-[#fef08a] text-[10.5px] font-black cursor-pointer whitespace-nowrap shrink-0"
-                      title="現在選択中の回数を登録中の全枠に一括適用"
-                    >
-                      全枠に一括適用
-                    </button>
-                  )}
-                </div>
-
-                {/* Per-slot Quick Preset Buttons (30 / 50 / 100 / 200 / 全部) */}
-                <div className="grid grid-cols-5 gap-1">
-                  {AUTO_COUNT_OPTIONS.map((opt) => {
-                    const active = selectedAutoDef !== null && selectedAutoCount === opt.value;
-                    return (
-                      <button
-                        key={String(opt.value)}
-                        type="button"
-                        disabled={!selectedAutoDef}
-                        onClick={() => {
-                          if (selectedAutoDef) onSetAutoProcessCount(selectedAutoDef.id, opt.value);
-                        }}
-                        className={`py-1 rounded-[5px] border text-[11.5px] font-black leading-none cursor-pointer transition-all tabular-nums disabled:opacity-40 disabled:cursor-not-allowed ${
-                          active
-                            ? 'bg-[#1e3a5f] border-[#0f223d] text-[#fef08a] shadow-sm'
-                            : 'bg-white border-[#1e3a5f]/50 text-[#1e3a5f] hover:bg-[#dbeafe]'
-                        }`}
-                      >
-                        {opt.bulkLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-                {selectedAutoDef && (() => {
-                  const slotSpec = getProcessSpec(selectedAutoDef, state.tech, state);
-                  if (slotSpec.impossible || slotSpec.requiredInput <= 0) return null;
-                  const slotCap = getAutoProcessSlotCap(state, safeSelectedAutoSlot);
-                  const unitMatCost = getDirectWholesaleUnitPrice(state, selectedAutoDef.id);
-                  const countForEst =
-                    selectedAutoCount === 'max'
-                      ? slotCap
-                      : Math.min(selectedAutoCount ?? 10, slotCap);
-                  const isCapped =
-                    selectedAutoCount !== 'max' && (selectedAutoCount ?? 10) > slotCap;
-                  const reqQty = countForEst * slotSpec.requiredInput;
-                  const totalEstCost = reqQty * unitMatCost;
-                  return (
-                    <div className="rounded-[5px] bg-[#e0f2fe]/80 border border-[#0284c7]/40 px-2 py-1 flex flex-col gap-0.5 text-[10.5px] font-bold text-[#075985] tabular-nums leading-tight">
-                      <span className="truncate">
-                        魔法加工(枠{safeSelectedAutoSlot + 1}上限{slotCap}個): {countForEst}回×{slotSpec.requiredInput}個×{unitMatCost}G ＝ <strong>-{totalEstCost.toLocaleString()}G/晩</strong>
-                      </span>
-                      <span className="text-[10px] text-[#0c4a6e] truncate">
-                        体力消費なし・別枠仕入{isCapped ? `（設定値より枠上限${slotCap}個を適用・大工で増築可）` : '（上限は枠ごとに大工で増築可）'}
-                      </span>
-                    </div>
-                  );
-                })()}
-
-                {/* Custom Count Stepper & Direct Input (1..999) */}
-                <div className="flex items-center justify-between gap-1 mt-0.5 min-w-0">
-                  <span className="text-[10.5px] font-black text-[#1e3a5f] whitespace-nowrap shrink-0">
-                    自由設定
-                  </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {([-10, -1] as const).map((delta) => (
-                      <button
-                        key={delta}
-                        type="button"
-                        disabled={!selectedAutoDef || selectedAutoCount === 1}
-                        onClick={() => {
-                          if (!selectedAutoDef) return;
-                          const base = selectedAutoCount === 'max' || selectedAutoCount === null ? 1 : selectedAutoCount;
-                          const next = Math.max(AUTO_PROCESS_COUNT_MIN, base + delta);
-                          onSetAutoProcessCount(selectedAutoDef.id, next);
-                        }}
-                        className="h-[24px] px-1.5 rounded-[5px] border border-[#1e3a5f]/60 bg-white hover:bg-[#dbeafe] text-[#1e3a5f] text-[11px] font-black leading-none cursor-pointer tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        {delta < 0 ? `−${Math.abs(delta)}` : `+${delta}`}
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      aria-label="自動加工の回数を自由入力"
-                      min={AUTO_PROCESS_COUNT_MIN}
-                      max={AUTO_PROCESS_COUNT_MAX}
-                      disabled={!selectedAutoDef}
-                      value={customCountText}
-                      placeholder="全部"
-                      onChange={(e) => setCustomCountText(e.target.value)}
-                      onBlur={() => {
-                        if (!selectedAutoDef) return;
-                        const trimmed = customCountText.trim();
-                        if (!trimmed) {
-                          setCustomCountText(
-                            selectedAutoCount === 'max' || selectedAutoCount === null ? '' : String(selectedAutoCount)
-                          );
-                          return;
-                        }
-                        const parsed = Number(trimmed);
-                        if (!Number.isFinite(parsed)) {
-                          setCustomCountText(
-                            selectedAutoCount === 'max' || selectedAutoCount === null ? '' : String(selectedAutoCount)
-                          );
-                          return;
-                        }
-                        const clamped = Math.max(
-                          AUTO_PROCESS_COUNT_MIN,
-                          Math.min(AUTO_PROCESS_COUNT_MAX, Math.floor(parsed))
-                        );
-                        setCustomCountText(String(clamped));
-                        onSetAutoProcessCount(selectedAutoDef.id, clamped);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      className="w-[54px] h-[24px] px-1 rounded-[5px] border border-[#1e3a5f]/60 bg-white text-center text-[12px] font-black text-[#1e3a5f] tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
-                    />
-                    {([1, 10] as const).map((delta) => (
-                      <button
-                        key={delta}
-                        type="button"
-                        disabled={!selectedAutoDef || selectedAutoCount === AUTO_PROCESS_COUNT_MAX}
-                        onClick={() => {
-                          if (!selectedAutoDef) return;
-                          const base = selectedAutoCount === 'max' || selectedAutoCount === null ? 0 : selectedAutoCount;
-                          const next = Math.min(AUTO_PROCESS_COUNT_MAX, base + delta);
-                          onSetAutoProcessCount(selectedAutoDef.id, next);
-                        }}
-                        className="h-[24px] px-1.5 rounded-[5px] border border-[#1e3a5f]/60 bg-white hover:bg-[#dbeafe] text-[#1e3a5f] text-[11px] font-black leading-none cursor-pointer tabular-nums disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        +{delta}
-                      </button>
-                    ))}
-                    <span className="text-[11px] font-black text-[#1e3a5f] shrink-0">回</span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* 2. Candidate Picker Header */}
               <div className="flex flex-col gap-0.5 shrink-0 border-b border-[#c9a374] pb-1">
