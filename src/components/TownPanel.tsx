@@ -1020,7 +1020,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         .filter(
                           (n) =>
                             !n.includes('期限切れ廃棄') &&
-                            !((rpt.autoProcessedItems?.length ?? 0) > 0 && n.includes('閉店後自動加工'))
+                            !((rpt.autoProcessedItems?.length ?? 0) > 0 && (n.includes('自動加工:') || n.includes('閉店後自動加工')))
                         )
                         .slice(0, (rpt.expiredQty ?? 0) > 0 ? 1 : 2)
                         .map((n, i) => (
@@ -2348,137 +2348,322 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                   </div>
                 </div>
                 );
-              })() : outingTab === 'daiku' ? (
-                <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-[1fr_1fr_auto] gap-2.5 overflow-hidden">
-                  <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#b45309]/50 h-full">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="shelf" className="w-4 h-4 mr-1" />売り棚を増設 (+1棚)</span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[12.5px] font-black tabular-nums">
-                          {state.shelfCount} / {MAX_SHELF_SLOTS} 棚
-                        </span>
+              })() : outingTab === 'daiku' ? (() => {
+                const synthesizedSet = new Set(state.synthesizedItemIds ?? []);
+                const emptyShelfCount = state.shelfSlots
+                  .slice(0, state.shelfCount)
+                  .filter((id) => id === null).length;
+                const totalAutoCap = Array.from({ length: autoProcessSlots }).reduce<number>(
+                  (sum, _, i) => sum + getAutoProcessSlotCap(state, i),
+                  0
+                );
+                const shelfPct = Math.min(100, (state.shelfCount / MAX_SHELF_SLOTS) * 100);
+                const invPct = Math.min(100, (usedInventory / Math.max(1, state.maxInventory)) * 100);
+                const typePct = Math.min(100, (usedItemTypes / Math.max(1, maxItemTypes)) * 100);
+                return (
+                <div
+                  className="flex-1 min-h-0 grid grid-cols-[minmax(0,44fr)_minmax(0,56fr)] gap-2.5 overflow-hidden"
+                  data-testid="daiku-layout"
+                >
+                  {/* Left Column: 3 Equal-Height Shop Facility Cards */}
+                  <div className="grid grid-rows-3 gap-2 min-h-0 h-full" data-testid="daiku-shop-col">
+                    {/* 1. Shelves */}
+                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#b45309]/60 min-h-0">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#fef3c7] border border-[#d97706] flex items-center justify-center shrink-0 shadow-sm">
+                            <RpgIcon name="shelf" className="w-5 h-5" />
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
+                              売り棚を増設
+                            </span>
+                            <span className="px-1.5 py-[2px] rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                              +1棚
+                            </span>
+                          </div>
+                        </div>
+                        <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
+                          <span className="text-[18px] font-black text-[#92400e]">{state.shelfCount}</span>
+                          <span className="text-[12px] font-extrabold text-[#6e4526]"> / {MAX_SHELF_SLOTS} 棚</span>
+                        </div>
                       </div>
-                      <p className="m-0 text-[12.5px] font-bold text-[#6e4526] leading-snug">
-                        棚が増えると来客の空き振り率が下がり、多種類の商品を同時に売って売上と人気が伸びます。
-                      </p>
-                      <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                        <div className="h-full bg-gradient-to-r from-amber-500 to-yellow-400" style={{ width: `${(state.shelfCount / MAX_SHELF_SLOTS) * 100}%` }} />
+                      <div className="flex flex-col gap-1">
+                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                          <div
+                            className="h-full bg-gradient-to-r from-amber-500 to-yellow-400"
+                            style={{ width: `${shelfPct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
+                          <span>空き棚 {emptyShelfCount}棚</span>
+                          <span>{state.shelfCount >= MAX_SHELF_SLOTS ? '最大' : `次 ${state.shelfCount + 1}棚`}</span>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        disabled={state.shelfCount >= MAX_SHELF_SLOTS || !carpenterAnimalOpen || state.gold < nextShelfCost}
+                        onClick={onExpandShelf}
+                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                      >
+                        {state.shelfCount >= MAX_SHELF_SLOTS
+                          ? '最大まで増設済み'
+                          : `${nextShelfCost.toLocaleString()} G で増設`}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={state.shelfCount >= MAX_SHELF_SLOTS || !carpenterAnimalOpen || state.gold < nextShelfCost}
-                      onClick={onExpandShelf}
-                      className="parchment-pill-btn is-active py-2.5 text-[15px] font-black cursor-pointer disabled:opacity-45 tabular-nums"
-                    >
-                      {state.shelfCount >= MAX_SHELF_SLOTS ? '最大まで増設済み！' : `${nextShelfCost.toLocaleString()} G で増設する`}
-                    </button>
+
+                    {/* 2. Warehouse Capacity */}
+                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#0284c7]/55 min-h-0">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#e0f2fe] border border-[#0284c7] flex items-center justify-center shrink-0 shadow-sm">
+                            <RpgIcon name="crate" className="w-5 h-5" />
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
+                              倉庫容量を拡張
+                            </span>
+                            <span className="px-1.5 py-[2px] rounded-full bg-[#e0f2fe] border border-[#0284c7] text-[#075985] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                              +50個
+                            </span>
+                          </div>
+                        </div>
+                        <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
+                          <span className="text-[18px] font-black text-[#075985]">{state.maxInventory.toLocaleString()}</span>
+                          <span className="text-[12px] font-extrabold text-[#6e4526]"> 個</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                          <div
+                            className="h-full bg-gradient-to-r from-sky-500 to-cyan-400"
+                            style={{ width: `${invPct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
+                          <span>使用 {usedInventory.toLocaleString()}個</span>
+                          <span>空き {freeInventory.toLocaleString()}個</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!carpenterAnimalOpen || state.gold < nextInventoryCost}
+                        onClick={onExpandInventory}
+                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                      >
+                        {`${nextInventoryCost.toLocaleString()} G で拡張（→ ${(state.maxInventory + 50).toLocaleString()}個）`}
+                      </button>
+                    </div>
+
+                    {/* 3. Warehouse Item Types */}
+                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#4f46e5]/55 min-h-0">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#e0e7ff] border border-[#4f46e5] flex items-center justify-center shrink-0 shadow-sm">
+                            <RpgIcon name="clipboard" className="w-5 h-5" />
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
+                              保管種類枠を拡張
+                            </span>
+                            <span className="px-1.5 py-[2px] rounded-full bg-[#e0e7ff] border border-[#4f46e5] text-[#3730a3] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                              +2種
+                            </span>
+                          </div>
+                        </div>
+                        <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
+                          <span className="text-[18px] font-black text-[#3730a3]">{maxItemTypes}</span>
+                          <span className="text-[12px] font-extrabold text-[#6e4526]"> 種</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                          <div
+                            className="h-full bg-gradient-to-r from-indigo-500 to-violet-400"
+                            style={{ width: `${typePct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
+                          <span>使用 {usedItemTypes}種</span>
+                          <span>空き {Math.max(0, maxItemTypes - usedItemTypes)}種</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!carpenterAnimalOpen || state.gold < nextItemTypesCost}
+                        onClick={onExpandItemTypes}
+                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                      >
+                        {`${nextItemTypesCost.toLocaleString()} G で拡張（→ ${maxItemTypes + 2}種）`}
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#0284c7]/45 h-full">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="crate" className="w-4 h-4 mr-1" />倉庫容量を拡張 (+50個)</span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#e0f2fe] border border-[#0284c7] text-[#075985] text-[12.5px] font-black tabular-nums">
-                          {usedInventory} / {state.maxInventory} 個
+                  {/* Right Column: Full-Height 5-Row 自動加工 増築 Panel */}
+                  <div
+                    className="parchment-box rounded-[10px] border-[2.5px] border-[#6d28d9]/60 flex flex-col overflow-hidden h-full min-h-0"
+                    data-testid="daiku-auto-col"
+                  >
+                    {/* Header Bar */}
+                    <div className="shrink-0 px-3 py-2 bg-gradient-to-b from-[#3b1c6e] to-[#28124d] border-b-2 border-[#c4b5fd]/60 flex items-center justify-between gap-2 text-[#fdf4ff]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <RpgIcon name="alchemy" className="w-4 h-4 shrink-0" />
+                        <span className="text-[15.5px] font-black tracking-wide whitespace-nowrap">
+                          自動加工 増築
                         </span>
                       </div>
-                      <p className="m-0 text-[12.5px] font-bold text-[#6e4526] leading-snug">
-                        保管できる総在庫数を増やします（空き残り <strong>{freeInventory}個</strong>）。まとめ買いや加工素材の備蓄に便利です。
-                      </p>
-                      <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                        <div className="h-full bg-gradient-to-r from-sky-500 to-cyan-400" style={{ width: `${Math.min(100, (usedInventory / Math.max(1, state.maxInventory)) * 100)}%` }} />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!carpenterAnimalOpen || state.gold < nextInventoryCost}
-                      onClick={onExpandInventory}
-                      className="parchment-pill-btn is-active py-2.5 text-[15px] font-black cursor-pointer disabled:opacity-45 tabular-nums"
-                    >
-                      {nextInventoryCost.toLocaleString()} G で拡張する
-                    </button>
-                  </div>
-
-                  <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#4f46e5]/45 h-full">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="clipboard" className="w-4 h-4 mr-1" />保管種類枠を拡張 (+2種)</span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#e0e7ff] border border-[#4f46e5] text-[#3730a3] text-[12.5px] font-black tabular-nums">
-                          {usedItemTypes} / {maxItemTypes} 種
-                        </span>
-                      </div>
-                      <p className="m-0 text-[12.5px] font-bold text-[#6e4526] leading-snug">
-                        同時に持てるアイテムの種類数を増やします（空き残り <strong>{Math.max(0, maxItemTypes - usedItemTypes)}種</strong>）。探索・武器収集に必須！
-                      </p>
-                      <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                        <div className="h-full bg-gradient-to-r from-indigo-500 to-violet-400" style={{ width: `${Math.min(100, (usedItemTypes / Math.max(1, maxItemTypes)) * 100)}%` }} />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!carpenterAnimalOpen || state.gold < nextItemTypesCost}
-                      onClick={onExpandItemTypes}
-                      className="parchment-pill-btn is-active py-2.5 text-[15px] font-black cursor-pointer disabled:opacity-45 tabular-nums"
-                    >
-                      {nextItemTypesCost.toLocaleString()} G で拡張する
-                    </button>
-                  </div>
-
-                  <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1.5 border-2 border-[#7e22ce]/45 h-full overflow-hidden">
-                    <div className="flex flex-col gap-1 min-h-0">
-                      <div className="flex items-center justify-between gap-2 shrink-0">
-                        <span className="text-[16px] font-black text-[#2c1509]"><RpgIcon name="alchemy" className="w-4 h-4 mr-1" />魔法自動加工の増築</span>
-                        <span className="px-2 py-0.5 rounded-full bg-[#f3e8ff] border border-[#7e22ce] text-[#581c87] text-[11.5px] font-black tabular-nums shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                        <span className="px-2 py-0.5 rounded-full bg-[#fde047] text-[#1e1b4b] text-[11px] font-black leading-none whitespace-nowrap">
                           {autoProcessSlots} / {MAX_AUTO_PROCESS_SLOTS} 枠
                         </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/30 text-[#f5f3ff] text-[11px] font-black leading-none whitespace-nowrap">
+                          合計上限 {totalAutoCap}個
+                        </span>
                       </div>
-                      <p className="m-0 text-[10.5px] font-bold text-[#6e4526] leading-tight shrink-0">
-                        魔法で加工（体力消費なし）。枠ごとに加工上限（初期10個）を個別に増築できます！
-                      </p>
-                      <div className="flex flex-col gap-1 max-h-[126px] overflow-y-auto pr-0.5">
-                        {Array.from({ length: autoProcessSlots }).map((_, slotIdx) => {
+                    </div>
+
+                    {/* All 5 Slot Rows Visible Simultaneously */}
+                    <div className="flex-1 min-h-0 p-2 grid grid-rows-5 gap-1.5 overflow-hidden">
+                      {Array.from({ length: MAX_AUTO_PROCESS_SLOTS }).map((_, slotIdx) => {
+                        if (slotIdx < autoProcessSlots) {
                           const cap = getAutoProcessSlotCap(state, slotIdx);
                           const isMax = cap >= AUTO_PROCESS_SLOT_CAP_MAX;
                           const capCost = getExpandAutoProcessSlotCapCost(cap);
                           const regId = state.autoProcessItemIds?.[slotIdx];
-                          const regName = regId !== undefined ? SPEC_ITEM_MAP[regId]?.name : null;
+                          const regDef = regId !== undefined ? SPEC_ITEM_MAP[regId] : null;
+                          const outDef =
+                            regDef && regDef.processingOutputId !== null
+                              ? SPEC_ITEM_MAP[regDef.processingOutputId]
+                              : null;
+                          const isRevealed = Boolean(outDef && synthesizedSet.has(outDef.id));
+                          const displayName = regDef
+                            ? isRevealed && outDef
+                              ? outDef.name
+                              : `${regDef.name} → ？？？`
+                            : '空枠（未登録）';
+                          const displayIcon = regDef
+                            ? isRevealed && outDef
+                              ? outDef.icon
+                              : regDef.icon
+                            : null;
                           return (
                             <div
                               key={slotIdx}
-                              className="rounded-[6px] bg-[#fffaf0]/90 border border-[#c4b5fd] px-2 py-1 flex items-center justify-between gap-1.5 text-[11px] font-bold tabular-nums"
+                              data-testid={`daiku-slot-row-${slotIdx}`}
+                              className="rounded-[8px] bg-[#fffaf0] border-[1.5px] border-[#c4b5fd] px-2.5 py-1 flex items-center gap-2 min-w-0 h-full shadow-sm"
                             >
-                              <span className="min-w-0 truncate text-[#3b1c0a]">
-                                <strong>枠{slotIdx + 1}</strong>
-                                {regName ? `(${regName})` : ''}：{cap}個
-                                {!isMax ? `→${cap + AUTO_PROCESS_SLOT_CAP_STEP}` : ''}
+                              <span className="bg-[#1e3a5f] text-[#fef08a] text-[11px] font-black px-1.5 py-0.5 rounded shrink-0 leading-none whitespace-nowrap">
+                                枠{slotIdx + 1}
                               </span>
-                              <button
-                                type="button"
-                                disabled={isMax || !carpenterAnimalOpen || state.gold < capCost}
-                                onClick={() => onExpandAutoProcessSlotCap(slotIdx)}
-                                className="parchment-pill-btn is-active px-2 py-0.5 text-[10.5px] font-black cursor-pointer shrink-0 disabled:opacity-45 whitespace-nowrap"
-                              >
-                                {isMax ? '最大' : `+${AUTO_PROCESS_SLOT_CAP_STEP} (${capCost.toLocaleString()}G)`}
-                              </button>
+                              <div className="w-[34px] h-[34px] rounded-[6px] bg-[#f7edd9] border border-[#c69a58] flex items-center justify-center shrink-0">
+                                {displayIcon ? (
+                                  <img
+                                    src={displayIcon}
+                                    alt=""
+                                    className="item-pixel w-[28px] h-[28px] object-contain select-none"
+                                    draggable={false}
+                                  />
+                                ) : (
+                                  <RpgIcon name="alchemy" className="w-4 h-4 opacity-45" />
+                                )}
+                              </div>
+                              <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
+                                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                  <span className="text-[13.5px] font-black text-[#2c1509] truncate leading-tight">
+                                    {displayName}
+                                  </span>
+                                  <span className="text-[12px] font-black text-[#581c87] tabular-nums shrink-0 whitespace-nowrap leading-none">
+                                    {cap}
+                                    <span className="text-[10px] font-bold text-[#7e22ce]/80">
+                                      /{AUTO_PROCESS_SLOT_CAP_MAX}個
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="h-2 rounded-full bg-[#ede9fe] border border-[#c4b5fd] overflow-hidden">
+                                  <div
+                                    className="h-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7]"
+                                    style={{ width: `${Math.min(100, (cap / AUTO_PROCESS_SLOT_CAP_MAX) * 100)}%` }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="shrink-0">
+                                {isMax ? (
+                                  <div className="w-[116px] h-[38px] rounded-[9px] bg-[#dcfce7] border border-[#16a34a] text-[#166534] text-[12px] font-black flex items-center justify-center gap-1 whitespace-nowrap">
+                                    <RpgIcon name="check" className="w-3.5 h-3.5 shrink-0" />
+                                    <span>上限 MAX</span>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    data-testid={`daiku-slot-cap-${slotIdx}`}
+                                    disabled={!carpenterAnimalOpen || state.gold < capCost}
+                                    onClick={() => onExpandAutoProcessSlotCap(slotIdx)}
+                                    className="parchment-pill-btn is-active w-[116px] h-[38px] px-1.5 rounded-[9px] flex flex-col items-center justify-center leading-tight cursor-pointer shrink-0 disabled:opacity-45 tabular-nums whitespace-nowrap"
+                                  >
+                                    <span className="text-[10.5px] font-black text-[#581c87]">
+                                      +{AUTO_PROCESS_SLOT_CAP_STEP}個 (→{cap + AUTO_PROCESS_SLOT_CAP_STEP})
+                                    </span>
+                                    <span className="text-[12.5px] font-black text-[#2c1509]">
+                                      {capCost.toLocaleString()} G
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
-                        })}
-                      </div>
+                        }
+
+                        const isNextUnlock = slotIdx === autoProcessSlots;
+                        return (
+                          <div
+                            key={slotIdx}
+                            data-testid={`daiku-slot-row-${slotIdx}`}
+                            className="rounded-[8px] bg-[#eadac0]/70 border border-dashed border-[#a88255] px-2.5 flex items-center justify-between gap-2 min-w-0 h-full"
+                          >
+                            <div className="flex items-center gap-2 min-w-0 text-[#6e4526]">
+                              <span className="bg-[#a88255]/35 text-[#5a3316] text-[11px] font-black px-1.5 py-0.5 rounded shrink-0 leading-none whitespace-nowrap">
+                                枠{slotIdx + 1}
+                              </span>
+                              <RpgIcon name="lock" className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                              <span className="text-[13px] font-extrabold whitespace-nowrap">未解放</span>
+                            </div>
+                            {isNextUnlock ? (
+                              <span className="bg-[#f3e8ff] border border-[#c084fc] text-[#6b21a8] text-[10.5px] font-black px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                                次に解放・初期10個
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-bold text-[#8c6239] whitespace-nowrap shrink-0">
+                                枠{slotIdx}解放後
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                    <button
-                      type="button"
-                      disabled={autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS || !carpenterAnimalOpen || state.gold < nextAutoSlotCost}
-                      onClick={onExpandAutoProcessSlots}
-                      className="parchment-pill-btn is-active py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-45 tabular-nums shrink-0"
-                    >
-                      {autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS
-                        ? '登録枠は最大まで増設済み！'
-                        : `＋登録枠を増設 (${nextAutoSlotCost.toLocaleString()} G)`}
-                    </button>
+
+                    {/* Footer Button */}
+                    <div className="shrink-0 px-2 pb-2 pt-0.5">
+                      {autoProcessSlots < MAX_AUTO_PROCESS_SLOTS ? (
+                        <button
+                          type="button"
+                          data-testid="daiku-expand-auto-slot"
+                          disabled={!carpenterAnimalOpen || state.gold < nextAutoSlotCost}
+                          onClick={onExpandAutoProcessSlots}
+                          className="h-[38px] parchment-pill-btn is-active w-full text-[14px] font-black cursor-pointer disabled:opacity-45 tabular-nums whitespace-nowrap"
+                        >
+                          {`＋ 枠${autoProcessSlots + 1} を増設する（${nextAutoSlotCost.toLocaleString()} G）`}
+                        </button>
+                      ) : (
+                        <div className="h-[34px] rounded-[8px] bg-[#f3e8ff] border border-[#a855f7]/60 text-[#581c87] text-[12.5px] font-black flex items-center justify-center gap-1.5">
+                          <RpgIcon name="check" className="w-3.5 h-3.5 shrink-0" />
+                          <span>全{MAX_AUTO_PROCESS_SLOTS}枠 解放済み</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              ) : (
+                );
+              })() : (
                 <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
                   <div className="rounded-[7px] bg-[#f5e6ca]/85 border border-[#c9a374] px-3 py-1.5 text-[12.5px] font-bold text-[#5a3316] flex items-center justify-between gap-2 shrink-0">
                     <span>動物を迎えると毎朝自動でアイテム生産・防犯・集客ボーナスが得られます！（特殊管理でON/OFF切替可）</span>

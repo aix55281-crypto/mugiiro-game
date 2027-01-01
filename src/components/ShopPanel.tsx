@@ -587,14 +587,14 @@ function buildShopDialogues(state: GameState, usedInventory: number): ShopDialog
     lines.push({
       tico: `「${p.name}」の調合が解禁されてるよ！キラキラの「${p.outName}」作ってみない？`,
       ticoMood: 'happy',
-      ruveru: 'ぜひ！「加工」で作れば単価も跳ね上がりますし、閉店後の自動加工にも向きます。',
+      ruveru: 'ぜひ！「加工」で作れば単価も跳ね上がりますし、自動加工にも向きます。',
       ruveruMood: 'happy',
     });
     if ((state.autoProcessItemIds?.length ?? 0) === 0) {
       lines.push({
         tico: '夜って眠くて鍋の前でコックリしちゃうんだよね〜、自動で動かないかな',
         ticoMood: 'sad',
-        ruveru: '「加工」に自動加工枠がありますよ！解禁品を登録すれば毎晩閉店後に仕上がります。',
+        ruveru: '「加工」に自動加工枠がありますよ！解禁品を登録すれば自動で仕上がります。',
         ruveruMood: 'happy',
       });
     }

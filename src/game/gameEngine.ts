@@ -2316,64 +2316,8 @@ export function closeDayAndStartNextMorning(
   const maxTypes = state.maxItemTypes ?? 6;
   const notes: string[] = [];
 
-  // 7a. After-closing Magic Automatic Processing (NO HP cost / limit; separate raw material procurement;
-  //     each slot has its own individually upgradeable cap starting at 10!)
-  let totalSynthesized = state.totalSynthesized;
-  let autoProcPurchaseCost = 0;
-  const autoProcParts: string[] = [];
-  const autoProcMatParts: string[] = [];
-  const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
-  const pendingNewOutputIds = new Set<number>();
-  const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
-  for (let slotIdx = 0; slotIdx < autoIds.length; slotIdx++) {
-    const autoItemId = autoIds[slotIdx];
-    const def = SPEC_ITEM_MAP[autoItemId];
-    if (!def || def.processingOutputId === null) continue;
-    const outDef = SPEC_ITEM_MAP[def.processingOutputId];
-    if (!outDef) continue;
-    const lock = getProcessingLockStatus({ ...state, tech, fame, defeatedBossAreaIds: state.defeatedBossAreaIds ?? [] }, autoItemId);
-    if (lock.locked) continue;
-    const spec = getProcessSpec(def, tech, state);
-    if (spec.impossible || spec.requiredInput <= 0) continue;
-    const slotCap = getAutoProcessSlotCap(state, slotIdx);
-    const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
-    const costPerAttempt = spec.requiredInput * unitMatCost;
-    const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
-    const attempts = Math.min(slotCap, maxByGold);
-    if (attempts <= 0) continue;
-    const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0 || pendingNewOutputIds.has(outDef.id);
-    if (!outAlreadyHeld) {
-      let usedTypes = pendingNewOutputIds.size;
-      for (const n of Object.values(inventory)) {
-        if ((n || 0) > 0) usedTypes += 1;
-      }
-      if (usedTypes >= maxTypes) continue;
-    }
-    const consumed = attempts * spec.requiredInput;
-    const matCost = attempts * costPerAttempt;
-    gold -= matCost;
-    autoProcPurchaseCost += matCost;
-    autoProcMatParts.push(`${def.name}×${consumed}`);
-    let ok = 0;
-    for (let k = 0; k < attempts; k++) {
-      if (rng() * 100 < spec.successRate) ok += 1;
-    }
-    if (ok > 0) {
-      if ((inventory[outDef.id] ?? 0) <= 0) {
-        pendingNewOutputIds.add(outDef.id);
-      }
-      autoProcOutputs.push({ itemId: outDef.id, qty: ok });
-      discoveredItemIds = addDiscoveredItem(discoveredItemIds, outDef.id);
-      if (!synthesizedItemIds.includes(outDef.id)) {
-        synthesizedItemIds.push(outDef.id);
-      }
-      totalSynthesized += ok;
-      autoProcParts.push(`${outDef.name}×${ok}`);
-    }
-  }
-  inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
-
-  // 7b. Morning Expiration Check (decrements daysLeft by 1; discards all <= 0 including leftover newspaper!)
+  // 7a. Morning Expiration Check (decrements daysLeft by 1; discards all <= 0 including leftover newspaper!)
+  //     Run BEFORE auto-processing so freed warehouse slots/types are accurately available.
   const expRes = advanceMorningExpiration(inventory, inventoryBatches);
   inventory = expRes.nextInventory;
   inventoryBatches = expRes.nextBatches;
@@ -2388,9 +2332,68 @@ export function closeDayAndStartNextMorning(
     notes.push(`期限切れ廃棄: ${lastMorningExpiredNote}`);
   }
 
-  // 7c. Add freshly auto-processed outputs (full maxDays freshness!)
-  for (const out of autoProcOutputs) {
-    inventory[out.itemId] = (inventory[out.itemId] ?? 0) + out.qty;
+  // 7b. Magic Automatic Processing (NO HP cost / limit; separate raw material procurement;
+  //     strictly respects state.maxInventory free space, item type limit, gold, and slot target/cap!)
+  let totalSynthesized = state.totalSynthesized;
+  let autoProcPurchaseCost = 0;
+  let autoProcCapLimited = false;
+  let autoProcTypeLimited = false;
+  const autoProcParts: string[] = [];
+  const autoProcMatParts: string[] = [];
+  const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
+  const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
+  for (let slotIdx = 0; slotIdx < autoIds.length; slotIdx++) {
+    const usedNow = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
+    const freeSpace = Math.max(0, state.maxInventory - usedNow);
+    if (freeSpace <= 0) {
+      autoProcCapLimited = true;
+      break;
+    }
+    const autoItemId = autoIds[slotIdx];
+    const def = SPEC_ITEM_MAP[autoItemId];
+    if (!def || def.processingOutputId === null) continue;
+    const outDef = SPEC_ITEM_MAP[def.processingOutputId];
+    if (!outDef) continue;
+    const lock = getProcessingLockStatus({ ...state, tech, fame, defeatedBossAreaIds: state.defeatedBossAreaIds ?? [] }, autoItemId);
+    if (lock.locked) continue;
+    const spec = getProcessSpec(def, tech, state);
+    if (spec.impossible || spec.requiredInput <= 0) continue;
+    const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0;
+    if (!outAlreadyHeld) {
+      const usedTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
+      if (usedTypes >= maxTypes) {
+        autoProcTypeLimited = true;
+        continue;
+      }
+    }
+    const targetAttempts = getEffectiveAutoProcessTarget(state, slotIdx, autoItemId);
+    const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
+    const costPerAttempt = spec.requiredInput * unitMatCost;
+    const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
+    const attempts = Math.min(targetAttempts, maxByGold, freeSpace);
+    if (freeSpace < targetAttempts && freeSpace <= maxByGold) {
+      autoProcCapLimited = true;
+    }
+    if (attempts <= 0) continue;
+    const consumed = attempts * spec.requiredInput;
+    const matCost = attempts * costPerAttempt;
+    gold -= matCost;
+    autoProcPurchaseCost += matCost;
+    autoProcMatParts.push(`${def.name}×${consumed}`);
+    let ok = 0;
+    for (let k = 0; k < attempts; k++) {
+      if (rng() * 100 < spec.successRate) ok += 1;
+    }
+    if (ok > 0) {
+      inventory[outDef.id] = (inventory[outDef.id] ?? 0) + ok;
+      autoProcOutputs.push({ itemId: outDef.id, qty: ok });
+      discoveredItemIds = addDiscoveredItem(discoveredItemIds, outDef.id);
+      if (!synthesizedItemIds.includes(outDef.id)) {
+        synthesizedItemIds.push(outDef.id);
+      }
+      totalSynthesized += ok;
+      autoProcParts.push(`${outDef.name}×${ok}`);
+    }
   }
   inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
 
@@ -2482,9 +2485,14 @@ export function closeDayAndStartNextMorning(
   }
   if (autoProcParts.length > 0 || autoProcPurchaseCost > 0) {
     const matNote = autoProcMatParts.length > 0 ? `別枠専用原料: ${autoProcMatParts.join('・')} / ` : '';
+    const capNote = autoProcCapLimited ? '・倉庫空き上限により調整' : '';
     notes.push(
-      `閉店後自動加工: ${autoProcParts.length > 0 ? autoProcParts.join('・') : '加工失敗'}（${matNote}-${autoProcPurchaseCost.toLocaleString()}G・手元に残らず加工へ直行）`
+      `自動加工: ${autoProcParts.length > 0 ? autoProcParts.join('・') : '加工失敗'}（${matNote}-${autoProcPurchaseCost.toLocaleString()}G・手元に残らず加工へ直行${capNote}）`
     );
+  } else if (autoProcCapLimited) {
+    notes.push(`自動加工: 倉庫の在庫上限（${state.maxInventory}個）のため見送り`);
+  } else if (autoProcTypeLimited) {
+    notes.push(`自動加工: 保管種類枠の上限（${maxTypes}種）のため見送り`);
   }
 
   let autoRestockTotalQty = 0;
@@ -4149,7 +4157,7 @@ export function expandAutoProcessSlots(state: GameState): GameState {
     ...state,
     gold: state.gold - cost,
     autoProcessSlots: cur + 1,
-    townMessage: `大工に自動加工設備を増築してもらいました！（閉店後自動加工：${cur + 1}/${MAX_AUTO_PROCESS_SLOTS}枠）`,
+    townMessage: `大工に自動加工設備を増築してもらいました！（自動加工：${cur + 1}/${MAX_AUTO_PROCESS_SLOTS}枠）`,
   };
 }
 
@@ -4212,7 +4220,7 @@ export function toggleAutoProcessItem(state: GameState, itemId: number): GameSta
     return {
       ...state,
       autoProcessItemIds: current,
-      processMessageLine1: `「${def.name}」を閉店後自動加工から外しました`,
+      processMessageLine1: `「${def.name}」を自動加工から外しました`,
       processMessageLine2: `登録枠：${current.length} / ${maxSlots}枠`,
     };
   }
@@ -4227,7 +4235,7 @@ export function toggleAutoProcessItem(state: GameState, itemId: number): GameSta
   return {
     ...state,
     autoProcessItemIds: current,
-    processMessageLine1: `「${def.name}」を閉店後自動加工に登録しました！`,
+    processMessageLine1: `「${def.name}」を自動加工に登録しました！`,
     processMessageLine2: `登録 ${current.length} / ${maxSlots}枠`,
   };
 }
@@ -4306,7 +4314,19 @@ export function normalizeAutoProcessCount(raw: unknown): AutoProcessCount | null
 }
 
 export function getAutoProcessCount(state: GameState, itemId: number): AutoProcessCount {
-  return normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]) ?? 10;
+  return normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]) ?? 'max';
+}
+
+export function getEffectiveAutoProcessTarget(
+  state: Pick<GameState, 'autoProcessItemCounts' | 'autoProcessSlotCaps' | 'maxInventory'>,
+  slotIndex: number,
+  itemId: number
+): number {
+  const slotCap = Math.min(getAutoProcessSlotCap(state, slotIndex), Math.max(0, state.maxInventory));
+  if (slotCap <= 0) return 0;
+  const raw = normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]);
+  if (raw === null || raw === 'max') return slotCap;
+  return Math.max(AUTO_PROCESS_COUNT_MIN, Math.min(slotCap, raw));
 }
 
 /**
@@ -4324,16 +4344,16 @@ export function setAutoProcessItemCount(
   count: AutoProcessCount
 ): GameState {
   const def = SPEC_ITEM_MAP[itemId];
-  const safeCount = normalizeAutoProcessCount(count) ?? 10;
-  const label = safeCount === 'max' ? '最大(枠上限)' : `${safeCount}回`;
+  const safeCount = normalizeAutoProcessCount(count) ?? 'max';
+  const label = safeCount === 'max' ? '上限' : `${safeCount}個`;
   return {
     ...state,
     autoProcessItemCounts: {
       ...(state.autoProcessItemCounts ?? {}),
       [itemId]: safeCount,
     },
-    processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label}/晩 に設定！`,
-    processMessageLine2: '魔法で自動加工（体力消費なし）。枠ごとの上限まで別枠仕入で加工されます。',
+    processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label} に設定！`,
+    processMessageLine2: '枠ごとの上限と倉庫空き容量の範囲で自動加工されます。',
   };
 }
 
@@ -5441,7 +5461,7 @@ export function createMidGameTestState(): GameState {
     },
     townMessage: 'テストプレイ（物語中盤）を読み込みました！メロウの森のボス戦・武器装備・自動加工・月末会議をお試しください！',
     processMessageLine1: 'Rank 1〜3の加工が解放済み！（Rank 4以降はボス撃破で解放）',
-    processMessageLine2: '閉店後の自動加工枠 2/5枠（登録済み：イシュワルド水・小麦粉）',
+    processMessageLine2: '自動加工 2/5枠（登録済み：イシュワルド水・小麦粉）',
   };
 }
 
