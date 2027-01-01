@@ -2232,6 +2232,7 @@ export function closeDayAndStartNextMorning(
   let totalSynthesized = state.totalSynthesized;
   let autoProcPurchaseCost = 0;
   const autoProcParts: string[] = [];
+  const autoProcMatParts: string[] = [];
   const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
   const pendingNewOutputIds = new Set<number>();
   const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
@@ -2268,6 +2269,7 @@ export function closeDayAndStartNextMorning(
     const matCost = attempts * costPerAttempt;
     gold -= matCost;
     autoProcPurchaseCost += matCost;
+    autoProcMatParts.push(`${def.name}×${consumed}`);
     let ok = 0;
     for (let k = 0; k < attempts; k++) {
       if (rng() * 100 < spec.successRate) ok += 1;
@@ -2396,8 +2398,9 @@ export function closeDayAndStartNextMorning(
     notes.push(`今朝の動物生産: ${lastMorningAnimalNote}`);
   }
   if (autoProcParts.length > 0 || autoProcPurchaseCost > 0) {
+    const matNote = autoProcMatParts.length > 0 ? `別枠専用原料: ${autoProcMatParts.join('・')} / ` : '';
     notes.push(
-      `閉店後自動加工: ${autoProcParts.length > 0 ? autoProcParts.join('・') : '加工失敗'}（専用原料仕入-${autoProcPurchaseCost.toLocaleString()}G）`
+      `閉店後自動加工: ${autoProcParts.length > 0 ? autoProcParts.join('・') : '加工失敗'}（${matNote}-${autoProcPurchaseCost.toLocaleString()}G・手元に残らず加工へ直行）`
     );
   }
 
@@ -2532,10 +2535,10 @@ export function closeDayAndStartNextMorning(
   }
   const regularRestockCost = autoRestockTotalCost - autoProcPurchaseCost;
   if (autoRestockTotalQty > 0) {
-    notes.push(`自動仕入れ: 計${autoRestockTotalQty}個(-${regularRestockCost.toLocaleString()}G)`);
+    notes.push(`通常自動仕入れ(棚): 計${autoRestockTotalQty}個(-${regularRestockCost.toLocaleString()}G)`);
   }
   if (stoppedEmptyNames.length > 0) {
-    notes.push(`自動仕入停止(在庫0): ${stoppedEmptyNames.slice(0, 3).join('・')}${stoppedEmptyNames.length > 3 ? 'ほか' : ''}`);
+    notes.push(`通常自動仕入停止(在庫0): ${stoppedEmptyNames.slice(0, 3).join('・')}${stoppedEmptyNames.length > 3 ? 'ほか' : ''}`);
   }
 
   // 9. Spec Calendar Events (1/11/21 Tournament, 10/20/30 Results, 25 Tax & Newspaper, 29 Lottery, 30 Monthly Award)
@@ -4094,7 +4097,7 @@ export function toggleAutoProcessItem(state: GameState, itemId: number): GameSta
     ...state,
     autoProcessItemIds: current,
     processMessageLine1: `「${def.name}」を閉店後自動加工に登録しました！`,
-    processMessageLine2: `毎晩閉店後に自動で加工します（${current.length} / ${maxSlots}枠）`,
+    processMessageLine2: `別枠で原料を専用仕入し、費用のみで加工します（${current.length} / ${maxSlots}枠・棚や倉庫には残りません）`,
   };
 }
 
@@ -4117,7 +4120,7 @@ export function setAutoProcessSlot(
       ...state,
       autoProcessItemIds: current,
       processMessageLine1: `枠${slotIndex + 1}から「${removedName}」を外しました`,
-      processMessageLine2: `毎晩閉店後に自動加工します（登録 ${current.length} / ${maxSlots}枠）`,
+      processMessageLine2: `毎晩閉店後に別枠の専用仕入で自動加工します（登録 ${current.length} / ${maxSlots}枠）`,
     };
   }
 
@@ -4131,7 +4134,7 @@ export function setAutoProcessSlot(
     return {
       ...state,
       processMessageLine1: `枠${slotIndex + 1}はすでに「${def.name} → ${outName}」が登録済みです`,
-      processMessageLine2: `毎晩閉店後に自動で加工します（登録 ${next.length} / ${maxSlots}枠）`,
+      processMessageLine2: `別枠で原料を専用仕入し加工します（登録 ${next.length} / ${maxSlots}枠）`,
     };
   }
 
@@ -4152,7 +4155,7 @@ export function setAutoProcessSlot(
     ...state,
     autoProcessItemIds: trimmed,
     processMessageLine1: `枠${targetSlot + 1}に「${def.name} → ${outName}」を自動加工登録！`,
-    processMessageLine2: `毎晩閉店後に自動で加工します（登録 ${trimmed.length} / ${maxSlots}枠）`,
+    processMessageLine2: `棚・倉庫とは別枠で原料を専用仕入し加工します（登録 ${trimmed.length} / ${maxSlots}枠）`,
   };
 }
 
@@ -4175,18 +4178,13 @@ export function getAutoProcessCount(state: GameState, itemId: number): AutoProce
   return normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]) ?? 10;
 }
 
-export function getAutoProcessRestockTarget(state: GameState, itemId: number): number {
-  const activeIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
-  if (!activeIds.includes(itemId)) return 0;
-  const def = SPEC_ITEM_MAP[itemId];
-  if (!def || def.processingOutputId === null || !SPEC_ITEM_MAP[def.processingOutputId]) return 0;
-  const lock = getProcessingLockStatus(state, itemId);
-  if (lock.locked) return 0;
-  const spec = getProcessSpec(def, state.tech, state);
-  if (spec.impossible || spec.requiredInput <= 0) return 0;
-  const count = getAutoProcessCount(state, itemId);
-  if (count === 'max') return 0;
-  return count * spec.requiredInput;
+/**
+ * Auto-processing buys its raw ingredients in a completely separate virtual pool
+ * (money deducted only; ingredients never enter shelves or warehouse), so it never
+ * adds to or overlaps with regular shelf auto-restock targets.
+ */
+export function getAutoProcessRestockTarget(_state: GameState, _itemId: number): number {
+  return 0;
 }
 
 export function setAutoProcessItemCount(
@@ -4196,7 +4194,7 @@ export function setAutoProcessItemCount(
 ): GameState {
   const def = SPEC_ITEM_MAP[itemId];
   const safeCount = normalizeAutoProcessCount(count) ?? 10;
-  const label = safeCount === 'max' ? '全部' : `${safeCount}回`;
+  const label = safeCount === 'max' ? '最大(20回)' : `${safeCount}回`;
   return {
     ...state,
     autoProcessItemCounts: {
@@ -4204,7 +4202,7 @@ export function setAutoProcessItemCount(
       [itemId]: safeCount,
     },
     processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label}/晩 に設定！`,
-    processMessageLine2: '閉店後に素材・HPの範囲内で指定回数まで加工します。',
+    processMessageLine2: '棚・倉庫とは別枠で原料を専用仕入し、費用のみかかって加工へ回されます。',
   };
 }
 
@@ -4215,7 +4213,7 @@ export function setAllAutoProcessCounts(
   const maxSlots = state.autoProcessSlots ?? 1;
   const activeIds = (state.autoProcessItemIds ?? []).slice(0, maxSlots);
   const safeCount = normalizeAutoProcessCount(count) ?? 10;
-  const label = safeCount === 'max' ? '全部' : `${safeCount}回`;
+  const label = safeCount === 'max' ? '最大(20回)' : `${safeCount}回`;
   const nextCounts = { ...(state.autoProcessItemCounts ?? {}) };
   for (const id of activeIds) {
     nextCounts[id] = safeCount;
@@ -4224,7 +4222,7 @@ export function setAllAutoProcessCounts(
     ...state,
     autoProcessItemCounts: nextCounts,
     processMessageLine1: `登録中の全${activeIds.length}商品の自動加工数を ${label}/晩 に一括設定！`,
-    processMessageLine2: '各枠ごとに個別の回数へ変更することもできます。',
+    processMessageLine2: '棚・倉庫の通常自動発注とは完全に別枠で専用仕入されます。',
   };
 }
 

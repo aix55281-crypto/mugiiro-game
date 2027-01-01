@@ -19,8 +19,7 @@ import {
   AUTO_PROCESS_COUNT_MIN,
   canFitProcessedOutput,
   getAutoProcessCount,
-  getAutoProcessRestockTarget,
-  getEffectiveItemAutoRestockLimit,
+  getDirectWholesaleUnitPrice,
   getExpandAutoProcessSlotsCost,
   getMaxFeasibleProcessCount,
   getOwnedProcessableItems,
@@ -823,11 +822,9 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
 
                       const slotLock = getProcessingLockStatus(state, def.id);
                       const slotSpec = getProcessSpec(def, state.tech, state);
-                      const slotStock = state.inventory[def.id] ?? 0;
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
                       const slotCount = getAutoProcessCount(state, def.id);
                       const slotCountLabel = formatAutoCountLabel(slotCount);
-                      const isLowStock = !slotSpec.impossible && slotStock < slotSpec.requiredInput;
 
                       return (
                         <div
@@ -996,18 +993,21 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                   })}
                 </div>
                 {selectedAutoDef && (() => {
-                  const autoTarget = getAutoProcessRestockTarget(state, selectedAutoDef.id);
-                  const regularLimit = getEffectiveItemAutoRestockLimit(state, selectedAutoDef.id);
-                  const effectiveOrder = Math.max(autoTarget, regularLimit);
-                  if (effectiveOrder <= 0 && selectedAutoCount !== 'max') return null;
+                  const slotSpec = getProcessSpec(selectedAutoDef, state.tech, state);
+                  if (slotSpec.impossible || slotSpec.requiredInput <= 0) return null;
+                  const unitMatCost = getDirectWholesaleUnitPrice(state, selectedAutoDef.id);
+                  const countForEst = selectedAutoCount === 'max' ? 20 : (selectedAutoCount ?? 10);
+                  const reqQty = countForEst * slotSpec.requiredInput;
+                  const totalEstCost = reqQty * unitMatCost;
+                  const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
+                  const maxByHp = Math.floor(Math.max(0, state.maxHp - 1) / (slotSpec.requiredInput * hpPerInput));
                   return (
-                    <div className="flex items-center justify-between gap-1 text-[10.5px] font-bold text-[#1e3a5f]/90 tabular-nums px-0.5 leading-tight">
+                    <div className="rounded-[5px] bg-[#e0f2fe]/80 border border-[#0284c7]/40 px-2 py-1 flex flex-col gap-0.5 text-[10.5px] font-bold text-[#075985] tabular-nums leading-tight">
                       <span className="truncate">
-                        {selectedAutoCount === 'max' && regularLimit <= 0
-                          ? '毎朝の自動発注: なし（「全部」は手持分を加工）'
-                          : regularLimit > autoTarget
-                            ? `毎朝の自動発注: ${effectiveOrder}個（自動発注の上限を優先）`
-                            : `毎朝の自動発注: ${effectiveOrder}個（自動加工分を確保）`}
+                        専用仕入(別枠): {selectedAutoCount === 'max' ? '最大20回' : `${countForEst}回`}×{slotSpec.requiredInput}個×{unitMatCost}G ＝ <strong>-{totalEstCost.toLocaleString()}G/晩</strong>
+                      </span>
+                      <span className="text-[10px] text-[#0c4a6e] truncate">
+                        棚・倉庫や通常自動発注とは別枠（手元に残らず加工へ直行{maxByHp < countForEst ? `／HP上限 約${maxByHp}回` : ''}）
                       </span>
                     </div>
                   );
@@ -1097,12 +1097,15 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
               </div>
 
               {/* 2. Candidate Picker Header */}
-              <div className="flex flex-col gap-1.5 shrink-0 border-b border-[#c9a374] pb-1.5">
+              <div className="flex flex-col gap-0.5 shrink-0 border-b border-[#c9a374] pb-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13.5px] font-black text-[#2c1509]">
+                  <span className="text-[13px] font-black text-[#2c1509]">
                     › 枠{safeSelectedAutoSlot + 1} に入れる商品を選択
                   </span>
                 </div>
+                <span className="text-[10px] font-bold text-[#075985]">
+                  ※棚・倉庫とは別枠で費用のみ発生し、手元に原料は残りません
+                </span>
               </div>
 
               {/* 3. Candidate List */}
@@ -1112,9 +1115,10 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                     <span>今すぐ加工できる所持品がありません。</span>
                   </div>
                 ) : (
-                  autoCandidates.map(({ def, targetDef, itemLock, itemSpec, itemStock }) => {
+                  autoCandidates.map(({ def, targetDef, itemLock, itemSpec }) => {
                     const registeredSlotIdx = autoIds.indexOf(def.id);
                     const isHere = registeredSlotIdx === safeSelectedAutoSlot;
+                    const unitMatCost = getDirectWholesaleUnitPrice(state, def.id);
                     return (
                       <button
                         key={def.id}
@@ -1150,7 +1154,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           </div>
                           <div className="flex items-center gap-2 text-[11px] font-bold text-[#6e4526] tabular-nums leading-tight">
                             <span>{RANK_LABELS[itemLock.rank]}</span>
-                            <span>在庫{itemStock}個</span>
+                            <span className="text-[#075985]">専用仕入{unitMatCost}G/個</span>
                             {!itemLock.locked && !itemSpec.impossible && (
                               <span className="text-[#166534]">成功{itemSpec.successRate}%</span>
                             )}
