@@ -15,10 +15,7 @@ import {
   ProcessBatchSize,
 } from '../game/gameData';
 import {
-  AUTO_PROCESS_COUNT_MAX,
-  AUTO_PROCESS_COUNT_MIN,
   canFitProcessedOutput,
-  getAutoProcessCount,
   getAutoProcessSlotCap,
   getDirectWholesaleUnitPrice,
   getExpandAutoProcessSlotsCost,
@@ -30,7 +27,7 @@ import {
 } from '../game/gameEngine';
 import { getProcessHpMultiplier } from '../game/monthlyGoals';
 import { playSfx } from '../game/sfx';
-import { SPEC_ITEM_MAP } from '../game/specCatalog';
+import { SPEC_ITEM_MAP, SPEC_ITEMS } from '../game/specCatalog';
 
 interface AlchemyPanelProps {
   state: GameState;
@@ -52,15 +49,6 @@ const BATCH_OPTIONS: Array<{ value: ProcessBatchSize; label: string }> = [
   { value: 10, label: '×10' },
   { value: 'max', label: '全部' },
 ];
-const AUTO_COUNT_OPTIONS: Array<{ value: AutoProcessCount; label: string; bulkLabel: string }> = [
-  { value: 30, label: '30', bulkLabel: '30回' },
-  { value: 50, label: '50', bulkLabel: '50回' },
-  { value: 100, label: '100', bulkLabel: '100回' },
-  { value: 200, label: '200', bulkLabel: '200回' },
-  { value: 'max', label: '全', bulkLabel: '全部' },
-];
-const formatAutoCountLabel = (count: AutoProcessCount): string =>
-  count === 'max' ? '全部' : `${count}回`;
 
 export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   state,
@@ -70,12 +58,10 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   onConfirmProcess,
   onToggleAutoProcess,
   onSetAutoProcessSlot,
-  onSetAutoProcessCount,
-  onSetAllAutoProcessCounts,
 }) => {
   const [activeTab, setActiveTab] = useState<'manual' | 'auto'>('manual');
   const [selectedAutoSlot, setSelectedAutoSlot] = useState<number>(0);
-  const [customCountText, setCustomCountText] = useState<string>('');
+  const [autoSort, setAutoSort] = useState<'profit' | 'price' | 'rate'>('profit');
   const [page, setPage] = useState(0);
 
   const ownedProcessable = getOwnedProcessableItems(state);
@@ -149,18 +135,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const autoIds = (state.autoProcessItemIds ?? []).slice(0, autoSlots);
   const isSelectedAuto = selectedItem ? autoIds.includes(selectedItem.id) : false;
   const safeSelectedAutoSlot = Math.min(Math.max(0, selectedAutoSlot), Math.max(0, autoSlots - 1));
+  const selectedSlotCap = getAutoProcessSlotCap(state, safeSelectedAutoSlot);
   const nextExpandCost = getExpandAutoProcessSlotsCost(autoSlots);
-  const currentAutoSlotItemId = safeSelectedAutoSlot < autoSlots ? autoIds[safeSelectedAutoSlot] : undefined;
-  const currentAutoSlotCount =
-    currentAutoSlotItemId !== undefined ? getAutoProcessCount(state, currentAutoSlotItemId) : null;
-
-  useEffect(() => {
-    if (currentAutoSlotCount === null || currentAutoSlotCount === 'max') {
-      setCustomCountText('');
-    } else {
-      setCustomCountText(String(currentAutoSlotCount));
-    }
-  }, [currentAutoSlotItemId, currentAutoSlotCount]);
 
   const lockBadgeFor = (reason: 'none' | 'boss' | 'tech' | 'sold' | 'impossible') => {
     if (reason === 'boss') return 'ボス';
@@ -169,26 +145,42 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
     return '';
   };
 
-  // Candidates for the dedicated Auto-Processing Shelf page (sorted: unlocked & ready first; excludes already-registered items)
+  // Candidates for the dedicated Auto-Processing Shelf page:
+  // union of discovered items, inventory keys, and sold items (>0), even at 0 warehouse stock!
   const autoCandidates = useMemo(() => {
     const alreadySet = new Set(autoIds);
-    const entries = ownedProcessable
-      .filter((def) => !alreadySet.has(def.id))
+    const knownIds = new Set<number>();
+    for (const id of state.discoveredItemIds ?? []) knownIds.add(id);
+    for (const idStr of Object.keys(state.inventory)) knownIds.add(Number(idStr));
+    for (const [idStr, sold] of Object.entries(state.soldCounts ?? {})) {
+      if ((sold ?? 0) > 0) knownIds.add(Number(idStr));
+    }
+
+    const entries = SPEC_ITEMS.filter(
+      (def) =>
+        knownIds.has(def.id) &&
+        def.processingOutputId !== null &&
+        !!SPEC_ITEM_MAP[def.processingOutputId] &&
+        !alreadySet.has(def.id)
+    )
       .map((def) => {
         const itemLock = getProcessingLockStatus(state, def.id);
         const itemSpec = getProcessSpec(def, state.tech, state);
-        const itemStock = state.inventory[def.id] ?? 0;
-        const targetDef = def.processingOutputId !== null ? SPEC_ITEM_MAP[def.processingOutputId] : null;
-        const canRun = !itemLock.locked && !itemSpec.impossible && itemStock >= itemSpec.requiredInput;
-        return { def, targetDef, itemLock, itemSpec, itemStock, canRun };
-      });
+        const targetDef = SPEC_ITEM_MAP[def.processingOutputId!]!;
+        const unitMatCost = getDirectWholesaleUnitPrice(state, def.id);
+        const nightCost = selectedSlotCap * itemSpec.requiredInput * unitMatCost;
+        const unitGain = targetDef.price - itemSpec.requiredInput * unitMatCost;
+        return { def, targetDef, itemLock, itemSpec, unitMatCost, nightCost, unitGain };
+      })
+      .filter((e) => !e.itemLock.locked && !e.itemSpec.impossible);
+
     entries.sort((a, b) => {
-      if (a.canRun !== b.canRun) return a.canRun ? -1 : 1;
-      if (a.itemLock.locked !== b.itemLock.locked) return a.itemLock.locked ? 1 : -1;
-      return b.itemStock - a.itemStock;
+      if (autoSort === 'price') return b.targetDef.price - a.targetDef.price || b.unitGain - a.unitGain;
+      if (autoSort === 'rate') return b.itemSpec.successRate - a.itemSpec.successRate || b.unitGain - a.unitGain;
+      return b.unitGain - a.unitGain || b.targetDef.price - a.targetDef.price;
     });
-    return entries.filter((e) => !e.itemLock.locked && !e.itemSpec.impossible);
-  }, [ownedProcessable, state, autoIds]);
+    return entries;
+  }, [state, autoIds, selectedSlotCap, autoSort]);
 
   const handleAssignAutoItem = (itemId: number) => {
     onSetAutoProcessSlot(safeSelectedAutoSlot, itemId);
@@ -225,9 +217,11 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
           <span className="px-2.5 py-0.5 rounded-full bg-[#1a2c4a] border border-[#60a5fa]/70 text-[#dbeafe] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
             技術 {state.tech}
           </span>
-          <span className="px-2.5 py-0.5 rounded-full bg-[#163d28] border border-[#4ade80]/70 text-[#dcfce7] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
-            HP {state.hp}/{state.maxHp}
-          </span>
+          {activeTab === 'manual' && (
+            <span className="px-2.5 py-0.5 rounded-full bg-[#163d28] border border-[#4ade80]/70 text-[#dcfce7] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
+              HP {state.hp}/{state.maxHp}
+            </span>
+          )}
           {activeTab === 'manual' && (
             <div className="flex items-center gap-1 ml-1" aria-label="一度の加工数">
               {BATCH_OPTIONS.map((opt) => (
@@ -750,26 +744,24 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
             )}
           </>
         ) : (() => {
-          const selectedAutoItemId =
-            safeSelectedAutoSlot < autoSlots ? autoIds[safeSelectedAutoSlot] : undefined;
-          const selectedAutoDef =
-            selectedAutoItemId !== undefined ? SPEC_ITEM_MAP[selectedAutoItemId] : null;
-          const selectedAutoTargetDef =
-            selectedAutoDef && selectedAutoDef.processingOutputId !== null
-              ? SPEC_ITEM_MAP[selectedAutoDef.processingOutputId]
-              : null;
-          const selectedAutoCount =
-            selectedAutoDef !== null ? getAutoProcessCount(state, selectedAutoDef.id) : null;
+          const totalNightCost = autoIds.reduce((sum, id, idx) => {
+            const d = SPEC_ITEM_MAP[id];
+            if (!d || d.processingOutputId === null || !SPEC_ITEM_MAP[d.processingOutputId]) return sum;
+            const lk = getProcessingLockStatus(state, id);
+            const sp = getProcessSpec(d, state.tech, state);
+            if (lk.locked || sp.impossible || sp.requiredInput <= 0) return sum;
+            return sum + getAutoProcessSlotCap(state, idx) * sp.requiredInput * getDirectWholesaleUnitPrice(state, id);
+          }, 0);
 
           return (
-          /* PAGE 2: DEDICATED AUTO-PROCESSING SHELF PAGE */
-          <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,58fr)_minmax(0,42fr)] gap-2.5 overflow-hidden">
-            {/* LEFT PANE: Spacious 5-Tier Wooden Display Shelf (2-line plaques, zero crowding!) */}
-            <div className="flex flex-col gap-1.5 min-h-0 min-w-0 overflow-hidden">
+          /* PAGE 2: CLEAN 50/50 AUTOMATIC PROCESSING SHELF PAGE */
+          <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,50fr)_minmax(0,50fr)] gap-2.5 overflow-hidden">
+            {/* LEFT COLUMN: 5-Tier Wooden Auto-Processing Shelf */}
+            <div className="flex flex-col min-h-0 min-w-0 overflow-hidden">
               <div className="wood-shelf-cabinet flex-1 min-h-0 flex flex-col">
                 <div className="wood-shelf-body is-single-col flex-1 min-h-0">
                   <div
-                    className="grid grid-cols-1 grid-rows-5 h-full p-[5px] gap-y-[5px]"
+                    className="grid grid-cols-1 grid-rows-5 h-full p-[6px] gap-y-[6px]"
                     role="listbox"
                     aria-label="閉店後の自動加工棚"
                   >
@@ -780,17 +772,21 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const def = itemId !== undefined ? SPEC_ITEM_MAP[itemId] : null;
                       const targetDef =
                         def && def.processingOutputId !== null ? SPEC_ITEM_MAP[def.processingOutputId] : null;
+                      const slotCap = getAutoProcessSlotCap(state, slotIdx);
 
                       if (!isUnlockedSlot) {
                         const isNextExpand = slotIdx === autoSlots;
                         return (
                           <div
                             key={slotIdx}
-                            className="wood-shelf-slot is-locked w-full h-full px-3 flex items-center justify-center text-[13.5px] font-extrabold text-amber-100/85"
+                            className="wood-shelf-slot is-locked w-full h-full px-3 flex items-center justify-center gap-1.5 text-[13px] font-extrabold text-amber-100/85"
                           >
-                            <span className="px-3 py-1 rounded bg-[#231005]/80 border border-[#754723]/70">
-                              鍵 枠{slotIdx + 1}（大工で増設
-                              {isNextExpand ? `：${nextExpandCost.toLocaleString()}G` : ''}）
+                            <span className="px-3 py-1.5 rounded-[6px] bg-[#231005]/80 border border-[#754723]/70 inline-flex items-center gap-1.5 whitespace-nowrap">
+                              <RpgIcon name="lock" className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                枠{slotIdx + 1}
+                                {isNextExpand ? `（大工：${nextExpandCost.toLocaleString()}G）` : ''}
+                              </span>
                             </span>
                           </div>
                         );
@@ -807,15 +803,26 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               playSfx('cursor', state.soundEnabled);
                               setSelectedAutoSlot(slotIdx);
                             }}
-                            className={`wood-shelf-slot is-empty w-full h-full px-3 flex items-center justify-center gap-2 cursor-pointer ${
+                            className={`wood-shelf-slot is-empty w-full h-full px-3 flex items-center justify-between gap-2 cursor-pointer ${
                               isSelectedSlot ? 'is-selected' : ''
                             }`}
                           >
-                            <span className="px-2 py-0.5 rounded bg-[#1e3a5f] border border-[#fde047]/60 text-[#fef08a] text-[12px] font-black shrink-0">
-                              枠{slotIdx + 1}
-                            </span>
-                            <span className="px-3 py-1 rounded bg-[#2a1306]/75 border border-amber-200/40 text-amber-100 text-[13px] font-extrabold">
-                              {isSelectedSlot ? '› ' : '＋ '}未登録（右の一覧から選択）
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-[#1e3a5f] border border-[#fde047]/60 text-[#fef08a] text-[12px] font-black shrink-0 leading-none">
+                                枠{slotIdx + 1}
+                              </span>
+                              <span className="text-[13.5px] font-extrabold text-amber-100 whitespace-nowrap tabular-nums">
+                                空枠（{slotCap}個/晩）
+                              </span>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-black whitespace-nowrap shrink-0 ${
+                                isSelectedSlot
+                                  ? 'bg-[#fde047] text-[#2c1509]'
+                                  : 'bg-[#2a1306]/70 border border-amber-200/35 text-amber-100/85'
+                              }`}
+                            >
+                              右から選択
                             </span>
                           </button>
                         );
@@ -824,8 +831,12 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotLock = getProcessingLockStatus(state, def.id);
                       const slotSpec = getProcessSpec(def, state.tech, state);
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
-                      const slotCap = getAutoProcessSlotCap(state, slotIdx);
-                      const slotCountLabel = `${slotCap}個`;
+                      const slotUnitMatCost = getDirectWholesaleUnitPrice(state, def.id);
+                      const slotNightCost =
+                        slotSpec.impossible || slotSpec.requiredInput <= 0
+                          ? 0
+                          : slotCap * slotSpec.requiredInput * slotUnitMatCost;
+                      const isRevealed = synthesizedSet.has(targetDef.id);
 
                       return (
                         <div
@@ -848,69 +859,68 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             isSelectedSlot ? 'is-selected' : ''
                           }`}
                         >
-                          {/* Display Sprite Pair */}
+                          {/* Material -> Output Sprite Pair */}
                           <div className="flex items-center gap-1 shrink-0">
-                            <div className="relative w-[36px] h-[36px] flex items-center justify-center">
+                            <div className="w-[32px] h-[32px] rounded-[5px] bg-[#2a1408]/65 border border-[#8f5b2e]/70 flex items-center justify-center shrink-0">
                               <img
                                 src={def.icon}
                                 alt={def.name}
-                                className="item-pixel w-[34px] h-[34px] object-contain shelf-item-shadow select-none"
+                                className="item-pixel w-[28px] h-[28px] object-contain shelf-item-shadow select-none"
                                 draggable={false}
                               />
                             </div>
-                            <span className="text-[#fde047] font-black text-[12px] leading-none drop-shadow">
+                            <span className="text-[#fde047] font-black text-[11px] leading-none drop-shadow">
                               →
                             </span>
-                            <div className="relative w-[36px] h-[36px] flex items-center justify-center">
-                              {synthesizedSet.has(targetDef.id) ? (
+                            <div className="w-[36px] h-[36px] rounded-[6px] bg-[#fffaf0]/90 border border-[#c69a58] flex items-center justify-center shrink-0 shadow-inner">
+                              {isRevealed ? (
                                 <img
                                   src={targetDef.icon}
                                   alt={targetDef.name}
-                                  className="item-pixel w-[34px] h-[34px] object-contain shelf-item-shadow select-none"
+                                  className="item-pixel w-[30px] h-[30px] object-contain shelf-item-shadow select-none"
                                   draggable={false}
                                 />
                               ) : (
-                                <div className="w-[34px] h-[34px] rounded-[6px] border border-[#d97706] bg-[#2c1509] text-[#fde68a] text-[18px] font-black flex items-center justify-center select-none shadow">
+                                <span className="text-[#6e4526] text-[16px] font-black select-none">
                                   ？
-                                </div>
+                                </span>
                               )}
                             </div>
                           </div>
 
-                          {/* Clean 2-Row Wooden Plaque (fits every slot height comfortably!) */}
-                          <div className="wood-price-tag flex-1 min-w-0 h-[90%] px-2.5 py-1 flex flex-col justify-center gap-1 overflow-hidden">
-                            {/* Row 1: Slot + Material Name + Count Badge */}
+                          {/* Clean 2-Row Wooden Plaque */}
+                          <div className="wood-price-tag flex-1 min-w-0 h-[88%] px-2.5 py-1 flex flex-col justify-center gap-1 overflow-hidden">
+                            {/* Row 1: Slot badge + Output Name + Qty/Night pill */}
                             <div className="flex items-center justify-between gap-1.5 min-w-0 leading-none">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0">
                                   枠{slotIdx + 1}
                                 </span>
-                                <span className="text-[11.5px] font-bold text-[#6e4526] leading-none truncate">
-                                  {def.name}
+                                <span className="text-[15.5px] font-black text-[#14532d] leading-tight truncate min-w-0">
+                                  {isRevealed ? targetDef.name : '？？？'}
                                 </span>
                               </div>
-                              <span className="px-2 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[11px] font-black leading-none shrink-0 tabular-nums whitespace-nowrap">
-                                {slotCountLabel}/晩
+                              <span className="px-2 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0 tabular-nums whitespace-nowrap">
+                                {slotCap}個/晩
                               </span>
                             </div>
 
-                            {/* Row 2: Output Name + Compact Stock & Success Rate */}
+                            {/* Row 2: Material Name + Cost / Stock / Rate */}
                             <div className="flex items-center justify-between gap-1.5 min-w-0 leading-none">
-                              <span className="text-[16px] font-black text-[#14532d] leading-tight truncate min-w-0">
-                                ↳ {synthesizedSet.has(targetDef.id) ? targetDef.name : '？？？'}
+                              <span className="text-[11px] font-bold text-[#6e4526] leading-none truncate min-w-0">
+                                ← {def.name}
                               </span>
                               <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums shrink-0 whitespace-nowrap">
-                                <span
-                                  className="px-1 py-[1px] rounded bg-[#e0f2fe] border border-[#0284c7]/50 text-[#075985] text-[10px] font-black"
-                                  title="商品棚・倉庫の在庫とは別枠で原料を自動仕入し、費用のみかかります"
-                                >
-                                  専用仕入
-                                </span>
-                                <span className="text-[#6e4526]">
-                                  完{synthesizedSet.has(targetDef.id) ? slotOutStock : '?'}
+                                {slotNightCost > 0 && (
+                                  <span className="text-[#92400e] font-extrabold">
+                                    -{slotNightCost.toLocaleString()}G
+                                  </span>
+                                )}
+                                <span className="text-[#5a3316]">
+                                  在庫{isRevealed ? formatCompactCount(slotOutStock) : '?'}
                                 </span>
                                 {slotLock.locked ? (
-                                  <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black">
+                                  <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none">
                                     ロック
                                   </span>
                                 ) : (
@@ -929,7 +939,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               e.stopPropagation();
                               onSetAutoProcessSlot(slotIdx, null);
                             }}
-                            className="h-[34px] px-2 rounded-[7px] border-2 border-[#4a2410] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#991b1b] text-[12px] font-black cursor-pointer shrink-0 shadow-sm whitespace-nowrap"
+                            className="h-[34px] px-2.5 rounded-[7px] border-2 border-[#4a2410] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#991b1b] text-[12px] font-black cursor-pointer shrink-0 shadow-sm whitespace-nowrap"
                           >
                             外す
                           </button>
@@ -941,135 +951,159 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
               </div>
             </div>
 
-            {/* RIGHT PANE: Selected Slot Cap Summary + Candidate Picker */}
+            {/* RIGHT COLUMN: Clean Candidate Catalog */}
             <div className="parchment-box rounded-[10px] border-[2.5px] border-[#6b3b19] p-2.5 flex flex-col gap-2 min-h-0 min-w-0 overflow-hidden shadow-md">
-              {/* Compact Magic Cap Summary (no manual count settings; upgraded per-slot at carpenter!) */}
-              {(() => {
-                const slotCap = getAutoProcessSlotCap(state, safeSelectedAutoSlot);
-                const slotSpec = selectedAutoDef ? getProcessSpec(selectedAutoDef, state.tech, state) : null;
-                const unitMatCost = selectedAutoDef ? getDirectWholesaleUnitPrice(state, selectedAutoDef.id) : 0;
-                const estCost =
-                  slotSpec && !slotSpec.impossible && slotSpec.requiredInput > 0
-                    ? slotCap * slotSpec.requiredInput * unitMatCost
-                    : 0;
-                return (
-                  <div className="rounded-[8px] bg-[#eef5ff] border-2 border-[#1e3a5f]/40 px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0 text-[11.5px] font-bold text-[#1e3a5f] tabular-nums">
-                    <span className="truncate">
-                      {selectedAutoDef && selectedAutoTargetDef
-                        ? `枠${safeSelectedAutoSlot + 1}「${selectedAutoDef.name}」: ${slotCap}個/晩`
-                        : `枠${safeSelectedAutoSlot + 1}（未登録）: ${slotCap}個/晩`}
-                    </span>
-                    <span className="text-[10.5px] text-[#075985] whitespace-nowrap shrink-0">
-                      {estCost > 0 ? `-${estCost.toLocaleString()}G/晩` : '大工で増築'}
-                    </span>
-                  </div>
-                );
-              })()}
-
-              {/* 2. Candidate Picker Header */}
-              <div className="flex flex-col gap-0.5 shrink-0 border-b border-[#c9a374] pb-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-black text-[#2c1509]">
-                    › 枠{safeSelectedAutoSlot + 1} に入れる商品を選択
+              {/* Compact Header Row: Target Slot + Sort Pills */}
+              <div className="flex items-center justify-between gap-2 shrink-0 border-b-2 border-[#c9a374] pb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[14px] font-black text-[#2c1509] whitespace-nowrap">
+                    枠{safeSelectedAutoSlot + 1} に登録
+                  </span>
+                  <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none tabular-nums whitespace-nowrap shrink-0">
+                    {selectedSlotCap}個/晩
                   </span>
                 </div>
-                <span className="text-[10px] font-bold text-[#075985]">
-                  ※棚・倉庫とは別枠で費用のみ発生し、手元に原料は残りません
-                </span>
+                <div className="flex items-center gap-1 shrink-0" role="group" aria-label="並び替え">
+                  {(
+                    [
+                      { id: 'profit', label: '利益' },
+                      { id: 'price', label: '高単価' },
+                      { id: 'rate', label: '成功率' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        playSfx('tab', state.soundEnabled);
+                        setAutoSort(opt.id);
+                      }}
+                      className={`px-2 py-0.5 rounded-[5px] border text-[11px] font-black leading-tight cursor-pointer whitespace-nowrap transition-all ${
+                        autoSort === opt.id
+                          ? 'bg-[#5c3018] border-[#3b1c0a] text-[#fde68a]'
+                          : 'bg-[#fffaf0] border-[#c69a58] text-[#5a3316] hover:bg-[#f4e4c7]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* 3. Candidate List */}
+              {/* Scrollable Candidate List */}
               <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 pr-0.5">
                 {autoCandidates.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center text-[13px] font-bold text-[#6e4526] gap-1 p-3">
-                    <span>今すぐ加工できる所持品がありません。</span>
+                  <div className="flex-1 flex items-center justify-center text-center text-[13.5px] font-bold text-[#6e4526] p-3">
+                    登録できる未設定の商品がありません
                   </div>
                 ) : (
-                  autoCandidates.map(({ def, targetDef, itemLock, itemSpec }) => {
-                    const registeredSlotIdx = autoIds.indexOf(def.id);
-                    const isHere = registeredSlotIdx === safeSelectedAutoSlot;
-                    const unitMatCost = getDirectWholesaleUnitPrice(state, def.id);
+                  autoCandidates.map(({ def, targetDef, itemLock, itemSpec, nightCost }) => {
+                    const isRevealed = synthesizedSet.has(targetDef.id);
                     return (
                       <button
                         key={def.id}
                         type="button"
-                        onClick={() => handleAssignAutoItem(def.id)}
-                        className={`parchment-row-btn rounded-[8px] px-2 py-1.5 flex items-center gap-2 text-left cursor-pointer shrink-0 transition-all ${
-                          isHere
-                            ? 'bg-gradient-to-b from-[#dbeafe] to-[#bfdbfe] border-[#1d4ed8] ring-1 ring-[#1d4ed8]'
-                            : itemLock.locked
-                              ? 'opacity-75'
-                              : ''
-                        }`}
+                        onClick={() => {
+                          playSfx('cursor', state.soundEnabled);
+                          handleAssignAutoItem(def.id);
+                        }}
+                        className="parchment-row-btn rounded-[8px] px-2.5 py-2 flex items-center gap-2.5 text-left cursor-pointer shrink-0 transition-all hover:brightness-[1.03]"
                       >
-                        <img
-                          src={def.icon}
-                          alt=""
-                          className="item-pixel w-9 h-9 object-contain shrink-0 rounded bg-[#efe0c0]/70 p-0.5"
-                          draggable={false}
-                        />
-                        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                          <div className="flex items-center gap-1 min-w-0">
-                            {itemLock.locked && (
-                              <span className="text-[11.5px] leading-none shrink-0" title={itemLock.message}>
-                                {lockBadgeFor(itemLock.reason)}
-                              </span>
-                            )}
-                            <span className="text-[11.5px] font-bold text-[#6e4526] leading-tight truncate">
-                              {def.name}
+                        {/* Output icon (40x40) with small material icon badge (18x18) */}
+                        <div className="relative w-[40px] h-[40px] rounded-[7px] bg-[#fffaf0] border border-[#c69a58] flex items-center justify-center shrink-0 shadow-inner">
+                          {isRevealed ? (
+                            <img
+                              src={targetDef.icon}
+                              alt={targetDef.name}
+                              className="item-pixel w-[32px] h-[32px] object-contain select-none"
+                              draggable={false}
+                            />
+                          ) : (
+                            <span className="text-[#6e4526] text-[16px] font-black select-none">
+                              ？
                             </span>
-                          </div>
-                          <div className="text-[15px] font-black text-[#14532d] leading-tight truncate">
-                            ↳ {targetDef && synthesizedSet.has(targetDef.id) ? targetDef.name : targetDef ? '？？？' : '—'}
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] font-bold text-[#6e4526] tabular-nums leading-tight">
-                            <span>{RANK_LABELS[itemLock.rank]}</span>
-                            <span className="text-[#075985]">専用仕入{unitMatCost}G/個</span>
-                            {!itemLock.locked && !itemSpec.impossible && (
-                              <span className="text-[#166534]">成功{itemSpec.successRate}%</span>
-                            )}
+                          )}
+                          <div className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-[4px] bg-[#f4e4c7] border border-[#7c4d28] flex items-center justify-center shadow-sm">
+                            <img
+                              src={def.icon}
+                              alt=""
+                              className="item-pixel w-[14px] h-[14px] object-contain select-none"
+                              draggable={false}
+                            />
                           </div>
                         </div>
-                        <span
-                          className={`px-2 py-1 rounded-[6px] text-[11px] font-black shrink-0 whitespace-nowrap leading-none ${
-                            registeredSlotIdx >= 0
-                              ? 'bg-[#1e3a5f] text-[#fef08a]'
-                              : 'bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border border-[#4a2410] text-[#2c1509]'
-                          }`}
-                        >
-                          {registeredSlotIdx >= 0
-                            ? `自動${registeredSlotIdx + 1}`
-                            : `＋ 枠${safeSelectedAutoSlot + 1}`}
+
+                        {/* Center Details */}
+                        <div className="flex-1 min-w-0 flex flex-col gap-0.5 leading-tight">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[14.5px] font-black text-[#14532d] truncate min-w-0">
+                              {isRevealed ? targetDef.name : '？？？'}
+                            </span>
+                            <span className="px-1.5 py-[1px] rounded bg-[#4a2410] text-[#fde68a] text-[9.5px] font-black leading-none shrink-0">
+                              R{itemLock.rank}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10.5px] font-bold text-[#6e4526] tabular-nums leading-none flex-wrap">
+                            <span className="truncate max-w-[100px]">← {def.name}</span>
+                            <span className="text-[#92400e] font-extrabold whitespace-nowrap">
+                              -{nightCost.toLocaleString()}G/晩
+                            </span>
+                            <span className="text-[#5a3316] whitespace-nowrap">
+                              売値{targetDef.price.toLocaleString()}G
+                            </span>
+                            <span className="text-[#166534] font-black whitespace-nowrap">
+                              {itemSpec.successRate}%
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Crisp Gold Register Button */}
+                        <span className="px-2.5 py-1.5 rounded-[6px] bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border border-[#4a2410] text-[#2c1509] text-[12px] font-black shrink-0 whitespace-nowrap leading-none shadow-sm">
+                          登録
                         </span>
                       </button>
                     );
                   })
                 )}
               </div>
+
+              {/* Compact Bottom Total Strip */}
+              {autoIds.length > 0 && (
+                <div className="shrink-0 rounded-[7px] bg-[#f4e4c7] border border-[#b8925c] px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px] font-black tabular-nums leading-none">
+                  <span className="text-[#5a3316] whitespace-nowrap">
+                    登録 {autoIds.length}/{autoSlots}枠
+                  </span>
+                  <span className="text-[#92400e] whitespace-nowrap">
+                    毎晩の原料費合計: -{totalNightCost.toLocaleString()}G
+                  </span>
+                </div>
+              )}
             </div>
           </div>
           );
         })()}
 
-        {/* Bottom Row: Tico Portrait + Speech Prompt (shared by both pages) */}
-        <div className="grid grid-cols-[64px_1fr] gap-2 items-stretch shrink-0">
-          <div className="pixel-frame overflow-hidden bg-[#5d334c] rounded-[6px] aspect-square">
-            <img
-              src={ASSET_PATHS.mugiPortrait}
-              alt="ティコの表情"
-              className="pixel-art w-full h-full object-cover block select-none"
-              draggable={false}
-            />
-          </div>
+        {/* Bottom Row: Tico Portrait + Speech Prompt (manual tab only for clean, spacious auto tab) */}
+        {activeTab === 'manual' && (
+          <div className="grid grid-cols-[64px_1fr] gap-2 items-stretch shrink-0">
+            <div className="pixel-frame overflow-hidden bg-[#5d334c] rounded-[6px] aspect-square">
+              <img
+                src={ASSET_PATHS.mugiPortrait}
+                alt="ティコの表情"
+                className="pixel-art w-full h-full object-cover block select-none"
+                draggable={false}
+              />
+            </div>
 
-          <div
-            className="parchment-box rounded-[6px] px-3 py-1.5 flex flex-col justify-center text-[15px] font-bold leading-[1.35] text-[#2c1509]"
-            data-testid="alchemy-message"
-          >
-            <div className="truncate">{state.processMessageLine1}</div>
-            <div className="truncate text-[13.5px] text-[#5a3316]">{state.processMessageLine2}</div>
+            <div
+              className="parchment-box rounded-[6px] px-3 py-1.5 flex flex-col justify-center text-[15px] font-bold leading-[1.35] text-[#2c1509]"
+              data-testid="alchemy-message"
+            >
+              <div className="truncate">{state.processMessageLine1}</div>
+              <div className="truncate text-[13.5px] text-[#5a3316]">{state.processMessageLine2}</div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </section>
   );

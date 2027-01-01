@@ -4228,7 +4228,7 @@ export function toggleAutoProcessItem(state: GameState, itemId: number): GameSta
     ...state,
     autoProcessItemIds: current,
     processMessageLine1: `「${def.name}」を閉店後自動加工に登録しました！`,
-    processMessageLine2: `別枠で原料を専用仕入し、費用のみで加工します（${current.length} / ${maxSlots}枠・棚や倉庫には残りません）`,
+    processMessageLine2: `登録 ${current.length} / ${maxSlots}枠`,
   };
 }
 
@@ -4251,7 +4251,7 @@ export function setAutoProcessSlot(
       ...state,
       autoProcessItemIds: current,
       processMessageLine1: `枠${slotIndex + 1}から「${removedName}」を外しました`,
-      processMessageLine2: `毎晩閉店後に別枠の専用仕入で自動加工します（登録 ${current.length} / ${maxSlots}枠）`,
+      processMessageLine2: `登録 ${current.length} / ${maxSlots}枠`,
     };
   }
 
@@ -4265,7 +4265,7 @@ export function setAutoProcessSlot(
     return {
       ...state,
       processMessageLine1: `枠${slotIndex + 1}はすでに「${def.name} → ${outName}」が登録済みです`,
-      processMessageLine2: `別枠で原料を専用仕入し加工します（登録 ${next.length} / ${maxSlots}枠）`,
+      processMessageLine2: `登録 ${next.length} / ${maxSlots}枠`,
     };
   }
 
@@ -4285,8 +4285,8 @@ export function setAutoProcessSlot(
   return {
     ...state,
     autoProcessItemIds: trimmed,
-    processMessageLine1: `枠${targetSlot + 1}に「${def.name} → ${outName}」を自動加工登録！`,
-    processMessageLine2: `棚・倉庫とは別枠で原料を専用仕入し加工します（登録 ${trimmed.length} / ${maxSlots}枠）`,
+    processMessageLine1: `枠${targetSlot + 1}に「${def.name} → ${outName}」を登録しました`,
+    processMessageLine2: `登録 ${trimmed.length} / ${maxSlots}枠`,
   };
 }
 
