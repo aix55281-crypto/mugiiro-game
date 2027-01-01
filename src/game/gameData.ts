@@ -288,6 +288,7 @@ export interface GameState {
   monthlyPolicy: MonthlyPolicyId;
   todayPurchaseCost: number;
   todayItemSales: Record<number, { qty: number; gold: number }>;
+  itemDailySalesHistory?: Record<number, number[]>;
   monthlySalesGold: number;
   monthlyMaintenanceCost: number;
   monthlyPurchaseCost: number;

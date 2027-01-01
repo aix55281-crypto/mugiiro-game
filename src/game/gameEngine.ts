@@ -784,6 +784,44 @@ export function isAutoRestockUnlockedBySales(state: GameState, itemId: number): 
   return (state.soldCounts[itemId] ?? 0) >= AUTO_RESTOCK_UNLOCK_SOLD;
 }
 
+/**
+ * Automatically computes an item's average daily units sold:
+ * 1) Prefers recorded per-item daily sales history (up to last 30 days on shelf/sold),
+ *    including today's live sales once any sell today.
+ * 2) Falls back to current month sales / monthlyDaysCount for older saves.
+ * 3) Falls back to cumulative sold / elapsed days if no monthly breakdown exists.
+ */
+export function getItemDailyAverageSales(state: GameState, itemId: number): number | null {
+  const todayQty = state.todayItemSales?.[itemId]?.qty ?? 0;
+  const hist = state.itemDailySalesHistory?.[itemId];
+  if (Array.isArray(hist) && hist.length > 0) {
+    const samples = todayQty > 0 ? [...hist, todayQty].slice(-30) : hist.slice(-30);
+    const sum = samples.reduce((acc, n) => acc + Math.max(0, n), 0);
+    return samples.length > 0 ? sum / samples.length : null;
+  }
+  const monthlyQty = state.monthlyItemSales?.[itemId]?.qty ?? 0;
+  const monthlyDays = state.monthlyDaysCount ?? 0;
+  if (monthlyQty > 0 && monthlyDays > 0) {
+    return monthlyQty / monthlyDays;
+  }
+  const totalSold = state.soldCounts[itemId] ?? 0;
+  if (totalSold > 0) {
+    const totalDaysElapsed = Math.max(
+      1,
+      (state.year - 1) * 360 + (state.month - 1) * 30 + state.day - 1 + (todayQty > 0 ? 1 : 0)
+    );
+    return totalSold / totalDaysElapsed;
+  }
+  if (todayQty > 0) return todayQty;
+  return null;
+}
+
+export function formatDailyAvgSales(avg: number | null): string {
+  if (avg === null || !Number.isFinite(avg)) return '—';
+  const rounded = Math.round(avg * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 export function canItemAutoRestock(state: GameState, itemId: number): boolean {
   if (itemId === NEWSPAPER_ITEM_ID) return false;
   return Boolean(getMarketEntryForItem(state, itemId)) || isAutoRestockUnlockedBySales(state, itemId);
@@ -2602,6 +2640,24 @@ export function closeDayAndStartNextMorning(
     totalSynthesized,
     todayPurchaseCost: autoRestockTotalCost,
     todayItemSales: {},
+    itemDailySalesHistory: (() => {
+      const nextHist: Record<number, number[]> = { ...(state.itemDailySalesHistory ?? {}) };
+      const trackedIds = new Set<number>();
+      for (let i = 0; i < state.shelfCount; i++) {
+        const sid = state.shelfSlots[i];
+        if (sid !== null && sid !== undefined) trackedIds.add(sid);
+      }
+      for (const k of Object.keys(state.todayItemSales ?? {})) {
+        const id = Number(k);
+        if (Number.isInteger(id) && id > 0) trackedIds.add(id);
+      }
+      for (const id of trackedIds) {
+        const qty = Math.max(0, state.todayItemSales?.[id]?.qty ?? 0);
+        const prev = Array.isArray(nextHist[id]) ? nextHist[id] : [];
+        nextHist[id] = [...prev, qty].slice(-30);
+      }
+      return nextHist;
+    })(),
     monthlySalesGold: nextMonthlySalesGold,
     monthlyMaintenanceCost: nextMonthlyMaintenanceCost,
     monthlyPurchaseCost: (state.monthlyPurchaseCost ?? 0) + autoRestockTotalCost,
@@ -4542,6 +4598,20 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
         parsed.todayItemSales && typeof parsed.todayItemSales === 'object'
           ? parsed.todayItemSales
           : {},
+      itemDailySalesHistory: (() => {
+        const clean: Record<number, number[]> = {};
+        if (parsed.itemDailySalesHistory && typeof parsed.itemDailySalesHistory === 'object') {
+          for (const [k, arr] of Object.entries(parsed.itemDailySalesHistory)) {
+            const id = Number(k);
+            if (!Number.isInteger(id) || id <= 0 || !Array.isArray(arr)) continue;
+            const nums = arr
+              .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+              .slice(-30);
+            if (nums.length > 0) clean[id] = nums;
+          }
+        }
+        return clean;
+      })(),
       monthlySalesGold: typeof parsed.monthlySalesGold === 'number' ? parsed.monthlySalesGold : 0,
       monthlyMaintenanceCost:
         typeof parsed.monthlyMaintenanceCost === 'number' ? parsed.monthlyMaintenanceCost : 0,

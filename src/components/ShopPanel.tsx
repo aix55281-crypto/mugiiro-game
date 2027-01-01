@@ -7,10 +7,12 @@ import {
   AUTO_RESTOCK_UNLOCK_SOLD,
   canItemAutoRestock,
   formatDateJa,
+  formatDailyAvgSales,
   formatTimeJa,
   getDirectWholesaleUnitPrice,
   getEffectiveItemAutoRestockLimit,
   getEffectiveItemDef,
+  getItemDailyAverageSales,
   getItemUseEffect,
   getNegotiationHpCost,
   getTimePhase,
@@ -2230,114 +2232,140 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       </p>
                     </div>
                   ) : (
-                    /* Page 2: 4 Big KPI Tiles (basic expiration only, no today's sales) + 4 Equal Attribute Pills */
-                    <div className="flex-1 min-h-0 flex flex-col justify-between gap-1.5 overflow-hidden">
-                      <div className="flex-1 min-h-0 grid grid-cols-[0.85fr_1fr_1fr_1.35fr] gap-1.5 tabular-nums">
-                        <div className="rounded-[7px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0">
-                          <span className="text-[11px] font-black text-[#6e4526] leading-none">需要</span>
-                          <span className="text-[19px] font-black text-[#9a3412] leading-tight">
-                            {selectedDef.demand}
-                          </span>
-                        </div>
+                    /* Page 2: Compact 2-Row KPI Grid (with automatic 1日平均!) + 4 Equal Attribute Pills */
+                    <div className="flex-1 min-h-0 flex flex-col justify-between gap-1 overflow-hidden">
+                      {(() => {
+                        const avgDaily = getItemDailyAverageSales(state, selectedDef.id);
+                        const avgDailyText = formatDailyAvgSales(avgDaily);
+                        const histDays = state.itemDailySalesHistory?.[selectedDef.id]?.length ?? 0;
+                        const avgTooltip =
+                          histDays > 0
+                            ? `直近${Math.min(30, histDays)}日分の販売実績から自動計算した1日あたりの平均販売個数`
+                            : 'これまでの販売実績から自動計算した1日あたりの平均販売個数';
+                        return (
+                          <div className="flex-1 min-h-0 grid grid-cols-3 grid-rows-2 gap-1 tabular-nums">
+                            {/* Row 1: 需要 / 累計販売 / 1日平均 */}
+                            <div className="rounded-[6px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0">
+                              <span className="text-[10.5px] font-black text-[#6e4526] leading-none whitespace-nowrap">需要</span>
+                              <span className="text-[15.5px] font-black text-[#9a3412] leading-none whitespace-nowrap">
+                                {selectedDef.demand}
+                              </span>
+                            </div>
 
-                        <div className="rounded-[7px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0">
-                          <span className="text-[11px] font-black text-[#6e4526] leading-none">累計販売</span>
-                          <span className="text-[19px] font-black text-[#241005] leading-tight">
-                            {selectedSold}
-                            <span className="text-[12.5px] font-black ml-[1px]">個</span>
-                          </span>
-                        </div>
+                            <div className="rounded-[6px] bg-[#fffdf7] border-[1.5px] border-[#c69a58] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0">
+                              <span className="text-[10.5px] font-black text-[#6e4526] leading-none whitespace-nowrap">累計販売</span>
+                              <span className="text-[15.5px] font-black text-[#241005] leading-none whitespace-nowrap">
+                                {selectedSold}
+                                <span className="text-[10.5px] font-black ml-[1px]">個</span>
+                              </span>
+                            </div>
 
-                        <div
-                          className={`rounded-[7px] border-[1.5px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0 ${
-                            selectedExpiryInfo?.kind === 'none'
-                              ? 'bg-[#f5f2eb] border-[#a89a84]'
-                              : selectedExpiryInfo?.maxDays === 1
-                                ? 'bg-[#fef2f2] border-[#dc2626]'
-                                : selectedExpiryInfo?.kind === 'use_by'
-                                  ? 'bg-[#eff6ff] border-[#3b82f6]'
-                                  : 'bg-[#f0f9ff] border-[#0284c7]'
-                          }`}
-                        >
-                          <span
-                            className={`text-[11px] font-black leading-none ${
-                              selectedExpiryInfo?.kind === 'none'
-                                ? 'text-[#5c4f3d]'
-                                : selectedExpiryInfo?.maxDays === 1
-                                  ? 'text-[#991b1b]'
-                                  : selectedExpiryInfo?.kind === 'use_by'
-                                    ? 'text-[#1e40af]'
-                                    : 'text-[#075985]'
-                            }`}
-                          >
-                            {selectedExpiryInfo?.kind === 'best_before' ? '賞味期限' : '消費期限'}
-                          </span>
-                          {selectedExpiryInfo?.kind === 'none' ? (
-                            <span className="text-[16px] font-black text-[#5c4f3d] leading-tight whitespace-nowrap">
-                              期限なし
-                            </span>
-                          ) : selectedExpiryInfo?.maxDays === 1 ? (
-                            <span className="text-[16.5px] font-black text-[#b91c1c] leading-tight whitespace-nowrap">
-                              当日限り
-                            </span>
-                          ) : (
-                            <span
-                              className={`text-[19px] font-black leading-tight whitespace-nowrap ${
-                                selectedExpiryInfo?.kind === 'use_by' ? 'text-[#1d4ed8]' : 'text-[#0369a1]'
+                            <div
+                              title={avgTooltip}
+                              className="rounded-[6px] bg-[#fffbeb] border-[1.5px] border-[#d97706] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0"
+                            >
+                              <span className="text-[10.5px] font-black text-[#92400e] leading-none whitespace-nowrap">1日平均</span>
+                              <span className="text-[15.5px] font-black text-[#b45309] leading-none whitespace-nowrap">
+                                {avgDailyText}
+                                {avgDaily !== null && (
+                                  <span className="text-[10.5px] font-black ml-[1px]">個</span>
+                                )}
+                              </span>
+                            </div>
+
+                            {/* Row 2: 消費期限 / 使用効果 (2-col wide) */}
+                            <div
+                              className={`rounded-[6px] border-[1.5px] px-2 py-0.5 flex items-center justify-between gap-1 min-w-0 ${
+                                selectedExpiryInfo?.kind === 'none'
+                                  ? 'bg-[#f5f2eb] border-[#a89a84]'
+                                  : selectedExpiryInfo?.maxDays === 1
+                                    ? 'bg-[#fef2f2] border-[#dc2626]'
+                                    : selectedExpiryInfo?.kind === 'use_by'
+                                      ? 'bg-[#eff6ff] border-[#3b82f6]'
+                                      : 'bg-[#f0f9ff] border-[#0284c7]'
                               }`}
                             >
-                              {selectedExpiryInfo?.maxDays}
-                              <span className="text-[12.5px] font-black ml-[1px]">日</span>
-                            </span>
-                          )}
-                        </div>
+                              <span
+                                className={`text-[10.5px] font-black leading-none whitespace-nowrap ${
+                                  selectedExpiryInfo?.kind === 'none'
+                                    ? 'text-[#5c4f3d]'
+                                    : selectedExpiryInfo?.maxDays === 1
+                                      ? 'text-[#991b1b]'
+                                      : selectedExpiryInfo?.kind === 'use_by'
+                                        ? 'text-[#1e40af]'
+                                        : 'text-[#075985]'
+                                }`}
+                              >
+                                {selectedExpiryInfo?.kind === 'best_before' ? '賞味期限' : '消費期限'}
+                              </span>
+                              {selectedExpiryInfo?.kind === 'none' ? (
+                                <span className="text-[13px] font-black text-[#5c4f3d] leading-none whitespace-nowrap">
+                                  期限なし
+                                </span>
+                              ) : selectedExpiryInfo?.maxDays === 1 ? (
+                                <span className="text-[13px] font-black text-[#b91c1c] leading-none whitespace-nowrap">
+                                  当日限り
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-[15.5px] font-black leading-none whitespace-nowrap ${
+                                    selectedExpiryInfo?.kind === 'use_by' ? 'text-[#1d4ed8]' : 'text-[#0369a1]'
+                                  }`}
+                                >
+                                  {selectedExpiryInfo?.maxDays}
+                                  <span className="text-[10.5px] font-black ml-[1px]">日</span>
+                                </span>
+                              )}
+                            </div>
 
-                        <div
-                          className={`rounded-[7px] border-[1.5px] px-2 py-1 flex flex-col items-center justify-center gap-0.5 min-w-0 ${
-                            selectedWeapon
-                              ? 'bg-[#fff1f2] border-[#e11d48]'
-                              : selectedExpItem
-                                ? 'bg-[#eef2ff] border-[#4f46e5]'
-                                : selectedUseEffect
-                                  ? 'bg-[#ecfdf5] border-[#10b981]'
-                                  : 'bg-[#f8efe0] border-[#c69a58]'
-                          }`}
-                        >
-                          <span
-                            className={`text-[11px] font-black leading-none ${
-                              selectedWeapon
-                                ? 'text-[#9f1239]'
-                                : selectedExpItem
-                                  ? 'text-[#3730a3]'
-                                  : selectedUseEffect
-                                    ? 'text-[#065f46]'
-                                    : 'text-[#6e4526]'
-                            }`}
-                          >
-                            {selectedWeapon ? '武器効果' : selectedExpItem ? '訓練効果' : '使用効果'}
-                          </span>
-                          {selectedWeapon ? (
-                            <span className="text-[13.5px] font-black text-[#881337] leading-tight truncate max-w-full inline-flex items-center gap-1">
-                              <RpgIcon name="sword" className="w-3.5 h-3.5" />
-                              <span>ATK+{selectedWeapon.atk} 勝+{selectedWeapon.winBonus}%</span>
-                            </span>
-                          ) : selectedExpItem ? (
-                            <span className="text-[13.5px] font-black text-[#312e81] leading-tight truncate max-w-full inline-flex items-center gap-1">
-                              <RpgIcon name="book" className="w-3.5 h-3.5" />
-                              <span>EXP+{selectedExpItem.advExpGain} ATK+{selectedExpItem.advAtkGain}</span>
-                            </span>
-                          ) : selectedUseEffect ? (
-                            <span className="text-[13.5px] font-black text-[#065f46] leading-tight truncate max-w-full inline-flex items-center gap-1">
-                              <RpgIcon name="sparkle" className="w-3.5 h-3.5" />
-                              <span>{selectedUseEffect.description}</span>
-                            </span>
-                          ) : (
-                            <span className="text-[14.5px] font-black text-[#7c5333] leading-tight">
-                              なし
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                            <div
+                              className={`col-span-2 rounded-[6px] border-[1.5px] px-2.5 py-0.5 flex items-center justify-between gap-2 min-w-0 ${
+                                selectedWeapon
+                                  ? 'bg-[#fff1f2] border-[#e11d48]'
+                                  : selectedExpItem
+                                    ? 'bg-[#eef2ff] border-[#4f46e5]'
+                                    : selectedUseEffect
+                                      ? 'bg-[#ecfdf5] border-[#10b981]'
+                                      : 'bg-[#f8efe0] border-[#c69a58]'
+                              }`}
+                            >
+                              <span
+                                className={`text-[10.5px] font-black leading-none whitespace-nowrap shrink-0 ${
+                                  selectedWeapon
+                                    ? 'text-[#9f1239]'
+                                    : selectedExpItem
+                                      ? 'text-[#3730a3]'
+                                      : selectedUseEffect
+                                        ? 'text-[#065f46]'
+                                        : 'text-[#6e4526]'
+                                }`}
+                              >
+                                {selectedWeapon ? '武器効果' : selectedExpItem ? '訓練効果' : '使用効果'}
+                              </span>
+                              {selectedWeapon ? (
+                                <span className="text-[13px] font-black text-[#881337] leading-none truncate min-w-0 inline-flex items-center gap-1">
+                                  <RpgIcon name="sword" className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">ATK+{selectedWeapon.atk} 勝+{selectedWeapon.winBonus}%</span>
+                                </span>
+                              ) : selectedExpItem ? (
+                                <span className="text-[13px] font-black text-[#312e81] leading-none truncate min-w-0 inline-flex items-center gap-1">
+                                  <RpgIcon name="book" className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">EXP+{selectedExpItem.advExpGain} ATK+{selectedExpItem.advAtkGain}</span>
+                                </span>
+                              ) : selectedUseEffect ? (
+                                <span className="text-[13px] font-black text-[#065f46] leading-none truncate min-w-0 inline-flex items-center gap-1">
+                                  <RpgIcon name="sparkle" className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{selectedUseEffect.description}</span>
+                                </span>
+                              ) : (
+                                <span className="text-[13px] font-black text-[#7c5333] leading-none whitespace-nowrap">
+                                  なし
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       <div className="grid grid-cols-4 gap-1.5 shrink-0 tabular-nums">
                         <span className="rounded-[6px] py-1 px-1.5 flex items-center justify-center gap-1 bg-[#fef2f2] border-[1.5px] border-[#ef4444] text-[#991b1b] text-[13.5px] font-black leading-none">
