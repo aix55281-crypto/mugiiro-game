@@ -646,7 +646,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
           const rpt = state.lastDailyReport;
           const ruveruReport = buildRuveruDailyComment(state, usedInventory);
           const operatingProfit = rpt.operatingProfit ?? rpt.salesGold - rpt.maintenanceCost;
-          const isProfit = operatingProfit >= 0;
           const rankCode =
             rpt.rank ??
             (operatingProfit >= 900 || rpt.leveledUpTo
@@ -870,40 +869,31 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       </div>
                     </div>
 
-                    <div className="pt-1 border-t border-dashed border-[#d4aa62] flex flex-col gap-0.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0 pl-0.5">
-                          <span className="text-[15.5px] font-black text-[#4a2610] whitespace-nowrap">
-                            純利益（最終）
+                    <div className="pt-1 border-t border-dashed border-[#d4aa62] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 pl-0.5">
+                        <span className="text-[15.5px] font-black text-[#4a2610] whitespace-nowrap">
+                          純利益
+                        </span>
+                        {hasProfitRecord && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
+                            新記録
                           </span>
-                          {hasProfitRecord && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#d97706] text-white text-[10px] font-black leading-none shrink-0">
-                              新記録
-                            </span>
-                          )}
-                          {hasDeficitRecord && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none shrink-0">
-                              最大赤字
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={`text-[23px] font-black tracking-tight tabular-nums leading-none whitespace-nowrap ${
-                            isFinalProfit ? 'text-[#166534]' : 'text-[#b91c1c]'
-                          }`}
-                        >
-                          {isFinalProfit ? '+' : ''}
-                          {finalNetProfit.toLocaleString()}
-                          <span className="text-[15px] ml-0.5 font-extrabold">G</span>
-                        </span>
+                        )}
+                        {hasDeficitRecord && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none shrink-0">
+                            最大赤字
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center justify-between gap-2 pl-0.5 text-[11px] font-bold text-[#7c5333] tabular-nums leading-tight">
-                        <span>売上 − 維持費 − 仕入・依頼</span>
-                        <span className={isProfit ? 'text-[#166534]' : 'text-[#b91c1c]'}>
-                          営業利益(維持費のみ): {isProfit ? '+' : ''}
-                          {operatingProfit.toLocaleString()}G
-                        </span>
-                      </div>
+                      <span
+                        className={`text-[23px] font-black tracking-tight tabular-nums leading-none whitespace-nowrap ${
+                          isFinalProfit ? 'text-[#166534]' : 'text-[#b91c1c]'
+                        }`}
+                      >
+                        {isFinalProfit ? '+' : ''}
+                        {finalNetProfit.toLocaleString()}
+                        <span className="text-[15px] ml-0.5 font-extrabold">G</span>
+                      </span>
                     </div>
                   </div>
 
