@@ -69,7 +69,6 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'manual' | 'auto'>('manual');
   const [selectedAutoSlot, setSelectedAutoSlot] = useState<number>(0);
-  const [autoFilter, setAutoFilter] = useState<'ready' | 'all'>('ready');
   const [customCountText, setCustomCountText] = useState<string>('');
   const [page, setPage] = useState(0);
 
@@ -182,10 +181,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
       if (a.itemLock.locked !== b.itemLock.locked) return a.itemLock.locked ? 1 : -1;
       return b.itemStock - a.itemStock;
     });
-    return autoFilter === 'ready'
-      ? entries.filter((e) => !e.itemLock.locked && !e.itemSpec.impossible)
-      : entries;
-  }, [ownedProcessable, state, autoFilter, autoIds]);
+    return entries.filter((e) => !e.itemLock.locked && !e.itemSpec.impossible);
+  }, [ownedProcessable, state, autoIds]);
 
   const handleAssignAutoItem = (itemId: number) => {
     onSetAutoProcessSlot(safeSelectedAutoSlot, itemId);
@@ -1090,38 +1087,12 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 </div>
               </div>
 
-              {/* 2. Candidate Picker Header & Filter */}
+              {/* 2. Candidate Picker Header */}
               <div className="flex flex-col gap-1.5 shrink-0 border-b border-[#c9a374] pb-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13.5px] font-black text-[#2c1509]">
                     › 枠{safeSelectedAutoSlot + 1} に入れる商品を選択
                   </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSfx('tab', state.soundEnabled);
-                        setAutoFilter('ready');
-                      }}
-                      className={`parchment-pill-btn px-2 py-0.5 text-[11.5px] font-black cursor-pointer ${
-                        autoFilter === 'ready' ? 'is-active' : ''
-                      }`}
-                    >
-                      加工可能
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSfx('tab', state.soundEnabled);
-                        setAutoFilter('all');
-                      }}
-                      className={`parchment-pill-btn px-2 py-0.5 text-[11.5px] font-black cursor-pointer ${
-                        autoFilter === 'all' ? 'is-active' : ''
-                      }`}
-                    >
-                      すべて
-                    </button>
-                  </div>
                 </div>
               </div>
 
@@ -1129,16 +1100,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
               <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 pr-0.5">
                 {autoCandidates.length === 0 ? (
                   <div className="flex-1 flex flex-col items-center justify-center text-center text-[13px] font-bold text-[#6e4526] gap-1 p-3">
-                    <span>{autoFilter === 'ready' ? '今すぐ加工できる所持品がありません。' : '所持中の加工可能アイテムがありません。'}</span>
-                    {autoFilter === 'ready' && ownedProcessable.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAutoFilter('all')}
-                        className="parchment-pill-btn px-3 py-1 text-[12px] font-black mt-1 cursor-pointer"
-                      >
-                        ロック中も含めて表示
-                      </button>
-                    )}
+                    <span>今すぐ加工できる所持品がありません。</span>
                   </div>
                 ) : (
                   autoCandidates.map(({ def, targetDef, itemLock, itemSpec, itemStock }) => {
