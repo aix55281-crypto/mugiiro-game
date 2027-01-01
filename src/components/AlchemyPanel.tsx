@@ -19,6 +19,7 @@ import {
   AUTO_PROCESS_COUNT_MIN,
   canFitProcessedOutput,
   getAutoProcessCount,
+  getAutoProcessSlotCap,
   getDirectWholesaleUnitPrice,
   getExpandAutoProcessSlotsCost,
   getMaxFeasibleProcessCount,
@@ -824,7 +825,13 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotSpec = getProcessSpec(def, state.tech, state);
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
                       const slotCount = getAutoProcessCount(state, def.id);
-                      const slotCountLabel = formatAutoCountLabel(slotCount);
+                      const slotCap = getAutoProcessSlotCap(state, slotIdx);
+                      const slotCountLabel =
+                        slotCount === 'max'
+                          ? `上限${slotCap}`
+                          : slotCount > slotCap
+                            ? `${slotCount}(上限${slotCap})`
+                            : `${slotCount}/${slotCap}`;
 
                       return (
                         <div
@@ -995,19 +1002,23 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 {selectedAutoDef && (() => {
                   const slotSpec = getProcessSpec(selectedAutoDef, state.tech, state);
                   if (slotSpec.impossible || slotSpec.requiredInput <= 0) return null;
+                  const slotCap = getAutoProcessSlotCap(state, safeSelectedAutoSlot);
                   const unitMatCost = getDirectWholesaleUnitPrice(state, selectedAutoDef.id);
-                  const countForEst = selectedAutoCount === 'max' ? 20 : (selectedAutoCount ?? 10);
+                  const countForEst =
+                    selectedAutoCount === 'max'
+                      ? slotCap
+                      : Math.min(selectedAutoCount ?? 10, slotCap);
+                  const isCapped =
+                    selectedAutoCount !== 'max' && (selectedAutoCount ?? 10) > slotCap;
                   const reqQty = countForEst * slotSpec.requiredInput;
                   const totalEstCost = reqQty * unitMatCost;
-                  const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
-                  const maxByHp = Math.floor(Math.max(0, state.maxHp - 1) / (slotSpec.requiredInput * hpPerInput));
                   return (
                     <div className="rounded-[5px] bg-[#e0f2fe]/80 border border-[#0284c7]/40 px-2 py-1 flex flex-col gap-0.5 text-[10.5px] font-bold text-[#075985] tabular-nums leading-tight">
                       <span className="truncate">
-                        専用仕入(別枠): {selectedAutoCount === 'max' ? '最大20回' : `${countForEst}回`}×{slotSpec.requiredInput}個×{unitMatCost}G ＝ <strong>-{totalEstCost.toLocaleString()}G/晩</strong>
+                        魔法加工(枠{safeSelectedAutoSlot + 1}上限{slotCap}個): {countForEst}回×{slotSpec.requiredInput}個×{unitMatCost}G ＝ <strong>-{totalEstCost.toLocaleString()}G/晩</strong>
                       </span>
                       <span className="text-[10px] text-[#0c4a6e] truncate">
-                        棚・倉庫や通常自動発注とは別枠（手元に残らず加工へ直行{maxByHp < countForEst ? `／HP上限 約${maxByHp}回` : ''}）
+                        体力消費なし・別枠仕入{isCapped ? `（設定値より枠上限${slotCap}個を適用・大工で増築可）` : '（上限は枠ごとに大工で増築可）'}
                       </span>
                     </div>
                   );

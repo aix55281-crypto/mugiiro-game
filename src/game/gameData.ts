@@ -371,6 +371,7 @@ export interface GameState {
   sioTrainingAtk: number;
   defeatedBossAreaIds: string[];
   autoProcessSlots: number;
+  autoProcessSlotCaps?: number[];
   autoProcessItemIds: number[];
   autoProcessItemCounts: Record<number, AutoProcessCount>;
   todaySynthesized: number;
@@ -622,6 +623,7 @@ export function createInitialGameState(): GameState {
     sioTrainingAtk: 0,
     defeatedBossAreaIds: [],
     autoProcessSlots: 1,
+    autoProcessSlotCaps: [10, 10, 10, 10, 10],
     autoProcessItemIds: [],
     autoProcessItemCounts: {},
     todaySynthesized: 0,

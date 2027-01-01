@@ -2227,8 +2227,8 @@ export function closeDayAndStartNextMorning(
   const maxTypes = state.maxItemTypes ?? 6;
   const notes: string[] = [];
 
-  // 7a. After-closing Automatic Processing (DEDICATED SEPARATE PROCUREMENT:
-  //     raw ingredients are bought strictly for processing and NEVER enter shelves or warehouse!)
+  // 7a. After-closing Magic Automatic Processing (NO HP cost / limit; separate raw material procurement;
+  //     each slot has its own individually upgradeable cap starting at 10!)
   let totalSynthesized = state.totalSynthesized;
   let autoProcPurchaseCost = 0;
   const autoProcParts: string[] = [];
@@ -2236,8 +2236,8 @@ export function closeDayAndStartNextMorning(
   const autoProcOutputs: Array<{ itemId: number; qty: number }> = [];
   const pendingNewOutputIds = new Set<number>();
   const autoIds = (state.autoProcessItemIds ?? []).slice(0, state.autoProcessSlots ?? 1);
-  let remainingHpForAuto = Math.max(0, state.hp - 1);
-  for (const autoItemId of autoIds) {
+  for (let slotIdx = 0; slotIdx < autoIds.length; slotIdx++) {
+    const autoItemId = autoIds[slotIdx];
     const def = SPEC_ITEM_MAP[autoItemId];
     if (!def || def.processingOutputId === null) continue;
     const outDef = SPEC_ITEM_MAP[def.processingOutputId];
@@ -2246,16 +2246,15 @@ export function closeDayAndStartNextMorning(
     if (lock.locked) continue;
     const spec = getProcessSpec(def, tech, state);
     if (spec.impossible || spec.requiredInput <= 0) continue;
-    const hpPerInput = Math.max(1, Math.round(4 * getProcessHpMultiplier(state)));
+    const slotCap = getAutoProcessSlotCap(state, slotIdx);
     const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
     const costPerAttempt = spec.requiredInput * unitMatCost;
-    const maxByHp = Math.floor(remainingHpForAuto / (spec.requiredInput * hpPerInput));
     const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
     const targetCount = getAutoProcessCount(state, autoItemId);
     const attempts =
       targetCount === 'max'
-        ? Math.min(20, maxByHp, maxByGold)
-        : Math.min(targetCount, maxByHp, maxByGold);
+        ? Math.min(slotCap, maxByGold)
+        : Math.min(targetCount, slotCap, maxByGold);
     if (attempts <= 0) continue;
     const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0 || pendingNewOutputIds.has(outDef.id);
     if (!outAlreadyHeld) {
@@ -2286,7 +2285,6 @@ export function closeDayAndStartNextMorning(
       totalSynthesized += ok;
       autoProcParts.push(`${outDef.name}×${ok}`);
     }
-    remainingHpForAuto = Math.max(0, remainingHpForAuto - consumed * hpPerInput);
   }
   inventoryBatches = reconcileInventoryBatches(inventoryBatches, inventory);
 
@@ -4070,6 +4068,54 @@ export function expandAutoProcessSlots(state: GameState): GameState {
   };
 }
 
+export const AUTO_PROCESS_SLOT_CAP_BASE = 10;
+export const AUTO_PROCESS_SLOT_CAP_STEP = 10;
+export const AUTO_PROCESS_SLOT_CAP_MAX = 100;
+const AUTO_PROCESS_SLOT_CAP_COSTS = [1500, 2500, 4000, 6000, 8500, 11500, 15000, 19000, 24000] as const;
+
+export function getAutoProcessSlotCap(
+  state: Pick<GameState, 'autoProcessSlotCaps'>,
+  slotIndex: number
+): number {
+  const raw = state.autoProcessSlotCaps?.[slotIndex];
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(AUTO_PROCESS_SLOT_CAP_BASE, Math.min(AUTO_PROCESS_SLOT_CAP_MAX, Math.floor(raw)));
+  }
+  return AUTO_PROCESS_SLOT_CAP_BASE;
+}
+
+export function getExpandAutoProcessSlotCapCost(currentCap: number): number {
+  const steps = Math.max(0, Math.floor((currentCap - AUTO_PROCESS_SLOT_CAP_BASE) / AUTO_PROCESS_SLOT_CAP_STEP));
+  return AUTO_PROCESS_SLOT_CAP_COSTS[Math.min(AUTO_PROCESS_SLOT_CAP_COSTS.length - 1, steps)];
+}
+
+export function expandAutoProcessSlotCap(state: GameState, slotIndex: number): GameState {
+  if (!isCarpenterOrAnimalOpen(state.timeMinutes)) {
+    return { ...state, townMessage: '大工は19:00で閉店しました（明日08:00から利用できます）。' };
+  }
+  const unlockedSlots = state.autoProcessSlots ?? 1;
+  if (slotIndex < 0 || slotIndex >= unlockedSlots) {
+    return { ...state, townMessage: 'まだ解放されていない自動加工枠です。先に枠を増設してください。' };
+  }
+  const currentCap = getAutoProcessSlotCap(state, slotIndex);
+  if (currentCap >= AUTO_PROCESS_SLOT_CAP_MAX) {
+    return { ...state, townMessage: `自動加工枠${slotIndex + 1}の上限はすでに最大（${AUTO_PROCESS_SLOT_CAP_MAX}個）です！` };
+  }
+  const cost = getExpandAutoProcessSlotCapCost(currentCap);
+  if (state.gold < cost) {
+    return { ...state, townMessage: `枠${slotIndex + 1}の上限増築には ${cost.toLocaleString()} G 必要です。` };
+  }
+  const nextCaps = Array.from({ length: MAX_AUTO_PROCESS_SLOTS }, (_, i) => getAutoProcessSlotCap(state, i));
+  const nextCap = Math.min(AUTO_PROCESS_SLOT_CAP_MAX, currentCap + AUTO_PROCESS_SLOT_CAP_STEP);
+  nextCaps[slotIndex] = nextCap;
+  return {
+    ...state,
+    gold: state.gold - cost,
+    autoProcessSlotCaps: nextCaps,
+    townMessage: `大工に「自動加工 枠${slotIndex + 1}」を魔力増築してもらいました！（加工上限：${currentCap}個 → ${nextCap}個）`,
+  };
+}
+
 export function toggleAutoProcessItem(state: GameState, itemId: number): GameState {
   const def = SPEC_ITEM_MAP[itemId];
   if (!def || def.processingOutputId === null) return state;
@@ -4194,7 +4240,7 @@ export function setAutoProcessItemCount(
 ): GameState {
   const def = SPEC_ITEM_MAP[itemId];
   const safeCount = normalizeAutoProcessCount(count) ?? 10;
-  const label = safeCount === 'max' ? '最大(20回)' : `${safeCount}回`;
+  const label = safeCount === 'max' ? '最大(枠上限)' : `${safeCount}回`;
   return {
     ...state,
     autoProcessItemCounts: {
@@ -4202,7 +4248,7 @@ export function setAutoProcessItemCount(
       [itemId]: safeCount,
     },
     processMessageLine1: `「${def?.name ?? '商品'}」の自動加工数を ${label}/晩 に設定！`,
-    processMessageLine2: '棚・倉庫とは別枠で原料を専用仕入し、費用のみかかって加工へ回されます。',
+    processMessageLine2: '魔法で自動加工（体力消費なし）。枠ごとの上限まで別枠仕入で加工されます。',
   };
 }
 
@@ -4213,7 +4259,7 @@ export function setAllAutoProcessCounts(
   const maxSlots = state.autoProcessSlots ?? 1;
   const activeIds = (state.autoProcessItemIds ?? []).slice(0, maxSlots);
   const safeCount = normalizeAutoProcessCount(count) ?? 10;
-  const label = safeCount === 'max' ? '最大(20回)' : `${safeCount}回`;
+  const label = safeCount === 'max' ? '最大(枠上限)' : `${safeCount}回`;
   const nextCounts = { ...(state.autoProcessItemCounts ?? {}) };
   for (const id of activeIds) {
     nextCounts[id] = safeCount;
@@ -4222,7 +4268,7 @@ export function setAllAutoProcessCounts(
     ...state,
     autoProcessItemCounts: nextCounts,
     processMessageLine1: `登録中の全${activeIds.length}商品の自動加工数を ${label}/晩 に一括設定！`,
-    processMessageLine2: '棚・倉庫の通常自動発注とは完全に別枠で専用仕入されます。',
+    processMessageLine2: '魔法で自動加工（体力消費なし）。上限は枠ごとに大工で増築できます。',
   };
 }
 
@@ -5233,6 +5279,7 @@ export function createMidGameTestState(): GameState {
     maxItemTypes: 28,
     autoRestockLimit: 20,
     autoProcessSlots: 2,
+    autoProcessSlotCaps: [20, 10, 10, 10, 10],
     autoProcessItemIds: [380, 400],
     firuLv: 19,
     firuExp: 45,

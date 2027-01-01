@@ -42,6 +42,7 @@ import {
   dispatchTraining,
   equipExplorerWeapon,
   expandAutoProcessSlots,
+  expandAutoProcessSlotCap,
   expandInventory,
   expandItemTypes,
   expandShelf,
@@ -737,6 +738,11 @@ export default function App() {
     setGame((prev) => expandItemTypes(prev));
   }, []);
 
+  const handleExpandAutoProcessSlotCap = useCallback((slotIndex: number) => {
+    playSfx('alchemy_ok', soundRef.current);
+    setGame((prev) => expandAutoProcessSlotCap(prev, slotIndex));
+  }, []);
+
   const handleCleanDirt = useCallback(() => {
     playSfx('clean', soundRef.current);
     setGame((prev) => cleanShopDirt(prev));
@@ -1311,6 +1317,7 @@ export default function App() {
                     onExpandInventory={handleExpandInventory}
                     onExpandItemTypes={handleExpandItemTypes}
                     onExpandAutoProcessSlots={handleExpandAutoProcessSlots}
+                    onExpandAutoProcessSlotCap={handleExpandAutoProcessSlotCap}
                     onCleanDirt={handleCleanDirt}
                     onBuyAnimal={handleBuyAnimal}
                     onToggleAnimalActive={handleToggleAnimalActive}

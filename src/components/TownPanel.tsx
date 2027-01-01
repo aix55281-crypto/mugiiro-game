@@ -26,16 +26,20 @@ import {
   RuveruTask,
 } from '../game/gameData';
 import {
+  AUTO_PROCESS_SLOT_CAP_MAX,
+  AUTO_PROCESS_SLOT_CAP_STEP,
   AUTO_RESTOCK_UNLOCK_SOLD,
   canHoldItemType,
   computeStoreAttributes,
   ENCYCLOPEDIA_BUY_UNLOCK_SOLD,
   getAreaDangerAssessment,
   getAreaDiscoveryCounts,
+  getAutoProcessSlotCap,
   getAvailableMarketItems,
   getAreaQuantityBonus,
   getDirectWholesaleUnitPrice,
   getEffectiveItemDef,
+  getExpandAutoProcessSlotCapCost,
   getExpandAutoProcessSlotsCost,
   getExpandInventoryCost,
   getExpandItemTypesCost,
@@ -137,6 +141,7 @@ interface TownPanelProps {
   onExpandInventory: () => void;
   onExpandItemTypes: () => void;
   onExpandAutoProcessSlots: () => void;
+  onExpandAutoProcessSlotCap: (slotIndex: number) => void;
   onCleanDirt: () => void;
   onBuyAnimal: (animalId: AnimalId) => void;
   onToggleAnimalActive: (animalId: AnimalId) => void;
@@ -316,6 +321,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onExpandInventory,
   onExpandItemTypes,
   onExpandAutoProcessSlots,
+  onExpandAutoProcessSlotCap,
   onCleanDirt,
   onBuyAnimal,
   onToggleAnimalActive,
@@ -2419,28 +2425,56 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     </button>
                   </div>
 
-                  <div className="parchment-box rounded-[10px] p-3.5 flex flex-col justify-between gap-2 border-2 border-[#7e22ce]/45 h-full">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[17.5px] font-black text-[#2c1509]"><RpgIcon name="alchemy" className="w-4 h-4 mr-1" />自動加工枠を増設 (+1枠)</span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-[#f3e8ff] border border-[#7e22ce] text-[#581c87] text-[12.5px] font-black tabular-nums">
+                  <div className="parchment-box rounded-[10px] p-3 flex flex-col justify-between gap-1.5 border-2 border-[#7e22ce]/45 h-full overflow-hidden">
+                    <div className="flex flex-col gap-1 min-h-0">
+                      <div className="flex items-center justify-between gap-2 shrink-0">
+                        <span className="text-[16px] font-black text-[#2c1509]"><RpgIcon name="alchemy" className="w-4 h-4 mr-1" />魔法自動加工の増築</span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#f3e8ff] border border-[#7e22ce] text-[#581c87] text-[11.5px] font-black tabular-nums shrink-0">
                           {autoProcessSlots} / {MAX_AUTO_PROCESS_SLOTS} 枠
                         </span>
                       </div>
-                      <p className="m-0 text-[12.5px] font-bold text-[#6e4526] leading-snug">
-                        閉店後に自動で加工できる商品の登録枠を増やします。商品ごとの加工回数・一括設定にも対応！
+                      <p className="m-0 text-[10.5px] font-bold text-[#6e4526] leading-tight shrink-0">
+                        魔法で加工（体力消費なし）。枠ごとに加工上限（初期10個）を個別に増築できます！
                       </p>
-                      <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                        <div className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400" style={{ width: `${(autoProcessSlots / MAX_AUTO_PROCESS_SLOTS) * 100}%` }} />
+                      <div className="flex flex-col gap-1 max-h-[126px] overflow-y-auto pr-0.5">
+                        {Array.from({ length: autoProcessSlots }).map((_, slotIdx) => {
+                          const cap = getAutoProcessSlotCap(state, slotIdx);
+                          const isMax = cap >= AUTO_PROCESS_SLOT_CAP_MAX;
+                          const capCost = getExpandAutoProcessSlotCapCost(cap);
+                          const regId = state.autoProcessItemIds?.[slotIdx];
+                          const regName = regId !== undefined ? SPEC_ITEM_MAP[regId]?.name : null;
+                          return (
+                            <div
+                              key={slotIdx}
+                              className="rounded-[6px] bg-[#fffaf0]/90 border border-[#c4b5fd] px-2 py-1 flex items-center justify-between gap-1.5 text-[11px] font-bold tabular-nums"
+                            >
+                              <span className="min-w-0 truncate text-[#3b1c0a]">
+                                <strong>枠{slotIdx + 1}</strong>
+                                {regName ? `(${regName})` : ''}：{cap}個
+                                {!isMax ? `→${cap + AUTO_PROCESS_SLOT_CAP_STEP}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isMax || !carpenterAnimalOpen || state.gold < capCost}
+                                onClick={() => onExpandAutoProcessSlotCap(slotIdx)}
+                                className="parchment-pill-btn is-active px-2 py-0.5 text-[10.5px] font-black cursor-pointer shrink-0 disabled:opacity-45 whitespace-nowrap"
+                              >
+                                {isMax ? '最大' : `+${AUTO_PROCESS_SLOT_CAP_STEP} (${capCost.toLocaleString()}G)`}
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                     <button
                       type="button"
                       disabled={autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS || !carpenterAnimalOpen || state.gold < nextAutoSlotCost}
                       onClick={onExpandAutoProcessSlots}
-                      className="parchment-pill-btn is-active py-2.5 text-[15px] font-black cursor-pointer disabled:opacity-45 tabular-nums"
+                      className="parchment-pill-btn is-active py-2 text-[13.5px] font-black cursor-pointer disabled:opacity-45 tabular-nums shrink-0"
                     >
-                      {autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS ? '最大まで増設済み！' : `${nextAutoSlotCost.toLocaleString()} G で増設する`}
+                      {autoProcessSlots >= MAX_AUTO_PROCESS_SLOTS
+                        ? '登録枠は最大まで増設済み！'
+                        : `＋登録枠を増設 (${nextAutoSlotCost.toLocaleString()} G)`}
                     </button>
                   </div>
                 </div>
