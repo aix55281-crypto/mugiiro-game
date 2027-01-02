@@ -973,62 +973,94 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 ) : (
                   autoCandidates.map(({ def, targetDef }) => {
                     const isRevealed = synthesizedSet.has(targetDef.id);
+                    const inName = def.name;
+                    const outName = isRevealed ? targetDef.name : '？？？';
+                    const inPx = inName.length <= 8 ? 15.5 : inName.length <= 11 ? 14.5 : 13;
+                    const outPx = outName.length <= 7 ? 19 : outName.length <= 10 ? 18 : outName.length <= 13 ? 15.5 : 13.5;
+                    const inPriceText = `${def.price.toLocaleString()}G`;
+                    const outPriceText = isRevealed ? `${targetDef.price.toLocaleString()}G` : '？？？';
                     return (
                       <button
                         key={def.id}
                         type="button"
+                        data-testid={`auto-candidate-${def.id}`}
                         onClick={() => {
                           playSfx('cursor', state.soundEnabled);
                           handleAssignAutoItem(def.id);
                         }}
-                        className="parchment-row-btn rounded-[8px] px-2.5 py-2 flex items-center gap-2 text-left cursor-pointer shrink-0 transition-all hover:brightness-[1.03]"
+                        className="h-[88px] rounded-[8px] border-2 border-[#7c4d28] bg-gradient-to-b from-[#fffbf2] to-[#f4e4c5] hover:from-[#fffdf7] hover:to-[#f8ebd0] px-1.5 py-1 flex items-center gap-1.5 text-left cursor-pointer shrink-0 shadow-sm overflow-hidden transition-all active:scale-[0.995]"
                       >
-                        {/* Material → Output Icons */}
-                        <div className="flex items-center gap-1 shrink-0">
-                          <div className="w-[34px] h-[34px] rounded-[6px] bg-[#f4e4c7] border border-[#9e6e3e] flex items-center justify-center shrink-0">
+                        {/* Diagonal Overlapping Icons (Material top-left -> Output bottom-right) */}
+                        <div className="w-[54px] h-[78px] relative shrink-0">
+                          <div className="absolute top-0.5 left-0.5 w-[30px] h-[30px] rounded-[6px] bg-[#2a1408]/85 border border-[#9e6e3e] flex items-center justify-center shadow">
                             <img
                               src={def.icon}
-                              alt={def.name}
-                              className="item-pixel w-[26px] h-[26px] object-contain select-none"
+                              alt={inName}
+                              className="item-pixel w-[22px] h-[22px] object-contain shelf-item-shadow select-none"
                               draggable={false}
                             />
                           </div>
-                          <span className="text-[#8c5a2b] font-black text-[13px] leading-none">
-                            →
-                          </span>
-                          <div className="w-[38px] h-[38px] rounded-[7px] bg-[#fffaf0] border border-[#c69a58] flex items-center justify-center shrink-0 shadow-inner">
+                          <div className="absolute top-[27px] left-[19px] z-20 w-[16px] h-[16px] rounded-full bg-[#fde68a] border border-[#7c2d12] flex items-center justify-center shadow-sm pointer-events-none">
+                            <svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                              <path
+                                d="M3 3L10.5 10.5M10.5 10.5V4.5M10.5 10.5H4.5"
+                                stroke="#7c2d12"
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          </div>
+                          <div className="absolute bottom-0.5 right-0.5 w-[36px] h-[36px] z-10 rounded-[7px] bg-[#fffaf0] border-2 border-[#d4a259] flex items-center justify-center shadow-md">
                             {isRevealed ? (
                               <img
                                 src={targetDef.icon}
-                                alt={targetDef.name}
-                                className="item-pixel w-[30px] h-[30px] object-contain select-none"
+                                alt={outName}
+                                className="item-pixel w-[26px] h-[26px] object-contain shelf-item-shadow select-none"
                                 draggable={false}
                               />
                             ) : (
-                              <span className="text-[#6e4526] text-[16px] font-black select-none">
+                              <span className="text-[#6e4526] text-[17px] font-black select-none">
                                 ？
                               </span>
                             )}
                           </div>
                         </div>
 
-                        {/* Center: Clean Output Name / ← Material Name + Selling Price */}
-                        <div className="flex-1 min-w-0 flex flex-col gap-0.5 leading-tight">
-                          <span className="text-[14.5px] font-black text-[#14532d] truncate min-w-0">
-                            {isRevealed ? targetDef.name : '？？？'}
-                          </span>
-                          <div className="flex items-center gap-1.5 min-w-0 text-[11.5px] leading-tight">
-                            <span className="font-bold text-[#6e4526] truncate min-w-0">
-                              ← {def.name}
+                        {/* Center: Vertically-Centered 3-Row Stack (元 / 売値 / 完成) */}
+                        <div className="flex-1 min-w-0 flex flex-col justify-center gap-[4px] overflow-hidden">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="px-1 py-[2px] rounded bg-[#ead7b7] border border-[#c69a58] text-[#5a3316] text-[11px] font-black leading-none shrink-0">
+                              元
                             </span>
-                            <span className="font-black text-[#7c2d12] tabular-nums whitespace-nowrap shrink-0">
-                              売値 {def.price.toLocaleString()}G → {isRevealed ? `${targetDef.price.toLocaleString()}G` : '？？？'}
+                            <span
+                              style={{ fontSize: `${inPx}px` }}
+                              className="font-bold text-[#6e4526] leading-none tracking-[-0.02em] whitespace-nowrap"
+                            >
+                              {inName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 min-w-0">
+                            <div className="flex-1 border-b border-dashed border-[#c9a374]" />
+                            <span className="px-1.5 py-[1px] rounded-full bg-[#fef3c7] border border-[#d4a259] text-[12.5px] font-black text-[#7c2d12] tabular-nums leading-none whitespace-nowrap shrink-0">
+                              売値 {inPriceText} → {outPriceText}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="px-1 py-[2px] rounded bg-[#dcfce7] border border-[#86efac] text-[#166534] text-[11px] font-black leading-none shrink-0">
+                              完成
+                            </span>
+                            <span
+                              style={{ fontSize: `${outPx}px` }}
+                              className="font-black text-[#14532d] leading-none tracking-[-0.03em] whitespace-nowrap"
+                            >
+                              {outName}
                             </span>
                           </div>
                         </div>
 
-                        {/* Crisp Gold Register Button */}
-                        <span className="px-2.5 py-1.5 rounded-[6px] bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border border-[#4a2410] text-[#2c1509] text-[12px] font-black shrink-0 whitespace-nowrap leading-none shadow-sm">
+                        {/* Right Tall Gold Register Visual Button */}
+                        <span className="w-[54px] h-[74px] rounded-[7px] bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border-2 border-[#4a2410] text-[#2c1509] text-[15px] font-black flex items-center justify-center shrink-0 shadow-sm whitespace-nowrap leading-none">
                           登録
                         </span>
                       </button>
