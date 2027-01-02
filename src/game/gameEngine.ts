@@ -1672,7 +1672,7 @@ export function rollNightOrDayRandomEvent(
 ): GameState | null {
   const triggered = state.triggeredEventIds ?? [];
 
-  // Spec event_calendar.csv: One-time character birthday & story events during open hours (10:30 - 17:50)
+  // One-time non-giveaway explorer flavor events during open hours (10:30 - 17:50)
   if (phase === 'open' && state.timeMinutes >= 630 && state.timeMinutes <= 1070) {
     if (!triggered.includes('sio_birthday')) {
       return {
@@ -1680,23 +1680,6 @@ export function rollNightOrDayRandomEvent(
         triggeredEventIds: [...triggered, 'sio_birthday'],
         popularity: Math.min(100, state.popularity + 4),
         townMessage: '【キャライベント】シオの誕生日をお祝いした！シオとの絆が深まり人気+4！',
-      };
-    }
-    if (state.day >= 5 && !triggered.includes('sofia_birthday')) {
-      return {
-        ...state,
-        triggeredEventIds: [...triggered, 'sofia_birthday'],
-        gold: state.gold + 300,
-        fame: state.fame + 2,
-        townMessage: '【キャライベント】ソフィアが来店！お礼に300Gと名声+2をもらった！',
-      };
-    }
-    if (state.day >= 7 && !triggered.includes('hel_event')) {
-      return {
-        ...state,
-        triggeredEventIds: [...triggered, 'hel_event'],
-        tech: state.tech + 2,
-        townMessage: '【キャライベント】ヘルが工房を視察に訪れた！助言で技術力+2！',
       };
     }
     if (state.firuLv > state.sioLv && !triggered.includes('sio_rival')) {
@@ -1710,18 +1693,8 @@ export function rollNightOrDayRandomEvent(
   }
 
   if (phase === 'open') {
-    // Spec random_event_triggers.csv: Daytime events (Shiba / Merchant / Conversation)
     const r = rng();
-    if (r < 0.015) {
-      const bonus = 150 + Math.floor(rng() * 250);
-      return {
-        ...state,
-        gold: state.gold + bonus,
-        popularity: Math.min(100, state.popularity + 2),
-        townMessage: `【イベント】旅商人が来店！珍しい話を聞き、臨時収入 ${bonus} G と人気+2を得た！`,
-      };
-    }
-    if (r < 0.025) {
+    if (r < 0.01) {
       return {
         ...state,
         popularity: Math.min(100, state.popularity + 3),
@@ -1733,28 +1706,8 @@ export function rollNightOrDayRandomEvent(
   }
 
   if (phase === 'night') {
-    // Spec random_event_triggers.csv: Nighttime events (Yayoi / Sio / Interest / Dirt)
     const r = rng();
-    if (r < 0.02) {
-      const free = getFreeInventory(state);
-      const giftQty = Math.min(free, 3);
-      if (giftQty > 0) {
-        const nextInv = { ...state.inventory, 467: (state.inventory[467] ?? 0) + giftQty };
-        return {
-          ...state,
-          inventory: nextInv,
-          inventoryBatches: reconcileInventoryBatches(state.inventoryBatches, nextInv),
-          townMessage: `【夜イベント】弥生からおすそ分け！「小さな青リンゴ」×${giftQty}をもらった！`,
-        };
-      }
-    } else if (r < 0.035) {
-      const interest = Math.max(50, Math.floor(state.bankDeposit * 0.01));
-      return {
-        ...state,
-        gold: state.gold + interest,
-        townMessage: `【夜イベント】臨時ボーナス＆利息で ${interest.toLocaleString()} G を受け取った！`,
-      };
-    } else if (r < 0.045) {
+    if (r < 0.01) {
       return {
         ...state,
         popularity: Math.min(100, state.popularity + 2),
@@ -2812,10 +2765,6 @@ export function closeDayAndStartNextMorning(
   } else if (day === 4 && !triggeredEventIds.includes('tut_day4')) {
     triggeredEventIds.push('tut_day4');
     notes.push('【執事ルヴェル】設定画面から毎晩のお手伝いを指示できます！');
-  } else if (day === 13 && !triggeredEventIds.includes('shiba_bday')) {
-    triggeredEventIds.push('shiba_bday');
-    gold += 500;
-    notes.push('【イベント】シバの誕生日！お祝い返しに500Gもらった！');
   }
 
   const todayPurchaseCost = state.todayPurchaseCost ?? 0;
