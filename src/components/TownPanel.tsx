@@ -29,7 +29,6 @@ import {
   AUTO_PROCESS_SLOT_CAP_MAX,
   AUTO_PROCESS_SLOT_CAP_STEP,
   AUTO_RESTOCK_UNLOCK_SOLD,
-  canHoldItemType,
   computeStoreAttributes,
   ENCYCLOPEDIA_BUY_UNLOCK_SOLD,
   getAreaDangerAssessment,
@@ -43,7 +42,6 @@ import {
   getExpandAutoProcessSlotCapCost,
   getExpandAutoProcessSlotsCost,
   getExpandInventoryCost,
-  getExpandItemTypesCost,
   getExpandShelfCost,
   getExpeditionCost,
   getExpeditionDays,
@@ -53,7 +51,6 @@ import {
   getSaveSlotSummaries,
   getTotalAnimals,
   getUsedInventory,
-  getUsedItemTypes,
   isAreaBossUnlocked,
   isCarpenterOrAnimalOpen,
   isFruitMarketDay,
@@ -140,7 +137,6 @@ interface TownPanelProps {
   onCancelNewspaper: () => void;
   onExpandShelf: () => void;
   onExpandInventory: () => void;
-  onExpandItemTypes: () => void;
   onExpandAutoProcessSlots: () => void;
   onExpandAutoProcessSlotCap: (slotIndex: number) => void;
   onCleanDirt: () => void;
@@ -320,7 +316,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onCancelNewspaper,
   onExpandShelf,
   onExpandInventory,
-  onExpandItemTypes,
   onExpandAutoProcessSlots,
   onExpandAutoProcessSlotCap,
   onCleanDirt,
@@ -398,8 +393,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   });
   const usedInventory = getUsedInventory(state);
   const freeInventory = Math.max(0, state.maxInventory - usedInventory);
-  const usedItemTypes = getUsedItemTypes(state);
-  const maxItemTypes = state.maxItemTypes ?? 6;
   const totalAnimals = getTotalAnimals(state);
   const storeAttrs = computeStoreAttributes(state);
 
@@ -552,7 +545,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
 
   const nextShelfCost = getExpandShelfCost(state.shelfCount);
   const nextInventoryCost = getExpandInventoryCost(state.maxInventory);
-  const nextItemTypesCost = getExpandItemTypesCost(maxItemTypes);
   const autoProcessSlots = state.autoProcessSlots ?? 1;
   const nextAutoSlotCost = getExpandAutoProcessSlotsCost(autoProcessSlots);
   const marketBankOpen = isMarketOrBankOpen(state.timeMinutes);
@@ -1366,7 +1358,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               `倉庫 → 棚${targetShelfSlot + 1}に陳列`,
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#9a6736]/70 text-[#fde68a] text-[12px] font-bold tabular-nums whitespace-nowrap">
-                  種類 {usedItemTypes}/{maxItemTypes} ・ 在庫 {usedInventory}/{state.maxInventory}
+                  在庫 {usedInventory}/{state.maxInventory}
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#e2aa3b]/70 text-[#fff1b8] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
                   倉庫資産 {warehouseTotalValue.toLocaleString()}G
@@ -1754,15 +1746,12 @@ export const TownPanel: React.FC<TownPanelProps> = ({
           const bulkPreview = (() => {
             let simGold = state.gold;
             let simFree = freeInventory;
-            let simTypes = usedItemTypes;
             let kinds = 0;
             let qty = 0;
             let cost = 0;
             for (const m of filteredMarketItems) {
               const mStock = state.marketStocks[m.itemId] ?? 0;
               if (mStock <= 0 || simFree <= 0) continue;
-              const isNew = (state.inventory[m.itemId] ?? 0) <= 0;
-              if (isNew && simTypes >= maxItemTypes) continue;
               const want = bulkBuyQty === 'max' ? mStock : bulkBuyQty;
               const affordable = m.buyPrice > 0 ? Math.floor(simGold / m.buyPrice) : 0;
               const actual = Math.min(want, mStock, simFree, affordable);
@@ -1770,7 +1759,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
               const sub = actual * m.buyPrice;
               simGold -= sub;
               simFree -= actual;
-              if (isNew) simTypes += 1;
               kinds += 1;
               qty += actual;
               cost += sub;
@@ -1794,7 +1782,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             {renderPanelHeader(
               headerTitle,
               <span className="px-2 py-0.5 rounded-full bg-black/35 border border-white/25 text-amber-100 text-[12px] font-bold tabular-nums whitespace-nowrap">
-                {marketBankOpen ? '営業中 〜19:00' : '閉店中'} ・ 在庫 {usedInventory}/{state.maxInventory} ・ 種類 {usedItemTypes}/{maxItemTypes}
+                {marketBankOpen ? '営業中 〜19:00' : '閉店中'} ・ 在庫 {usedInventory}/{state.maxInventory}
               </span>,
               marketTheme
             )}
@@ -2337,43 +2325,42 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 );
                 const shelfPct = Math.min(100, (state.shelfCount / MAX_SHELF_SLOTS) * 100);
                 const invPct = Math.min(100, (usedInventory / Math.max(1, state.maxInventory)) * 100);
-                const typePct = Math.min(100, (usedItemTypes / Math.max(1, maxItemTypes)) * 100);
                 return (
                 <div
                   className="flex-1 min-h-0 grid grid-cols-[minmax(0,44fr)_minmax(0,56fr)] gap-2.5 overflow-hidden"
                   data-testid="daiku-layout"
                 >
-                  {/* Left Column: 3 Equal-Height Shop Facility Cards */}
-                  <div className="grid grid-rows-3 gap-2 min-h-0 h-full" data-testid="daiku-shop-col">
+                  {/* Left Column: 2 Equal-Height Shop Facility Cards */}
+                  <div className="grid grid-rows-2 gap-2.5 min-h-0 h-full" data-testid="daiku-shop-col">
                     {/* 1. Shelves */}
-                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#b45309]/60 min-h-0">
+                    <div className="parchment-box rounded-[10px] px-3.5 py-3.5 flex flex-col justify-between gap-2.5 border-2 border-[#b45309]/60 min-h-0">
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#fef3c7] border border-[#d97706] flex items-center justify-center shrink-0 shadow-sm">
-                            <RpgIcon name="shelf" className="w-5 h-5" />
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#fef3c7] border border-[#d97706] flex items-center justify-center shrink-0 shadow-sm">
+                            <RpgIcon name="shelf" className="w-6 h-6" />
                           </div>
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
+                            <span className="text-[17px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
                               売り棚を増設
                             </span>
-                            <span className="px-1.5 py-[2px] rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                            <span className="px-1.5 py-[2px] rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e] text-[11px] font-black leading-none shrink-0 whitespace-nowrap">
                               +1棚
                             </span>
                           </div>
                         </div>
                         <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
-                          <span className="text-[18px] font-black text-[#92400e]">{state.shelfCount}</span>
-                          <span className="text-[12px] font-extrabold text-[#6e4526]"> / {MAX_SHELF_SLOTS} 棚</span>
+                          <span className="text-[21px] font-black text-[#92400e]">{state.shelfCount}</span>
+                          <span className="text-[13px] font-extrabold text-[#6e4526]"> / {MAX_SHELF_SLOTS} 棚</span>
                         </div>
                       </div>
-                      <div className="flex flex-col gap-1">
-                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="h-3 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
                           <div
                             className="h-full bg-gradient-to-r from-amber-500 to-yellow-400"
                             style={{ width: `${shelfPct}%` }}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
+                        <div className="flex items-center justify-between text-[12.5px] font-bold text-[#6e4526] tabular-nums leading-none">
                           <span>空き棚 {emptyShelfCount}棚</span>
                           <span>{state.shelfCount >= MAX_SHELF_SLOTS ? '最大' : `次 ${state.shelfCount + 1}棚`}</span>
                         </div>
@@ -2382,7 +2369,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         type="button"
                         disabled={state.shelfCount >= MAX_SHELF_SLOTS || !carpenterAnimalOpen || state.gold < nextShelfCost}
                         onClick={onExpandShelf}
-                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                        className="h-[44px] parchment-pill-btn is-active text-[14.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
                       >
                         {state.shelfCount >= MAX_SHELF_SLOTS
                           ? '最大まで増設済み'
@@ -2391,34 +2378,34 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                     </div>
 
                     {/* 2. Warehouse Capacity */}
-                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#0284c7]/55 min-h-0">
+                    <div className="parchment-box rounded-[10px] px-3.5 py-3.5 flex flex-col justify-between gap-2.5 border-2 border-[#0284c7]/55 min-h-0">
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#e0f2fe] border border-[#0284c7] flex items-center justify-center shrink-0 shadow-sm">
-                            <RpgIcon name="crate" className="w-5 h-5" />
+                          <div className="w-[40px] h-[40px] rounded-[8px] bg-[#e0f2fe] border border-[#0284c7] flex items-center justify-center shrink-0 shadow-sm">
+                            <RpgIcon name="crate" className="w-6 h-6" />
                           </div>
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
+                            <span className="text-[17px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
                               倉庫容量を拡張
                             </span>
-                            <span className="px-1.5 py-[2px] rounded-full bg-[#e0f2fe] border border-[#0284c7] text-[#075985] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
+                            <span className="px-1.5 py-[2px] rounded-full bg-[#e0f2fe] border border-[#0284c7] text-[#075985] text-[11px] font-black leading-none shrink-0 whitespace-nowrap">
                               +50個
                             </span>
                           </div>
                         </div>
                         <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
-                          <span className="text-[18px] font-black text-[#075985]">{state.maxInventory.toLocaleString()}</span>
-                          <span className="text-[12px] font-extrabold text-[#6e4526]"> 個</span>
+                          <span className="text-[21px] font-black text-[#075985]">{state.maxInventory.toLocaleString()}</span>
+                          <span className="text-[13px] font-extrabold text-[#6e4526]"> 個</span>
                         </div>
                       </div>
-                      <div className="flex flex-col gap-1">
-                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="h-3 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
                           <div
                             className="h-full bg-gradient-to-r from-sky-500 to-cyan-400"
                             style={{ width: `${invPct}%` }}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
+                        <div className="flex items-center justify-between text-[12.5px] font-bold text-[#6e4526] tabular-nums leading-none">
                           <span>使用 {usedInventory.toLocaleString()}個</span>
                           <span>空き {freeInventory.toLocaleString()}個</span>
                         </div>
@@ -2427,52 +2414,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                         type="button"
                         disabled={!carpenterAnimalOpen || state.gold < nextInventoryCost}
                         onClick={onExpandInventory}
-                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                        className="h-[44px] parchment-pill-btn is-active text-[14.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
                       >
                         {`${nextInventoryCost.toLocaleString()} G で拡張（→ ${(state.maxInventory + 50).toLocaleString()}個）`}
-                      </button>
-                    </div>
-
-                    {/* 3. Warehouse Item Types */}
-                    <div className="parchment-box rounded-[10px] px-3 py-2.5 flex flex-col justify-between gap-1.5 border-2 border-[#4f46e5]/55 min-h-0">
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-[34px] h-[34px] rounded-[8px] bg-[#e0e7ff] border border-[#4f46e5] flex items-center justify-center shrink-0 shadow-sm">
-                            <RpgIcon name="clipboard" className="w-5 h-5" />
-                          </div>
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[15.5px] font-black text-[#2c1509] whitespace-nowrap leading-tight">
-                              保管種類枠を拡張
-                            </span>
-                            <span className="px-1.5 py-[2px] rounded-full bg-[#e0e7ff] border border-[#4f46e5] text-[#3730a3] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
-                              +2種
-                            </span>
-                          </div>
-                        </div>
-                        <div className="tabular-nums whitespace-nowrap shrink-0 leading-none">
-                          <span className="text-[18px] font-black text-[#3730a3]">{maxItemTypes}</span>
-                          <span className="text-[12px] font-extrabold text-[#6e4526]"> 種</span>
-                        </div>
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <div className="h-2.5 rounded-full bg-[#e6d5b8] overflow-hidden border border-[#a88255]">
-                          <div
-                            className="h-full bg-gradient-to-r from-indigo-500 to-violet-400"
-                            style={{ width: `${typePct}%` }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between text-[11px] font-bold text-[#6e4526] tabular-nums leading-none">
-                          <span>使用 {usedItemTypes}種</span>
-                          <span>空き {Math.max(0, maxItemTypes - usedItemTypes)}種</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!carpenterAnimalOpen || state.gold < nextItemTypesCost}
-                        onClick={onExpandItemTypes}
-                        className="h-[36px] parchment-pill-btn is-active text-[13.5px] font-black tabular-nums cursor-pointer disabled:opacity-45 whitespace-nowrap"
-                      >
-                        {`${nextItemTypesCost.toLocaleString()} G で拡張（→ ${maxItemTypes + 2}種）`}
                       </button>
                     </div>
                   </div>
@@ -3517,7 +3461,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                 </div>
                 <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-bold text-[#5c3018] shrink-0">
                   <span className="truncate">累計100個販売で自動仕入れ解放・累計999個販売で図鑑からいつでも再仕入れ可能</span>
-                  <span className="tabular-nums whitespace-nowrap shrink-0">倉庫 {usedInventory}/{state.maxInventory}・{usedItemTypes}/{maxItemTypes}種</span>
+                  <span className="tabular-nums whitespace-nowrap shrink-0">倉庫 {usedInventory}/{state.maxInventory}個</span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 flex-1 overflow-y-auto pr-1 content-start">
                   {encPageItems.length === 0 ? (
@@ -3536,10 +3480,9 @@ export const TownPanel: React.FC<TownPanelProps> = ({
                       const unitCost = canRepurchase ? getDirectWholesaleUnitPrice(state, it.id) : 0;
                       const stock = state.inventory[it.id] ?? 0;
                       const freeSpace = getFreeInventory(state);
-                      const typeOk = canHoldItemType(state, it.id);
-                      const canBuy1 = typeOk && freeSpace >= 1 && state.gold >= unitCost;
-                      const canBuy10 = typeOk && freeSpace >= 1 && state.gold >= unitCost * Math.min(10, freeSpace);
-                      const canBuyMax = typeOk && freeSpace >= 1 && state.gold >= unitCost;
+                      const canBuy1 = freeSpace >= 1 && state.gold >= unitCost;
+                      const canBuy10 = freeSpace >= 1 && state.gold >= unitCost * Math.min(10, freeSpace);
+                      const canBuyMax = freeSpace >= 1 && state.gold >= unitCost;
                       return (
                         <div
                           key={it.id}

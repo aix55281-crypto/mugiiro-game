@@ -45,7 +45,6 @@ import {
   expandAutoProcessSlots,
   expandAutoProcessSlotCap,
   expandInventory,
-  expandItemTypes,
   expandShelf,
   finalizeOfferSale,
   getOwnedProcessableItems,
@@ -739,11 +738,6 @@ export default function App() {
     setGame((prev) => expandInventory(prev));
   }, []);
 
-  const handleExpandItemTypes = useCallback(() => {
-    playSfx('action', soundRef.current);
-    setGame((prev) => expandItemTypes(prev));
-  }, []);
-
   const handleExpandAutoProcessSlotCap = useCallback((slotIndex: number) => {
     playSfx('alchemy_ok', soundRef.current);
     setGame((prev) => expandAutoProcessSlotCap(prev, slotIndex));
@@ -1324,7 +1318,6 @@ export default function App() {
                     onCancelNewspaper={handleCancelNewspaper}
                     onExpandShelf={handleExpandShelf}
                     onExpandInventory={handleExpandInventory}
-                    onExpandItemTypes={handleExpandItemTypes}
                     onExpandAutoProcessSlots={handleExpandAutoProcessSlots}
                     onExpandAutoProcessSlotCap={handleExpandAutoProcessSlotCap}
                     onCleanDirt={handleCleanDirt}

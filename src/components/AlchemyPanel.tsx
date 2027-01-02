@@ -12,7 +12,6 @@ import {
   ProcessBatchSize,
 } from '../game/gameData';
 import {
-  canFitProcessedOutput,
   getAutoProcessSlotCap,
   getAutoProcessSlotGrade,
   getDirectWholesaleUnitPrice,
@@ -125,15 +124,6 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
   const plannedCount = procSpec.impossible
     ? 0
     : getMaxFeasibleProcessCount(state, stock, requiredInput);
-  const canFitType =
-    selectedItem && outDef
-      ? canFitProcessedOutput(
-          state,
-          selectedItem.id,
-          outDef.id,
-          plannedCount > 0 ? plannedCount * requiredInput : requiredInput
-        )
-      : true;
 
   const autoSlots = state.autoProcessSlots ?? 1;
   const autoIds = (state.autoProcessItemIds ?? []).slice(0, autoSlots);
@@ -558,7 +548,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                         {/* Execute CTA */}
                         <div
                           className={`w-full py-2.5 px-3 rounded-[8px] border-2 text-center shrink-0 ${
-                            unlocked && !procSpec.impossible && plannedCount > 0 && canFitType
+                            unlocked && !procSpec.impossible && plannedCount > 0
                               ? 'bg-gradient-to-b from-[#fde68a] via-[#f59e0b] to-[#d97706] border-[#4a2410] text-[#241005] shadow-[0_2px_0_#4a2410]'
                               : 'bg-[#e6d6bc] border-[#8c5a2b]/70 text-[#5a3316]'
                           }`}
@@ -572,12 +562,6 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           ) : plannedCount <= 0 ? (
                             <div className="text-[13.5px] font-black whitespace-nowrap">
                               HPまたは本日の残り時間が不足しています
-                            </div>
-                          ) : !canFitType ? (
-                            <div className="flex flex-col items-center leading-tight gap-0.5">
-                              <span className="text-[13.5px] font-black whitespace-nowrap">
-                                種類枠がいっぱい（空き枠が必要）
-                              </span>
                             </div>
                           ) : (
                             <div className="flex flex-col items-center leading-tight gap-0.5">

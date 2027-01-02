@@ -158,27 +158,18 @@ export function getUsedItemTypes(state: GameState): number {
   return Object.values(state.inventory).filter((n) => (n || 0) > 0).length;
 }
 
-export function canHoldItemType(state: GameState, itemId: number): boolean {
-  if ((state.inventory[itemId] ?? 0) > 0) return true;
-  const maxTypes = state.maxItemTypes ?? 6;
-  return getUsedItemTypes(state) < maxTypes;
+// 保管種類枠の上限は撤廃済みのため常に true を返す（既存セーブ互換のため関数と型は維持）
+export function canHoldItemType(_state: GameState, _itemId: number): boolean {
+  return true;
 }
 
 export function canFitProcessedOutput(
-  state: Pick<GameState, 'inventory' | 'maxItemTypes'>,
-  inputItemId: number,
-  outputItemId: number,
-  consumedInputQty: number
+  _state: Pick<GameState, 'inventory' | 'maxItemTypes'>,
+  _inputItemId: number,
+  _outputItemId: number,
+  _consumedInputQty: number
 ): boolean {
-  if ((state.inventory[outputItemId] ?? 0) > 0) return true;
-  const maxTypes = state.maxItemTypes ?? 6;
-  let usedTypesAfterInput = 0;
-  for (const [k, rawQty] of Object.entries(state.inventory)) {
-    const id = Number(k);
-    const qty = id === inputItemId ? Math.max(0, (rawQty || 0) - consumedInputQty) : (rawQty || 0);
-    if (qty > 0) usedTypesAfterInput += 1;
-  }
-  return usedTypesAfterInput < maxTypes;
+  return true;
 }
 
 const SHELF_EXPANSION_COSTS = [2000, 3500, 5500, 8500, 12500, 18000, 25000] as const;
@@ -2324,11 +2315,10 @@ export function closeDayAndStartNextMorning(
     !isMonthEndClosing && state.dirt >= 25 ? false : (state.monthlyCleanAwardEligible ?? true);
   const animals = state.animals ?? INITIAL_ANIMALS;
   const activeFlags = { ...INITIAL_ANIMAL_ACTIVE, ...(state.animalActive ?? {}) };
-  const maxTypes = state.maxItemTypes ?? 6;
   const notes: string[] = [];
 
   // 7a. Morning Expiration Check (decrements daysLeft by 1; discards all <= 0 including leftover newspaper!)
-  //     Run BEFORE auto-processing so freed warehouse slots/types are accurately available.
+  //     Run BEFORE auto-processing so freed warehouse space is accurately available.
   const expRes = advanceMorningExpiration(inventory, inventoryBatches);
   inventory = expRes.nextInventory;
   inventoryBatches = expRes.nextBatches;
@@ -2344,11 +2334,10 @@ export function closeDayAndStartNextMorning(
   }
 
   // 7b. Magic Automatic Processing (NO HP cost / limit; separate raw material procurement;
-  //     strictly respects state.maxInventory free space, item type limit, gold, and slot target/cap!)
+  //     strictly respects state.maxInventory free space, gold, and slot target/cap!)
   let totalSynthesized = state.totalSynthesized;
   let autoProcPurchaseCost = 0;
   let autoProcCapLimited = false;
-  let autoProcTypeLimited = false;
   const autoProcParts: string[] = [];
   const autoProcMatParts: string[] = [];
   const autoProcOutputs: Array<{ itemId: number; qty: number; bonusQty?: number }> = [];
@@ -2369,14 +2358,6 @@ export function closeDayAndStartNextMorning(
     if (lock.locked) continue;
     const spec = getProcessSpec(def, tech, state);
     if (spec.impossible || spec.requiredInput <= 0) continue;
-    const outAlreadyHeld = (inventory[outDef.id] ?? 0) > 0;
-    if (!outAlreadyHeld) {
-      const usedTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-      if (usedTypes >= maxTypes) {
-        autoProcTypeLimited = true;
-        continue;
-      }
-    }
     const slotCap = getAutoProcessSlotCap(state, slotIdx);
     const grade = getAutoProcessSlotGrade(slotCap);
     const targetAttempts = getEffectiveAutoProcessTarget(state, slotIdx, autoItemId);
@@ -2427,11 +2408,6 @@ export function closeDayAndStartNextMorning(
 
   // 7d. Morning animal production (fresh maxDays!) & Ruveru nightly helper
   const addWithCap = (itemId: number, amount: number): number => {
-    const isNewType = (inventory[itemId] ?? 0) <= 0;
-    if (isNewType) {
-      const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-      if (currentTypes >= maxTypes) return 0;
-    }
     const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
     const space = Math.max(0, state.maxInventory - used);
     const actual = Math.min(space, amount);
@@ -2519,8 +2495,6 @@ export function closeDayAndStartNextMorning(
     );
   } else if (autoProcCapLimited) {
     notes.push(`自動加工: 倉庫の在庫上限（${state.maxInventory}個）のため見送り`);
-  } else if (autoProcTypeLimited) {
-    notes.push(`自動加工: 保管種類枠の上限（${maxTypes}種）のため見送り`);
   }
 
   let autoRestockTotalQty = 0;
@@ -2538,9 +2512,7 @@ export function closeDayAndStartNextMorning(
     const targetLimit = newspaperDailyQty;
     const currentStock = inventory[NEWSPAPER_ITEM_ID] ?? 0;
     const needed = Math.max(0, targetLimit - currentStock);
-    const isNewType = currentStock <= 0;
-    const currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
-    if (needed > 0 && (!isNewType || currentTypes < maxTypes)) {
+    if (needed > 0) {
       const buyPrice = getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
       const used = Object.values(inventory).reduce((s, n) => s + Math.max(0, n || 0), 0);
       const freeSpace = Math.max(0, state.maxInventory - used);
@@ -3458,13 +3430,6 @@ export function buyFromMarket(state: GameState, itemId: number, qty: number): Ga
   }
   const mDef = getAvailableMarketItems(state).find((m) => m.itemId === itemId);
   if (!mDef || qty <= 0) return state;
-  if (!canHoldItemType(state, itemId)) {
-    const maxTypes = state.maxItemTypes ?? 6;
-    return {
-      ...state,
-      townMessage: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）！「大工」で種類枠を増築するか、不要な商品を捨ててください。`,
-    };
-  }
   const mStock = state.marketStocks[itemId] ?? 0;
   const free = getFreeInventory(state);
   const actualQty = Math.min(qty, mStock, free);
@@ -3517,14 +3482,11 @@ export function buyAllFromMarket(
   const inventory = { ...state.inventory };
   const marketStocks = { ...state.marketStocks };
   let discoveredItemIds = [...(state.discoveredItemIds ?? [])];
-  const maxTypes = state.maxItemTypes ?? 6;
-  let currentTypes = Object.values(inventory).filter((n) => (n || 0) > 0).length;
   let free = getFreeInventory(state);
 
   let boughtKinds = 0;
   let boughtTotalQty = 0;
   let totalCost = 0;
-  let skippedType = 0;
   let skippedGold = 0;
   let skippedSpace = 0;
   const boughtItemIds: number[] = [];
@@ -3538,11 +3500,6 @@ export function buyAllFromMarket(
       skippedSpace += 1;
       continue;
     }
-    const isNewType = (inventory[itemId] ?? 0) <= 0;
-    if (isNewType && currentTypes >= maxTypes) {
-      skippedType += 1;
-      continue;
-    }
     const want = qtyPerItem === 'max' ? mStock : Math.max(1, qtyPerItem);
     const affordable = mDef.buyPrice > 0 ? Math.floor(gold / mDef.buyPrice) : 0;
     const actualQty = Math.min(want, mStock, free, affordable);
@@ -3553,7 +3510,6 @@ export function buyAllFromMarket(
     const cost = mDef.buyPrice * actualQty;
     gold -= cost;
     free -= actualQty;
-    if (isNewType) currentTypes += 1;
     inventory[itemId] = (inventory[itemId] ?? 0) + actualQty;
     marketStocks[itemId] = mStock - actualQty;
     discoveredItemIds = addDiscoveredItem(discoveredItemIds, itemId);
@@ -3567,11 +3523,9 @@ export function buyAllFromMarket(
     const reason =
       skippedSpace > 0
         ? '倉庫がいっぱいです！「大工」で容量を拡張してください。'
-        : skippedType > 0
-          ? `倉庫の種類枠（${maxTypes}種類）がいっぱいです！`
-          : skippedGold > 0
-            ? '所持金が足りません。'
-            : '購入できる在庫がありません。';
+        : skippedGold > 0
+          ? '所持金が足りません。'
+          : '購入できる在庫がありません。';
     return { ...state, townMessage: `一括購入できませんでした：${reason}` };
   }
 
@@ -3611,13 +3565,6 @@ export function buyFromEncyclopedia(
   }
   const unitCost = getDirectWholesaleUnitPrice(state, itemId);
   if (unitCost <= 0) return state;
-  if (!canHoldItemType(state, itemId)) {
-    const maxTypes = state.maxItemTypes ?? 6;
-    return {
-      ...state,
-      townMessage: `倉庫の種類枠がいっぱいです（${maxTypes}種類まで）！「大工」で種類枠を増築するか、不要な商品を捨ててください。`,
-    };
-  }
   const free = getFreeInventory(state);
   if (free <= 0) {
     return {
@@ -3778,19 +3725,6 @@ export function performProcessing(
   // Tech no longer inflates from crafting — only level-up & special boss/goal rewards raise tech!
   const nextTime = state.timeMinutes + timeCost;
   const nextHp = Math.max(1, state.hp - hpCost);
-
-  if (!canFitProcessedOutput(state, itemId, outDef.id, consumedInput)) {
-    const maxTypes = state.maxItemTypes ?? 6;
-    return {
-      succeeded: false,
-      nextState: {
-        ...state,
-        processMessageLine1: `新規商品「${displayOutName}」を入れる種類枠がありません（${maxTypes}種まで）`,
-        processMessageLine2: '所持中の完成品になる加工や素材を使い切る加工なら実行可／大工で種類枠を増築できます。',
-        townMessage: `種類枠がいっぱいで新規商品「${displayOutName}」を加工できません（${maxTypes}種まで）。`,
-      },
-    };
-  }
 
   const nextInventory = {
     ...state.inventory,
@@ -4840,10 +4774,7 @@ export function runExploration(
     const rawQty =
       state.monthlyPolicy === 'saving' ? Math.ceil(combinedQty * 1.15) : combinedQty;
     const free = getFreeInventory(state);
-    const canHoldType = canHoldItemType(state, chosen.itemId);
-    const qty = canHoldType
-      ? Math.min(999, Math.max(1, Math.min(rawQty, free > 0 ? free : 1)))
-      : 0;
+    const qty = Math.min(999, Math.max(1, Math.min(rawQty, free > 0 ? free : 1)));
 
     const newlyDiscovered = !discovered.includes(chosen.dropKey);
     const nextDiscovered = newlyDiscovered ? [...discovered, chosen.dropKey] : discovered;
@@ -4969,7 +4900,7 @@ export function runExploration(
               }${injuryNote}${bonusItemName ? ` 戦利品:${bonusItemName}×${bonusQty}` : ''}${
                 newlyDiscovered ? '【新発見！】' : ''
               }${lvUp > 0 ? `（Lv+${lvUp}）` : ''}${unlockMsg}${bossReadyNote}`
-            : `${explorerName}は「${chosen.itemName}」を見つけたが、倉庫の種類枠がいっぱいで持ち帰れなかった…${injuryNote}`,
+            : `${explorerName}は「${chosen.itemName}」を見つけたが、倉庫がいっぱいで持ち帰れなかった…${injuryNote}`,
       },
     };
   }

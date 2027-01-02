@@ -155,31 +155,31 @@ function buildReportDialogue(report: ExpeditionReturnReport): ReportDialogueLine
     : injuryNote;
 
   if (report.succeeded && report.foundItemName) {
-    // 0個（倉庫の種類枠がいっぱいで持ち帰れなかった）
+    // 0個（倉庫がいっぱいで持ち帰れなかった）
     if (report.qty <= 0) {
       return isFiru
         ? [
             {
               speaker: 'explorer',
               expExpr: 'sweat',
-              text: `ただいまー…ティコ！「${report.areaName}」で「${report.foundItemName}」を見つけたのに、倉庫の種類枠がいっぱいで持ち帰れなかったよ…`,
+              text: `ただいまー…ティコ！「${report.areaName}」で「${report.foundItemName}」を見つけたのに、倉庫がいっぱいで持ち帰れなかったよ…`,
             },
             {
               speaker: 'tico',
               ticoExpr: 'surprised',
-              text: `あっ、本当だ！大工さんに種類枠を増築してもらうか、不要な商品を整理しなきゃね！`,
+              text: `あっ、本当だ！大工さんに倉庫の容量を拡張してもらうか、不要な商品を整理しなきゃね！`,
             },
           ]
         : [
             {
               speaker: 'explorer',
               expExpr: 'sad',
-              text: `戻ったぞ。「${report.areaName}」で「${report.foundItemName}」を見つけたが、倉庫の種類枠が満杯で持ち帰れなかった。`,
+              text: `戻ったぞ。「${report.areaName}」で「${report.foundItemName}」を見つけたが、倉庫が満杯で持ち帰れなかった。`,
             },
             {
               speaker: 'tico',
               ticoExpr: 'surprised',
-              text: `すみませんシオさん！倉庫を整理するか、大工さんに拡張をお願いしておきますね！`,
+              text: `すみませんシオさん！倉庫を整理するか、大工さんに容量拡張をお願いしておきますね！`,
             },
           ];
     }
