@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ASSET_PATHS, formatCompactCount, GameState } from '../game/gameData';
+import { ASSET_PATHS, formatCompactCount, formatShelfSoldCount, GameState } from '../game/gameData';
 import { CatEventType, CatSpotId, ShopCat } from './ShopCat';
 import { RpgIcon, RpgIconName } from './RpgIcon';
 import {
@@ -2178,7 +2178,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                                     {displayPrice}G
                                   </span>
                                 </div>
-                                <div className="grid grid-cols-[62px_1fr_auto] items-center gap-1 text-[12.5px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                                <div className="grid grid-cols-[56px_1fr_auto] items-center gap-1 text-[12.5px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
                                   {isOutOfStock ? (
                                     <span className="justify-self-start bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[11.5px] font-extrabold leading-none">
                                       売切
@@ -2187,7 +2187,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                                     <span className="text-left">在庫{stock}</span>
                                   )}
                                   <span className="text-left" title={`${sold.toLocaleString()}個`}>
-                                    販売{formatCompactCount(sold)}
+                                    販売{formatShelfSoldCount(sold)}
                                   </span>
                                   <span className="text-right text-[#8a4510]">需要{def.demand}</span>
                                 </div>

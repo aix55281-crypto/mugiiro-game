@@ -36,6 +36,15 @@ export function formatCompactCount(n: number): string {
   return String(v);
 }
 
+export function formatShelfSoldCount(n: number): string {
+  const v = Math.floor(Number.isFinite(n) ? n : 0);
+  const abs = Math.abs(v);
+  if (abs >= 100_000_000) return `${Math.trunc(v / 100_000_000)}億`;
+  if (abs >= 10_000_000) return `${Math.trunc(v / 10_000_000)}千万`;
+  if (abs >= 100_000) return `${Math.trunc(v / 10_000)}万`;
+  return v.toLocaleString();
+}
+
 export interface ItemSaleSummary {
   itemId: number;
   name: string;
