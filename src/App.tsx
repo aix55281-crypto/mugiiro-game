@@ -1252,7 +1252,9 @@ export default function App() {
               onSelectShelf={handleSelectShelf}
               onSwapShelfSlots={handleSwapShelfSlots}
               onOpenWarehouseForSlot={handleOpenWarehouseForSlot}
+              onPlaceOnShelf={handlePlaceOnShelf}
               onRemoveFromShelf={handleRemoveFromShelf}
+              onRemoveEmptyInventorySlot={handleRemoveEmptyInventorySlot}
               onOpenProcessForItem={handleOpenProcessForItem}
               onUseItem={handleUseItem}
               onDiscardItem={handleDiscardItem}

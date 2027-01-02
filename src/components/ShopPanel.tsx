@@ -363,7 +363,9 @@ interface ShopPanelProps {
   onSelectShelf: (slotIndex: number) => void;
   onSwapShelfSlots: (fromIndex: number, toIndex: number) => void;
   onOpenWarehouseForSlot: (slotIndex: number) => void;
+  onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
   onRemoveFromShelf: (slotIndex: number) => void;
+  onRemoveEmptyInventorySlot?: (itemId: number) => void;
   onOpenProcessForItem: (itemId: number) => void;
   onUseItem: (itemId: number) => void;
   onDiscardItem: (itemId: number, qty: number | 'all') => void;
@@ -981,7 +983,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onSelectShelf,
   onSwapShelfSlots,
   onOpenWarehouseForSlot,
+  onPlaceOnShelf,
   onRemoveFromShelf,
+  onRemoveEmptyInventorySlot,
   onOpenProcessForItem,
   onUseItem,
   onDiscardItem,
@@ -991,7 +995,19 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onCleanDirt,
   onOpenGoalInfo,
 }) => {
+  void onOpenWarehouseForSlot;
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
+  const [cabinetMode, setCabinetMode] = useState<'shelf' | 'warehouse'>('shelf');
+  const [whSort, setWhSort] = useState<'stock_desc' | 'expiry_asc' | 'price_desc' | 'demand_desc'>('stock_desc');
+  const [whFilter, setWhFilter] = useState<'all' | 'processable' | 'usable' | 'expiring'>('all');
+  const openInPlaceWarehouse = useCallback(
+    (slotIndex: number) => {
+      playSfx('tab', state.soundEnabled);
+      onSelectShelf(slotIndex);
+      setCabinetMode('warehouse');
+    },
+    [onSelectShelf, state.soundEnabled]
+  );
   const [shelfDrag, setShelfDrag] = useState<{
     fromSlot: number;
     itemId: number;
@@ -1881,211 +1897,526 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
             )}
           </div>
 
-          {/* RIGHT: Expanded Pixel-Art Wooden Display Shelf (64% width) */}
-          <div className="wood-shelf-cabinet h-full min-w-0 min-h-0 flex flex-col">
-            <div className="wood-shelf-body flex-1 min-h-0">
-              <div
-                className="grid grid-cols-2 grid-rows-5 grid-flow-col h-full p-[2px] gap-x-[8px] gap-y-[2px]"
-                role="listbox"
-                aria-label="商品棚"
-              >
-                {state.shelfSlots.map((itemId, slotIdx) => {
-                  const isUnlocked = slotIdx < state.shelfCount;
-                  const isSelected = slotIdx === state.selectedShelfIndex;
+          {/* RIGHT: In-Place Pixel-Art Wooden Cabinet (商品棚 ⇄ 倉庫, authentic Lemuore style!) */}
+          <div className="wood-shelf-cabinet h-full min-w-0 min-h-0 flex flex-col" data-testid="shop-cabinet">
+            {/* Compact Wooden Switcher Header: 商品棚 ⇄ 倉庫 */}
+            {(() => {
+              const onShelfSet = new Set(state.shelfSlots.filter((id): id is number => id !== null));
+              const nonShelfEntries = Object.entries(state.inventory)
+                .filter(([idStr]) => !onShelfSet.has(Number(idStr)))
+                .map(([idStr, count]) => ({
+                  def: getEffectiveItemDef(state, Number(idStr)),
+                  count: Math.max(0, count || 0),
+                }))
+                .filter(
+                  (e): e is { def: NonNullable<ReturnType<typeof getEffectiveItemDef>>; count: number } =>
+                    Boolean(e.def)
+                );
+              const filledShelfCount = state.shelfSlots
+                .slice(0, state.shelfCount)
+                .filter((id) => id !== null).length;
 
-                  if (!isUnlocked) {
-                    return (
+              return (
+                <>
+                  <div
+                    className="shrink-0 h-[30px] px-1.5 bg-gradient-to-b from-[#4a2611] to-[#2e1508] border-b-2 border-[#7c4d28] flex items-center justify-between gap-1.5"
+                    role="tablist"
+                    aria-label="商品棚と倉庫の切替"
+                  >
+                    <div className="flex items-center gap-1 min-w-0">
                       <button
-                        key={slotIdx}
                         type="button"
-                        onClick={() => onOpenPanel('outing')}
-                        className="wood-shelf-slot is-locked w-full h-full px-2 flex items-center justify-center text-[14.5px] font-bold text-amber-100/85 cursor-pointer hover:brightness-110"
-                      >
-                        <span className="px-2.5 py-0.5 rounded bg-[#231005]/75 border border-[#754723]/60 truncate">
-                          <span className="inline-flex items-center justify-center gap-1">
-                            <RpgIcon name="lock" className="w-3 h-3" />
-                            <span>棚{slotIdx + 1}（大工）</span>
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (itemId === null || !SPEC_ITEM_MAP[itemId]) {
-                    const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
-                    return (
-                      <button
-                        key={slotIdx}
-                        type="button"
-                        data-shelf-slot={slotIdx}
+                        role="tab"
+                        aria-selected={cabinetMode === 'shelf'}
+                        data-testid="cabinet-tab-shelf"
                         onClick={() => {
-                          if (state.selectedShelfIndex === slotIdx) {
-                            onOpenWarehouseForSlot(slotIdx);
-                          } else {
-                            onSelectShelf(slotIdx);
-                          }
+                          if (cabinetMode !== 'shelf') playSfx('tab', state.soundEnabled);
+                          setCabinetMode('shelf');
                         }}
-                        className={`wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center text-[13.5px] font-bold text-amber-100 cursor-pointer transition-transform ${
-                          isSelected ? 'is-selected' : ''
-                        } ${isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''}`}
+                        className={`h-[22px] px-2.5 rounded-[5px] border text-[11.5px] font-black leading-none cursor-pointer inline-flex items-center gap-1 whitespace-nowrap transition-all ${
+                          cabinetMode === 'shelf'
+                            ? 'bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border-[#3d1c0a] text-[#2c1509] shadow-sm'
+                            : 'bg-[#2a1306] border-[#7c4d28]/70 text-amber-100/85 hover:brightness-115'
+                        }`}
                       >
-                        <span className="px-2.5 py-0.5 rounded bg-[#2a1306]/72 border border-amber-200/40">
-                          {isDropTarget ? `ここに移動（棚${slotIdx + 1}）` : `＋ 棚${slotIdx + 1}に並べる`}
+                        <RpgIcon name="shelf" className="w-3 h-3 shrink-0" />
+                        <span>商品棚</span>
+                        <span className="tabular-nums opacity-85 text-[10px]">
+                          {filledShelfCount}/{state.shelfCount}
                         </span>
                       </button>
-                    );
-                  }
 
-                  const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
-                  const stock = state.inventory[itemId] ?? 0;
-                  const sold = state.soldCounts[itemId] ?? 0;
-                  const isOutOfStock = stock === 0;
-                  const saleEffect = shelfSales.find((s) => s.itemId === itemId) ?? null;
-                  const shelfDaysLeft = !isOutOfStock
-                    ? getShortestDaysLeft(state.inventoryBatches, itemId, stock)
-                    : null;
-                  const shelfExp = !isOutOfStock ? formatExpiryStatus(itemId, shelfDaysLeft) : null;
-                  const shelfLots = !isOutOfStock
-                    ? getLotBreakdown(state.inventoryBatches, itemId, stock)
-                    : null;
-                  const isShelfDiscounted =
-                    !isOutOfStock && isItemDiscountedExpiring(state.inventoryBatches, itemId, stock);
-                  const showExpiryBadge = shelfExp !== null && shelfExp.tone !== 'none';
-                  const displayPrice = isShelfDiscounted
-                    ? Math.max(1, Math.round(def.price * 0.85))
-                    : def.price;
-                  const shelfBadgeText =
-                    shelfExp && shelfLots
-                      ? shelfExp.tone === 'today'
-                        ? `当日`
-                        : isShelfDiscounted
-                          ? shelfLots.hasMultipleLots
-                            ? `見切${shelfLots.urgentQty}`
-                            : '見切'
-                          : shelfLots.hasMultipleLots && shelfLots.soonQty > 0
-                            ? `残2×${shelfLots.soonQty}`
-                            : shelfExp.shortText
-                      : '';
-                  const isDragSource = Boolean(shelfDrag?.active && shelfDrag.fromSlot === slotIdx);
-                  const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={cabinetMode === 'warehouse'}
+                        data-testid="cabinet-tab-warehouse"
+                        onClick={() => {
+                          if (cabinetMode !== 'warehouse') playSfx('tab', state.soundEnabled);
+                          setCabinetMode('warehouse');
+                        }}
+                        className={`h-[22px] px-2.5 rounded-[5px] border text-[11.5px] font-black leading-none cursor-pointer inline-flex items-center gap-1 whitespace-nowrap transition-all ${
+                          cabinetMode === 'warehouse'
+                            ? 'bg-gradient-to-b from-[#fde68a] to-[#e2aa3b] border-[#3d1c0a] text-[#2c1509] shadow-sm'
+                            : 'bg-[#2a1306] border-[#7c4d28]/70 text-amber-100/85 hover:brightness-115'
+                        }`}
+                      >
+                        <RpgIcon name="crate" className="w-3 h-3 shrink-0" />
+                        <span>倉庫</span>
+                        <span className="tabular-nums opacity-85 text-[10px]">
+                          {nonShelfEntries.length}品
+                        </span>
+                      </button>
+                    </div>
 
-                  return (
-                    <button
-                      key={slotIdx}
-                      type="button"
-                      data-shelf-slot={slotIdx}
-                      role="option"
-                      aria-selected={isSelected}
-                      onPointerDown={(e) => handleShelfPointerDown(e, slotIdx, itemId)}
-                      onPointerMove={handleShelfPointerMove}
-                      onPointerUp={(e) => finishShelfPointer(e, false)}
-                      onPointerCancel={(e) => finishShelfPointer(e, true)}
-                      onClick={() => {
-                        if (suppressShelfClickRef.current) {
-                          suppressShelfClickRef.current = false;
-                          return;
-                        }
-                        if (state.selectedShelfIndex === slotIdx) {
-                          onOpenWarehouseForSlot(slotIdx);
-                        } else {
-                          onSelectShelf(slotIdx);
-                        }
-                      }}
-                      className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-grab active:cursor-grabbing touch-none select-none min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 transition-transform ${
-                        isSelected ? 'is-selected' : ''
-                      } ${isDragSource ? 'opacity-45 scale-[0.97]' : ''} ${
-                        isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''
-                      } ${saleEffect ? 'animate-shelf-sold-flash z-20' : ''}`}
-                    >
-                      {/* Floating -N個 +XXG badge when this shelf sells */}
-                      {saleEffect && (
-                        <span
-                          key={saleEffect.effectId}
-                          className="animate-shelf-badge-float pointer-events-none absolute -top-2.5 right-1 z-30 px-1.5 py-0.5 rounded-full bg-amber-300 border border-[#3d1c0b] text-[#2c1509] text-[11px] font-extrabold tabular-nums leading-none shadow-md whitespace-nowrap"
-                          aria-hidden="true"
-                        >
-                          -{saleEffect.qty}個 +{saleEffect.subtotal.toLocaleString()}G
+                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                      {cabinetMode === 'warehouse' ? (
+                        <span className="px-2 py-[2px] rounded-full bg-[#1e3a5f] border border-[#fde047]/65 text-[#fef08a] text-[10.5px] font-black leading-none whitespace-nowrap">
+                          棚{state.selectedShelfIndex + 1}へ入替
+                        </span>
+                      ) : (
+                        <span className="px-2 py-[2px] rounded bg-[#1d0d04]/75 border border-[#8f5b2e]/60 text-amber-200/90 text-[10px] font-bold leading-none whitespace-nowrap">
+                          在庫 {usedInventory}/{state.maxInventory}
                         </span>
                       )}
+                    </div>
+                  </div>
 
-                      {/* Item Sprite seated on the 3D wooden shelf deck */}
-                      <div className="relative w-[52px] h-[52px] flex items-center justify-center shrink-0">
-                        <span
-                          className="absolute bottom-[1px] w-10 h-[5px] rounded-full bg-black/65 blur-[1px]"
-                          aria-hidden="true"
-                        />
-                        <img
-                          src={def.icon}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className={`item-pixel w-[48px] h-[48px] object-contain select-none shelf-item-shadow relative z-10 ${
-                            isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
-                          }`}
-                          draggable={false}
-                        />
-                        {/* Ghost copy gently lifting & fading off the shelf on sale */}
-                        {saleEffect && (
-                          <img
-                            key={`ghost-${saleEffect.effectId}`}
-                            src={def.icon}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            className="item-pixel animate-shelf-item-lift pointer-events-none w-[48px] h-[48px] object-contain select-none absolute inset-0 m-auto z-30"
-                            aria-hidden="true"
-                            draggable={false}
-                          />
-                        )}
-                        {isSelected && (
-                          <span
-                            className="absolute -top-0.5 -left-1 text-[13px] leading-none text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] z-20"
-                            aria-hidden="true"
-                          >
-                            <RpgIcon name="play" className="w-3 h-3" />
-                          </span>
-                        )}
-                        {showExpiryBadge && shelfExp && (
-                          <span
-                            className={`absolute -top-1 -right-1.5 px-1 py-[1px] rounded-[3px] text-[9.5px] font-black leading-none text-white shadow-sm border border-white/60 z-20 whitespace-nowrap ${
-                              shelfExp.tone === 'today' || shelfExp.tone === 'urgent'
-                                ? 'bg-[#dc2626]'
-                                : shelfExp.tone === 'soon'
-                                  ? 'bg-[#ea580c]'
-                                  : 'bg-[#2563eb]'
-                            }`}
-                            title={getBatchBreakdownText(state.inventoryBatches, itemId, stock) || shelfExp.text}
-                          >
-                            {shelfBadgeText}
-                          </span>
-                        )}
+                  {cabinetMode === 'shelf' ? (
+                    <div className="wood-shelf-body flex-1 min-h-0">
+                      <div
+                        className="grid grid-cols-2 grid-rows-5 grid-flow-col h-full p-[2px] gap-x-[8px] gap-y-[2px]"
+                        role="listbox"
+                        aria-label="商品棚"
+                        data-testid="shop-shelf-grid"
+                      >
+                        {state.shelfSlots.map((itemId, slotIdx) => {
+                          const isUnlocked = slotIdx < state.shelfCount;
+                          const isSelected = slotIdx === state.selectedShelfIndex;
+
+                          if (!isUnlocked) {
+                            return (
+                              <button
+                                key={slotIdx}
+                                type="button"
+                                onClick={() => onOpenPanel('outing')}
+                                className="wood-shelf-slot is-locked w-full h-full px-2 flex items-center justify-center text-[14px] font-bold text-amber-100/85 cursor-pointer hover:brightness-110"
+                              >
+                                <span className="px-2.5 py-0.5 rounded bg-[#231005]/75 border border-[#754723]/60 truncate">
+                                  <span className="inline-flex items-center justify-center gap-1">
+                                    <RpgIcon name="lock" className="w-3 h-3" />
+                                    <span>棚{slotIdx + 1}（大工）</span>
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          }
+
+                          if (itemId === null || !SPEC_ITEM_MAP[itemId]) {
+                            const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
+                            return (
+                              <button
+                                key={slotIdx}
+                                type="button"
+                                data-shelf-slot={slotIdx}
+                                onClick={() => openInPlaceWarehouse(slotIdx)}
+                                className={`wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center text-[13px] font-bold text-amber-100 cursor-pointer transition-transform ${
+                                  isSelected ? 'is-selected' : ''
+                                } ${isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''}`}
+                              >
+                                <span className="px-2.5 py-0.5 rounded bg-[#2a1306]/72 border border-amber-200/40">
+                                  {isDropTarget ? `ここに移動（棚${slotIdx + 1}）` : `＋ 棚${slotIdx + 1}に並べる`}
+                                </span>
+                              </button>
+                            );
+                          }
+
+                          const def = getEffectiveItemDef(state, itemId) ?? SPEC_ITEM_MAP[itemId];
+                          const stock = state.inventory[itemId] ?? 0;
+                          const sold = state.soldCounts[itemId] ?? 0;
+                          const isOutOfStock = stock === 0;
+                          const saleEffect = shelfSales.find((s) => s.itemId === itemId) ?? null;
+                          const shelfDaysLeft = !isOutOfStock
+                            ? getShortestDaysLeft(state.inventoryBatches, itemId, stock)
+                            : null;
+                          const shelfExp = !isOutOfStock ? formatExpiryStatus(itemId, shelfDaysLeft) : null;
+                          const shelfLots = !isOutOfStock
+                            ? getLotBreakdown(state.inventoryBatches, itemId, stock)
+                            : null;
+                          const isShelfDiscounted =
+                            !isOutOfStock && isItemDiscountedExpiring(state.inventoryBatches, itemId, stock);
+                          const showExpiryBadge = shelfExp !== null && shelfExp.tone !== 'none';
+                          const displayPrice = isShelfDiscounted
+                            ? Math.max(1, Math.round(def.price * 0.85))
+                            : def.price;
+                          const shelfBadgeText =
+                            shelfExp && shelfLots
+                              ? shelfExp.tone === 'today'
+                                ? `当日`
+                                : isShelfDiscounted
+                                  ? shelfLots.hasMultipleLots
+                                    ? `見切${shelfLots.urgentQty}`
+                                    : '見切'
+                                  : shelfLots.hasMultipleLots && shelfLots.soonQty > 0
+                                    ? `残2×${shelfLots.soonQty}`
+                                    : shelfExp.shortText
+                              : '';
+                          const isDragSource = Boolean(shelfDrag?.active && shelfDrag.fromSlot === slotIdx);
+                          const isDropTarget = Boolean(shelfDrag?.active && shelfDrag.overSlot === slotIdx && shelfDrag.fromSlot !== slotIdx);
+
+                          return (
+                            <button
+                              key={slotIdx}
+                              type="button"
+                              data-shelf-slot={slotIdx}
+                              role="option"
+                              aria-selected={isSelected}
+                              onPointerDown={(e) => handleShelfPointerDown(e, slotIdx, itemId)}
+                              onPointerMove={handleShelfPointerMove}
+                              onPointerUp={(e) => finishShelfPointer(e, false)}
+                              onPointerCancel={(e) => finishShelfPointer(e, true)}
+                              onClick={() => {
+                                if (suppressShelfClickRef.current) {
+                                  suppressShelfClickRef.current = false;
+                                  return;
+                                }
+                                if (state.selectedShelfIndex === slotIdx) {
+                                  openInPlaceWarehouse(slotIdx);
+                                } else {
+                                  onSelectShelf(slotIdx);
+                                }
+                              }}
+                              className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-grab active:cursor-grabbing touch-none select-none min-w-0 overflow-visible focus-visible:outline-2 focus-visible:outline-amber-400 transition-transform ${
+                                isSelected ? 'is-selected' : ''
+                              } ${isDragSource ? 'opacity-45 scale-[0.97]' : ''} ${
+                                isDropTarget ? 'ring-2 ring-amber-300 brightness-125 scale-[1.02] z-20' : ''
+                              } ${saleEffect ? 'animate-shelf-sold-flash z-20' : ''}`}
+                            >
+                              {/* Floating -N個 +XXG badge when this shelf sells */}
+                              {saleEffect && (
+                                <span
+                                  key={saleEffect.effectId}
+                                  className="animate-shelf-badge-float pointer-events-none absolute -top-2.5 right-1 z-30 px-1.5 py-0.5 rounded-full bg-amber-300 border border-[#3d1c0b] text-[#2c1509] text-[11px] font-extrabold tabular-nums leading-none shadow-md whitespace-nowrap"
+                                  aria-hidden="true"
+                                >
+                                  -{saleEffect.qty}個 +{saleEffect.subtotal.toLocaleString()}G
+                                </span>
+                              )}
+
+                              {/* Item Sprite seated on the 3D wooden shelf deck */}
+                              <div className="relative w-[50px] h-[50px] flex items-center justify-center shrink-0">
+                                <span
+                                  className="absolute bottom-[1px] w-9 h-[5px] rounded-full bg-black/65 blur-[1px]"
+                                  aria-hidden="true"
+                                />
+                                <img
+                                  src={def.icon}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className={`item-pixel w-[46px] h-[46px] object-contain select-none shelf-item-shadow relative z-10 ${
+                                    isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
+                                  }`}
+                                  draggable={false}
+                                />
+                                {saleEffect && (
+                                  <img
+                                    key={`ghost-${saleEffect.effectId}`}
+                                    src={def.icon}
+                                    alt=""
+                                    referrerPolicy="no-referrer"
+                                    className="item-pixel animate-shelf-item-lift pointer-events-none w-[46px] h-[46px] object-contain select-none absolute inset-0 m-auto z-30"
+                                    aria-hidden="true"
+                                    draggable={false}
+                                  />
+                                )}
+                                {isSelected && (
+                                  <span
+                                    className="absolute -top-0.5 -left-1 text-[13px] leading-none text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.95)] z-20"
+                                    aria-hidden="true"
+                                  >
+                                    <RpgIcon name="play" className="w-3 h-3" />
+                                  </span>
+                                )}
+                                {showExpiryBadge && shelfExp && (
+                                  <span
+                                    className={`absolute -top-1 -right-1.5 px-1 py-[1px] rounded-[3px] text-[9.5px] font-black leading-none text-white shadow-sm border border-white/60 z-20 whitespace-nowrap ${
+                                      shelfExp.tone === 'today' || shelfExp.tone === 'urgent'
+                                        ? 'bg-[#dc2626]'
+                                        : shelfExp.tone === 'soon'
+                                          ? 'bg-[#ea580c]'
+                                          : 'bg-[#2563eb]'
+                                    }`}
+                                    title={getBatchBreakdownText(state.inventoryBatches, itemId, stock) || shelfExp.text}
+                                  >
+                                    {shelfBadgeText}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Spacious Readable Price Plaque */}
+                              <div className="wood-price-tag flex-1 min-w-0 h-[92%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
+                                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                  <span className="text-[16.5px] font-black tracking-tight leading-none truncate text-[#241005]">
+                                    {def.name}
+                                  </span>
+                                  <span className={`text-[16px] font-black tabular-nums leading-none shrink-0 ${isShelfDiscounted ? 'text-[#b91c1c]' : 'text-[#8f3f06]'}`}>
+                                    {displayPrice}G
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-[62px_1fr_auto] items-center gap-1 text-[12.5px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                                  {isOutOfStock ? (
+                                    <span className="justify-self-start bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[11.5px] font-extrabold leading-none">
+                                      売切
+                                    </span>
+                                  ) : (
+                                    <span className="text-left">在庫{stock}</span>
+                                  )}
+                                  <span className="text-left">販売{sold}</span>
+                                  <span className="text-right text-[#8a4510]">需要{def.demand}</span>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
+                    </div>
+                  ) : (() => {
+                    const filtered = nonShelfEntries
+                      .filter(({ def, count }) => {
+                        if (whFilter === 'processable') return def.processingOutputId !== null;
+                        if (whFilter === 'usable') return Boolean(getItemUseEffect(def) || ADV_EXP_ITEM_MAP[def.id]);
+                        if (whFilter === 'expiring') {
+                          const d = getShortestDaysLeft(state.inventoryBatches, def.id, count);
+                          return d !== null && d <= 2;
+                        }
+                        return true;
+                      })
+                      .sort((a, b) => {
+                        if (whSort === 'expiry_asc') {
+                          const da = getShortestDaysLeft(state.inventoryBatches, a.def.id, a.count) ?? 9999;
+                          const db = getShortestDaysLeft(state.inventoryBatches, b.def.id, b.count) ?? 9999;
+                          return da - db || b.count - a.count;
+                        }
+                        if (whSort === 'price_desc') return b.def.price - a.def.price || b.count - a.count;
+                        if (whSort === 'demand_desc') return b.def.demand - a.def.demand || b.def.price - a.def.price;
+                        return b.count - a.count || b.def.price - a.def.price;
+                      });
 
-                      {/* Spacious Readable Price Plaque */}
-                      <div className="wood-price-tag flex-1 min-w-0 h-[92%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <span className="text-[17px] font-black tracking-tight leading-none truncate text-[#241005]">
-                            {def.name}
-                          </span>
-                          <span className={`text-[16.5px] font-black tabular-nums leading-none shrink-0 ${isShelfDiscounted ? 'text-[#b91c1c]' : 'text-[#8f3f06]'}`}>
-                            {displayPrice}G
-                          </span>
+                    return (
+                      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                        {/* Slim In-Place Filter & Sort Bar */}
+                        <div className="shrink-0 h-[26px] px-1.5 bg-[#361909] border-b border-[#6b3b19] flex items-center justify-between gap-1 text-[10.5px] font-black">
+                          <div className="flex items-center gap-1 min-w-0">
+                            {(
+                              [
+                                { id: 'all', label: '全' },
+                                { id: 'processable', label: '加工' },
+                                { id: 'usable', label: '使用' },
+                                { id: 'expiring', label: '期限' },
+                              ] as const
+                            ).map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => {
+                                  playSfx('tab', state.soundEnabled);
+                                  setWhFilter(f.id);
+                                }}
+                                className={`px-1.5 py-[2px] rounded border leading-none cursor-pointer whitespace-nowrap ${
+                                  whFilter === f.id
+                                    ? 'bg-[#fde68a] border-[#3d1c0a] text-[#2c1509]'
+                                    : 'bg-[#220e04] border-[#7c4d28]/60 text-amber-100/85 hover:brightness-125'
+                                }`}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {(
+                              [
+                                { id: 'stock_desc', label: '在庫' },
+                                { id: 'price_desc', label: '高値' },
+                                { id: 'demand_desc', label: '需要' },
+                                { id: 'expiry_asc', label: '期限近' },
+                              ] as const
+                            ).map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => {
+                                  playSfx('tab', state.soundEnabled);
+                                  setWhSort(s.id);
+                                }}
+                                className={`px-1.5 py-[2px] rounded border leading-none cursor-pointer whitespace-nowrap ${
+                                  whSort === s.id
+                                    ? 'bg-[#1e3a5f] border-[#fde047] text-[#fef08a]'
+                                    : 'bg-[#220e04] border-[#7c4d28]/60 text-amber-100/80 hover:brightness-125'
+                                }`}
+                              >
+                                {s.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-[62px_1fr_auto] items-center gap-1 text-[13px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
-                          {isOutOfStock ? (
-                            <span className="justify-self-start bg-[#a8241c] text-white px-1.5 py-[1px] rounded-[3px] text-[12px] font-extrabold leading-none">
-                              売切
-                            </span>
+
+                        {/* Same 2-Column Wooden Shelf Body */}
+                        <div
+                          className="wood-shelf-body flex-1 min-h-0 overflow-y-auto"
+                          data-testid="inline-warehouse-body"
+                        >
+                          {filtered.length === 0 ? (
+                            <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13.5px] font-bold text-amber-100 px-3 text-center">
+                              <span>該当する倉庫アイテムがありません</span>
+                              {whFilter !== 'all' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWhFilter('all')}
+                                  className="parchment-pill-btn is-active px-2.5 py-0.5 text-[12px] font-black cursor-pointer"
+                                >
+                                  全て表示
+                                </button>
+                              )}
+                            </div>
                           ) : (
-                            <span className="text-left">在庫{stock}</span>
+                            <div
+                              className="grid grid-cols-2 auto-rows-[64px] p-[2px] gap-x-[8px] gap-y-[2px]"
+                              role="listbox"
+                              aria-label="倉庫棚"
+                              data-testid="inline-warehouse-grid"
+                            >
+                              {filtered.map(({ def, count }) => {
+                                const useEffect = getItemUseEffect(def);
+                                const sold = state.soldCounts[def.id] ?? 0;
+                                const isOutOfStock = count <= 0;
+                                const whDaysLeft = !isOutOfStock
+                                  ? getShortestDaysLeft(state.inventoryBatches, def.id, count)
+                                  : null;
+                                const whExpFmt = !isOutOfStock
+                                  ? formatExpiryStatus(def.id, whDaysLeft)
+                                  : null;
+                                return (
+                                  <div
+                                    key={def.id}
+                                    role="option"
+                                    tabIndex={0}
+                                    data-testid={`inline-wh-slot-${def.id}`}
+                                    onClick={() => {
+                                      onPlaceOnShelf(state.selectedShelfIndex, def.id);
+                                      setCabinetMode('shelf');
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onPlaceOnShelf(state.selectedShelfIndex, def.id);
+                                        setCabinetMode('shelf');
+                                      }
+                                    }}
+                                    className="wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer select-none min-w-0 overflow-visible hover:brightness-105 focus-visible:outline-2 focus-visible:outline-amber-400"
+                                  >
+                                    <div className="relative w-[46px] h-[46px] flex items-center justify-center shrink-0">
+                                      <span
+                                        className="absolute bottom-[1px] w-8 h-[4px] rounded-full bg-black/65 blur-[1px]"
+                                        aria-hidden="true"
+                                      />
+                                      <img
+                                        src={def.icon}
+                                        alt={def.name}
+                                        className={`item-pixel w-[40px] h-[40px] object-contain select-none shelf-item-shadow relative z-10 ${
+                                          isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
+                                        }`}
+                                        draggable={false}
+                                      />
+                                      {whExpFmt && whExpFmt.tone !== 'none' && (
+                                        <span
+                                          className={`absolute -top-0.5 -right-1 px-1 py-[1px] rounded-[3px] text-[9px] font-black leading-none text-white border border-white/60 z-20 whitespace-nowrap ${
+                                            whExpFmt.tone === 'today' || whExpFmt.tone === 'urgent'
+                                              ? 'bg-[#dc2626]'
+                                              : whExpFmt.tone === 'soon'
+                                                ? 'bg-[#ea580c]'
+                                                : 'bg-[#2563eb]'
+                                          }`}
+                                        >
+                                          {whExpFmt.shortText}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="wood-price-tag flex-1 min-w-0 h-[90%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
+                                      <div className="flex items-center justify-between gap-1 min-w-0">
+                                        <span className="text-[14.5px] font-black tracking-tight leading-none truncate text-[#241005]">
+                                          {def.name}
+                                        </span>
+                                        <span className="text-[14px] font-black tabular-nums leading-none shrink-0 text-[#8f3f06]">
+                                          {def.price.toLocaleString()}G
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          {isOutOfStock ? (
+                                            <span className="bg-[#6b7280] text-white px-1 py-[1px] rounded-[3px] text-[10px] font-extrabold leading-none">
+                                              枠0
+                                            </span>
+                                          ) : (
+                                            <span className="font-extrabold text-[#2c1509]">
+                                              在庫{formatCompactCount(count)}
+                                            </span>
+                                          )}
+                                          <span className="text-[#6e4526] text-[10.5px]">
+                                            販{formatCompactCount(sold)}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {useEffect && count > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                onUseItem(def.id);
+                                              }}
+                                              title={useEffect.description}
+                                              className="px-1.5 py-[1px] rounded border border-[#166534] bg-[#dcfce7] text-[#14532d] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
+                                            >
+                                              使う
+                                            </button>
+                                          )}
+                                          {isOutOfStock && onRemoveEmptyInventorySlot && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                playSfx('action', state.soundEnabled);
+                                                onRemoveEmptyInventorySlot(def.id);
+                                              }}
+                                              title="空き枠を消す"
+                                              className="px-1.5 py-[1px] rounded border border-[#6b7280] bg-[#f3f4f6] text-[#374151] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
+                                            >
+                                              消
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              {filtered.length < 10 &&
+                                Array.from({ length: 10 - filtered.length }).map((_, i) => (
+                                  <div
+                                    key={`in-wh-empty-${i}`}
+                                    className="wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center opacity-50"
+                                    aria-hidden="true"
+                                  />
+                                ))}
+                            </div>
                           )}
-                          <span className="text-left">販売{sold}</span>
-                          <span className="text-right text-[#8a4510]">需要{def.demand}</span>
                         </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                    );
+                  })()}
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -2452,11 +2783,21 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
-                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                      data-testid="inspector-swap-btn"
+                      onClick={() => {
+                        if (cabinetMode === 'warehouse') {
+                          playSfx('tab', state.soundEnabled);
+                          setCabinetMode('shelf');
+                        } else {
+                          openInPlaceWarehouse(state.selectedShelfIndex);
+                        }
+                      }}
+                      className={`parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                        cabinetMode === 'warehouse' ? 'is-active' : ''
+                      }`}
                     >
-                      <RpgIcon name="crate" className="w-3.5 h-3.5" />
-                      <span>入替</span>
+                      <RpgIcon name={cabinetMode === 'warehouse' ? 'shelf' : 'crate'} className="w-3.5 h-3.5" />
+                      <span>{cabinetMode === 'warehouse' ? '棚に戻る' : '入替'}</span>
                     </button>
                     <button
                       type="button"
@@ -2614,7 +2955,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                 {state.selectedShelfIndex < state.shelfCount && (
                   <button
                     type="button"
-                    onClick={() => onOpenWarehouseForSlot(state.selectedShelfIndex)}
+                    onClick={() => openInPlaceWarehouse(state.selectedShelfIndex)}
                     className="parchment-pill-btn is-active px-4 py-2 text-[14px] font-black cursor-pointer shrink-0 inline-flex items-center gap-1.5"
                   >
                     <RpgIcon name="crate" className="w-4 h-4" />
