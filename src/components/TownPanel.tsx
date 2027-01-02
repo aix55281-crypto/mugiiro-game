@@ -96,7 +96,6 @@ export type BottomViewMode =
   | 'cave_scene'
   | 'daily_report'
   | 'market'
-  | 'warehouse'
   | 'outing'
   | 'explore'
   | 'special'
@@ -113,7 +112,6 @@ export interface ActiveExploration {
 interface TownPanelProps {
   state: GameState;
   viewMode: BottomViewMode;
-  targetShelfSlot: number;
   ambientLabel: string | null;
   activeExploration: ActiveExploration | null;
   initialSettingsTab?: 'settings' | 'info' | 'encyclopedia';
@@ -123,11 +121,6 @@ interface TownPanelProps {
   onBuyFromMarket: (itemId: number, qty: number) => void;
   onBuyAllFromMarket: (itemIds: number[], qtyPerItem: number | 'max') => void;
   onBuyFromEncyclopedia: (itemId: number, qty: number | 'max') => void;
-  onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
-  onUseItem: (itemId: number) => void;
-  onDiscardItem: (itemId: number, qty: number | 'all') => void;
-  onRemoveEmptyInventorySlot: (itemId: number) => void;
-  onInheritLovePiece: (itemId: number) => void;
   onRest: () => void;
   onDeposit: (amount: number) => void;
   onWithdraw: (amount: number) => void;
@@ -142,7 +135,6 @@ interface TownPanelProps {
   onCleanDirt: () => void;
   onBuyAnimal: (animalId: AnimalId) => void;
   onToggleAnimalActive: (animalId: AnimalId) => void;
-  onChangeAnimalProdMode: (mode: AnimalProductionMode) => void;
   onExplore: (explorer: ExplorerId, areaId: string, targetDropKey: string | null) => void;
   onEquipWeapon: (explorer: ExplorerId, weaponId: number | null) => void;
   onUseAdvExpItem: (explorer: ExplorerId, itemId: number) => void;
@@ -294,7 +286,6 @@ function buildRuveruDailyComment(
 export const TownPanel: React.FC<TownPanelProps> = ({
   state,
   viewMode,
-  targetShelfSlot,
   ambientLabel,
   activeExploration,
   initialSettingsTab = 'settings',
@@ -303,11 +294,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   onBuyFromMarket,
   onBuyAllFromMarket,
   onBuyFromEncyclopedia,
-  onPlaceOnShelf,
-  onUseItem,
-  onDiscardItem,
-  onRemoveEmptyInventorySlot,
-  onInheritLovePiece,
   onDeposit,
   onWithdraw,
   onRepayDebt,
@@ -352,13 +338,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
   const [settingsTab, setSettingsTab] = useState<'settings' | 'info' | 'encyclopedia'>(initialSettingsTab);
   const [encCategory, setEncCategory] = useState<string>('全て');
   const [encPage, setEncPage] = useState<number>(0);
-  const [warehouseSort, setWarehouseSort] = useState<
-    'stock_desc' | 'value_desc' | 'rank_desc' | 'price_desc' | 'price_asc' | 'demand_desc' | 'expiry_asc' | 'id_asc'
-  >('stock_desc');
-  const [warehouseFilter, setWarehouseFilter] = useState<
-    'all' | 'expiring' | '薬品' | '食品' | '生活用品' | '名産品' | '武器' | 'processable' | 'usable'
-  >('all');
-  const [discardTargetId, setDiscardTargetId] = useState<number | null>(null);
   const [slotRefreshTick, setSlotRefreshTick] = useState(0);
   const [confirmOverwriteSlot, setConfirmOverwriteSlot] = useState<SaveSlotId | null>(null);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<SaveSlotId | null>(null);
@@ -486,41 +465,6 @@ export const TownPanel: React.FC<TownPanelProps> = ({
       </header>
     );
   };
-
-  const onShelfItemIds = new Set(
-    state.shelfSlots.filter((id): id is number => id !== null)
-  );
-  const allWarehouseItems = Object.entries(state.inventory)
-    .filter(([idStr]) => !onShelfItemIds.has(Number(idStr)))
-    .map(([idStr, count]) => ({ def: getEffectiveItemDef(state, Number(idStr)), count: Math.max(0, count || 0) }))
-    .filter((entry): entry is { def: NonNullable<ReturnType<typeof getEffectiveItemDef>>; count: number } => !!entry.def);
-  const warehouseTotalValue = allWarehouseItems.reduce((sum, e) => sum + e.def.price * e.count, 0);
-  const warehouseItems = allWarehouseItems
-    .filter(({ def, count }) => {
-      if (warehouseFilter === 'all') return true;
-      if (warehouseFilter === 'expiring') {
-        const d = getShortestDaysLeft(state.inventoryBatches, def.id, count);
-        return d !== null && d <= 2;
-      }
-      if (warehouseFilter === 'processable') return def.processingOutputId !== null;
-      if (warehouseFilter === 'usable') return Boolean(getItemUseEffect(def) || ADV_EXP_ITEM_MAP[def.id]);
-      if (warehouseFilter === '武器') return isWeaponItem(def.id) || def.category === '武器';
-      return def.category === warehouseFilter;
-    })
-    .sort((a, b) => {
-      if (warehouseSort === 'expiry_asc') {
-        const da = getShortestDaysLeft(state.inventoryBatches, a.def.id, a.count) ?? 9999;
-        const db = getShortestDaysLeft(state.inventoryBatches, b.def.id, b.count) ?? 9999;
-        return da - db || b.count - a.count || a.def.id - b.def.id;
-      }
-      if (warehouseSort === 'stock_desc') return b.count - a.count || b.def.price - a.def.price || a.def.id - b.def.id;
-      if (warehouseSort === 'value_desc') return b.def.price * b.count - a.def.price * a.count || b.count - a.count;
-      if (warehouseSort === 'rank_desc') return getItemRank(b.def) - getItemRank(a.def) || b.def.price - a.def.price;
-      if (warehouseSort === 'price_desc') return b.def.price - a.def.price || b.count - a.count || a.def.id - b.def.id;
-      if (warehouseSort === 'price_asc') return a.def.price - b.def.price || b.count - a.count || a.def.id - b.def.id;
-      if (warehouseSort === 'demand_desc') return b.def.demand - a.def.demand || b.def.price - a.def.price || a.def.id - b.def.id;
-      return a.def.id - b.def.id;
-    });
 
   const discoveredItems = state.discoveredItemIds ?? [];
   const repurchasableEncCount = SPEC_ITEMS.filter(
@@ -1352,348 +1296,7 @@ export const TownPanel: React.FC<TownPanelProps> = ({
             </div>
           </div>
           );
-        })() : viewMode === 'warehouse' ? (
-          <div className="w-full h-full flex flex-col overflow-hidden">
-            {renderPanelHeader(
-              `倉庫 → 棚${targetShelfSlot + 1}に陳列`,
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#9a6736]/70 text-[#fde68a] text-[12px] font-bold tabular-nums whitespace-nowrap">
-                  在庫 {usedInventory}/{state.maxInventory}
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-[#1a0b04]/80 border border-[#e2aa3b]/70 text-[#fff1b8] text-[12px] font-extrabold tabular-nums whitespace-nowrap">
-                  倉庫資産 {warehouseTotalValue.toLocaleString()}G
-                </span>
-              </div>
-            )}
-            <div className="flex-1 min-h-0 p-2.5 flex flex-col gap-1.5 overflow-hidden">
-              {/* Row 1: Category / Attribute Filter Pills */}
-              <div className="flex items-center gap-1 flex-wrap shrink-0">
-                <span className="text-[12px] font-extrabold text-[#6e4526] mr-0.5">絞込:</span>
-                {(
-                  [
-                    { id: 'all', label: '全て', count: allWarehouseItems.length },
-                    {
-                      id: 'expiring',
-                      label: '期限間近',
-                      count: allWarehouseItems.filter((e) => {
-                        const d = getShortestDaysLeft(state.inventoryBatches, e.def.id, e.count);
-                        return d !== null && d <= 2;
-                      }).length,
-                    },
-                    { id: '薬品', label: '薬品', count: allWarehouseItems.filter((e) => e.def.category === '薬品').length },
-                    { id: '食品', label: '食品', count: allWarehouseItems.filter((e) => e.def.category === '食品').length },
-                    { id: '生活用品', label: '生活用品', count: allWarehouseItems.filter((e) => e.def.category === '生活用品').length },
-                    { id: '名産品', label: '名産品', count: allWarehouseItems.filter((e) => e.def.category === '名産品').length },
-                    { id: '武器', label: '武器', count: allWarehouseItems.filter((e) => isWeaponItem(e.def.id) || e.def.category === '武器').length },
-                    { id: 'processable', label: '加工可', count: allWarehouseItems.filter((e) => e.def.processingOutputId !== null).length },
-                    { id: 'usable', label: '使用可', count: allWarehouseItems.filter((e) => Boolean(getItemUseEffect(e.def) || ADV_EXP_ITEM_MAP[e.def.id])).length },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => {
-                      playSfx('tab', state.soundEnabled);
-                      setWarehouseFilter(f.id);
-                    }}
-                    className={`parchment-pill-btn px-2.5 py-0.5 text-[12px] font-extrabold cursor-pointer whitespace-nowrap ${
-                      warehouseFilter === f.id ? 'is-active' : 'opacity-85'
-                    }`}
-                  >
-                    {f.label} <span className="opacity-75 text-[11px] tabular-nums">({f.count})</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Row 2: Sort Pills */}
-              <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
-                <div className="flex items-center gap-1 flex-wrap">
-                  <span className="text-[12px] font-extrabold text-[#6e4526] mr-0.5">並び替え:</span>
-                  {(
-                    [
-                      { id: 'stock_desc', label: '在庫多' },
-                      { id: 'expiry_asc', label: '期限近' },
-                      { id: 'value_desc', label: '評価額高' },
-                      { id: 'rank_desc', label: 'ランク高' },
-                      { id: 'price_desc', label: '価格高' },
-                      { id: 'price_asc', label: '価格安' },
-                      { id: 'demand_desc', label: '需要高' },
-                      { id: 'id_asc', label: '標準' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        playSfx('tab', state.soundEnabled);
-                        setWarehouseSort(opt.id);
-                      }}
-                      className={`parchment-pill-btn px-2.5 py-0.5 text-[12px] font-extrabold cursor-pointer ${
-                        warehouseSort === opt.id ? 'is-active' : ''
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <span className="text-[12px] font-bold text-[#6e4526] tabular-nums whitespace-nowrap">
-                  表示中 {warehouseItems.length}品目
-                </span>
-              </div>
-
-              {discardTargetId !== null && (() => {
-                const targetEntry = allWarehouseItems.find((w) => w.def.id === discardTargetId);
-                if (!targetEntry) return null;
-                return (
-                  <div className="parchment-box rounded-[6px] px-3 py-1.5 flex items-center justify-between gap-2 bg-[#fff1f0] border-[#c2410c] shrink-0">
-                    <span className="text-[13px] font-extrabold text-[#7f1d1d] truncate">
-                      <RpgIcon name="trash" className="w-3.5 h-3.5 mr-0.5" />「{targetEntry.def.name}」（在庫 {targetEntry.count}個）を捨てる：
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDiscardItem(targetEntry.def.id, 1);
-                          if (targetEntry.count <= 1) setDiscardTargetId(null);
-                        }}
-                        className="parchment-pill-btn px-2.5 py-0.5 text-[12px] font-bold text-[#8c1d18] cursor-pointer"
-                      >
-                        1個
-                      </button>
-                      {targetEntry.count >= 10 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDiscardItem(targetEntry.def.id, 10);
-                            if (targetEntry.count <= 10) setDiscardTargetId(null);
-                          }}
-                          className="parchment-pill-btn px-2.5 py-0.5 text-[12px] font-bold text-[#8c1d18] cursor-pointer"
-                        >
-                          10個
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDiscardItem(targetEntry.def.id, 'all');
-                          setDiscardTargetId(null);
-                        }}
-                        className="parchment-pill-btn px-2.5 py-0.5 text-[12px] font-extrabold text-[#8c1d18] cursor-pointer"
-                      >
-                        全部
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDiscardTargetId(null)}
-                        className="parchment-pill-btn px-2 py-0.5 text-[12px] font-bold cursor-pointer"
-                      >
-                        やめる
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Wooden Warehouse Shelf matching ShopPanel's Product Shelf */}
-              <div
-                className="wood-shelf-cabinet flex-1 min-h-0 flex flex-col"
-                data-testid="warehouse-shelf-cabinet"
-              >
-                <div className="wood-shelf-body flex-1 min-h-0 overflow-y-auto">
-                  {warehouseItems.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-[15px] font-bold text-amber-100 px-4 text-center">
-                      <span>
-                        {allWarehouseItems.length === 0
-                          ? '倉庫に在庫がありません。「市場」や「探索」で入手しましょう。'
-                          : '条件に一致する商品がありません。絞り込みを切り替えてください。'}
-                      </span>
-                      {warehouseFilter !== 'all' && allWarehouseItems.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setWarehouseFilter('all')}
-                          className="parchment-pill-btn is-active px-3 py-1 text-[13px] font-extrabold cursor-pointer"
-                        >
-                          全ての商品を表示
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div
-                      className="grid grid-cols-2 auto-rows-[68px] p-[4px] gap-x-[8px] gap-y-[4px]"
-                      role="listbox"
-                      aria-label="倉庫棚"
-                      data-testid="warehouse-shelf-grid"
-                    >
-                      {warehouseItems.map(({ def, count }) => {
-                        const useEffect = getItemUseEffect(def);
-                        const sold = state.soldCounts[def.id] ?? 0;
-                        const isOutOfStock = count <= 0;
-                        const whDaysLeft = !isOutOfStock
-                          ? getShortestDaysLeft(state.inventoryBatches, def.id, count)
-                          : null;
-                        const whExpFmt = !isOutOfStock
-                          ? formatExpiryStatus(def.id, whDaysLeft)
-                          : null;
-                        const whBatchText = !isOutOfStock
-                          ? getBatchBreakdownText(state.inventoryBatches, def.id, count)
-                          : '';
-                        return (
-                          <div
-                            key={def.id}
-                            role="option"
-                            tabIndex={0}
-                            data-testid={`warehouse-shelf-slot-${def.id}`}
-                            onClick={() => {
-                              onPlaceOnShelf(targetShelfSlot, def.id);
-                              onChangeView('town');
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                onPlaceOnShelf(targetShelfSlot, def.id);
-                                onChangeView('town');
-                              }
-                            }}
-                            className="wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer select-none min-w-0 overflow-visible hover:brightness-105 focus-visible:outline-2 focus-visible:outline-amber-400"
-                          >
-                            {/* Item Sprite seated on the wooden shelf deck */}
-                            <div className="relative w-[50px] h-[50px] flex items-center justify-center shrink-0">
-                              <span
-                                className="absolute bottom-[1px] w-9 h-[5px] rounded-full bg-black/65 blur-[1px]"
-                                aria-hidden="true"
-                              />
-                              <img
-                                src={def.icon}
-                                alt={def.name}
-                                className={`item-pixel w-[44px] h-[44px] object-contain select-none shelf-item-shadow relative z-10 ${
-                                  isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
-                                }`}
-                                draggable={false}
-                              />
-                              {whExpFmt && whExpFmt.tone !== 'none' && (
-                                <span
-                                  className={`absolute -top-0.5 -right-1 px-1 py-[1px] rounded-[3px] text-[9.5px] font-black leading-none text-white shadow-sm border border-white/60 z-20 whitespace-nowrap ${
-                                    whExpFmt.tone === 'today' || whExpFmt.tone === 'urgent'
-                                      ? 'bg-[#dc2626]'
-                                      : whExpFmt.tone === 'soon'
-                                        ? 'bg-[#ea580c]'
-                                        : 'bg-[#2563eb]'
-                                  }`}
-                                  title={whBatchText || whExpFmt.text}
-                                >
-                                  {whExpFmt.shortText}
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Clean 2-Line Price Plaque (matching ShopPanel) */}
-                            <div className="wood-price-tag flex-1 min-w-0 h-[90%] px-2 py-[2px] flex flex-col justify-center gap-[3px] overflow-hidden self-center">
-                              <div className="flex items-center justify-between gap-1.5 min-w-0">
-                                <span className="text-[15.5px] font-black tracking-tight leading-none truncate text-[#241005]">
-                                  {def.name}
-                                </span>
-                                <span className="text-[15px] font-black tabular-nums leading-none shrink-0 text-[#8f3f06]">
-                                  {def.price.toLocaleString()}G
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-1 text-[11.5px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  {isOutOfStock ? (
-                                    <span className="bg-[#6b7280] text-white px-1.5 py-[2px] rounded-[3px] text-[10.5px] font-extrabold leading-none">
-                                      枠0
-                                    </span>
-                                  ) : (
-                                    <span
-                                      className="font-extrabold text-[#2c1509]"
-                                      title={`${count.toLocaleString()}個`}
-                                    >
-                                      在庫 {formatCompactCount(count)}
-                                    </span>
-                                  )}
-                                  <span
-                                    className="text-[#6e4526] text-[11px]"
-                                    title={`${sold.toLocaleString()}個`}
-                                  >
-                                    販{formatCompactCount(sold)}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {useEffect && count > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onUseItem(def.id);
-                                      }}
-                                      title={useEffect.description}
-                                      className="px-1.5 py-[2px] rounded border border-[#166534] bg-[#dcfce7] text-[#14532d] text-[10px] font-black leading-none cursor-pointer hover:brightness-95"
-                                    >
-                                      使う
-                                    </button>
-                                  )}
-                                  {count >= 100 && def.id !== LOVE_PIECE_ITEM_ID && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onInheritLovePiece(def.id);
-                                      }}
-                                      title="100個消費してラヴピースに能力継承"
-                                      className="px-1.5 py-[2px] rounded border border-[#9f1239] bg-[#ffe4e6] text-[#881337] text-[10px] font-black leading-none cursor-pointer hover:brightness-95"
-                                    >
-                                      LP
-                                    </button>
-                                  )}
-                                  {isOutOfStock ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        playSfx('action', state.soundEnabled);
-                                        onRemoveEmptyInventorySlot(def.id);
-                                      }}
-                                      title="空き枠を消す"
-                                      className="px-1.5 py-[2px] rounded border border-[#6b7280] bg-[#f3f4f6] text-[#374151] text-[10px] font-black leading-none cursor-pointer hover:brightness-95"
-                                    >
-                                      消
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      aria-label={`${def.name}を捨てる`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        playSfx('cursor', state.soundEnabled);
-                                        setDiscardTargetId((curr) => (curr === def.id ? null : def.id));
-                                      }}
-                                      title="この商品を捨てる"
-                                      className="w-[20px] h-[18px] rounded border border-[#991b1b]/60 bg-[#fee2e2] text-[#991b1b] flex items-center justify-center cursor-pointer hover:brightness-95"
-                                    >
-                                      <RpgIcon name="trash" className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {/* Pad with empty shelf slots so the warehouse always reads like a 2-column wooden shelf cabinet */}
-                      {warehouseItems.length < 10 &&
-                        Array.from({ length: 10 - warehouseItems.length }).map((_, i) => (
-                          <div
-                            key={`wh-empty-${i}`}
-                            className="wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center opacity-55"
-                            aria-hidden="true"
-                          />
-                        ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : viewMode === 'market' ? (() => {
+        })() : viewMode === 'market' ? (() => {
           const marketTheme: MarketFairType | 'default' = isWeaponDay
             ? 'weapon'
             : isSpecialtyDay

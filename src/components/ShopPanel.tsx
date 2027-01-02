@@ -362,7 +362,6 @@ interface ShopPanelProps {
   onDeclineOffer: () => void;
   onSelectShelf: (slotIndex: number) => void;
   onSwapShelfSlots: (fromIndex: number, toIndex: number) => void;
-  onOpenWarehouseForSlot: (slotIndex: number) => void;
   onPlaceOnShelf: (slotIndex: number, itemId: number) => void;
   onRemoveFromShelf: (slotIndex: number) => void;
   onRemoveEmptyInventorySlot?: (itemId: number) => void;
@@ -983,7 +982,6 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onDeclineOffer,
   onSelectShelf,
   onSwapShelfSlots,
-  onOpenWarehouseForSlot,
   onPlaceOnShelf,
   onRemoveFromShelf,
   onRemoveEmptyInventorySlot,
@@ -997,7 +995,6 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onCleanDirt,
   onOpenGoalInfo,
 }) => {
-  void onOpenWarehouseForSlot;
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
   const [cabinetMode, setCabinetMode] = useState<'shelf' | 'warehouse'>('shelf');
   const [selectedWhItemId, setSelectedWhItemId] = useState<number | null>(null);

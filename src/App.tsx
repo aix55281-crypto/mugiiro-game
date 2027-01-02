@@ -8,7 +8,6 @@ import { CustomerVisit, PanelModalId, ShelfSaleEffect, ShopPanel } from './compo
 import { ActiveExploration, BottomViewMode, TownPanel } from './components/TownPanel';
 import {
   AnimalId,
-  AnimalProductionMode,
   AutoProcessCount,
   ExplorerId,
   GameState,
@@ -49,7 +48,6 @@ import {
   finalizeOfferSale,
   getOwnedProcessableItems,
   getTimePhase,
-  inheritToLovePiece,
   investInTown,
   loadFromSaveSlot,
   loadGameState,
@@ -111,7 +109,6 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<'settings' | 'info' | 'encyclopedia'>('settings');
   const activePanelRef = useRef<PanelModalId | null>(null);
   activePanelRef.current = activePanel;
-  const [targetShelfSlot, setTargetShelfSlot] = useState<number>(0);
   const [ambientLabel, setAmbientLabel] = useState<string | null>(null);
   const [activeExploration, setActiveExploration] = useState<ActiveExploration | null>(null);
   const [visit, setVisit] = useState<CustomerVisit | null>(null);
@@ -640,16 +637,6 @@ export default function App() {
     setGame((prev) => ({ ...prev, selectedShelfIndex: slotIndex }));
   }, []);
 
-  const handleOpenWarehouseForSlot = useCallback(
-    (slotIndex: number) => {
-      playSfx('cursor', soundRef.current);
-      clearReturnTimer();
-      setTargetShelfSlot(slotIndex);
-      setActivePanel('warehouse');
-    },
-    [clearReturnTimer]
-  );
-
   const handlePlaceOnShelf = useCallback((slotIndex: number, itemId: number) => {
     playSfx('action', soundRef.current);
     setGame((prev) => placeItemOnShelf(prev, slotIndex, itemId));
@@ -906,23 +893,9 @@ export default function App() {
     setGame((prev) => discardInventoryItem(prev, itemId, qty));
   }, []);
 
-  const handleInheritLovePiece = useCallback((itemId: number) => {
-    playSfx('alchemy_ok', soundRef.current);
-    setGame((prev) => inheritToLovePiece(prev, itemId));
-  }, []);
-
   const handleToggleAnimalActive = useCallback((animalId: AnimalId) => {
     playSfx('animal', soundRef.current);
     setGame((prev) => toggleAnimalActive(prev, animalId));
-  }, []);
-
-  const handleChangeAnimalProdMode = useCallback((mode: AnimalProductionMode) => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => ({
-      ...prev,
-      animalProductionMode: mode,
-      townMessage: `動物の毎朝生産量を「${mode === 'low' ? '少なめ(1個)' : mode === 'max' ? '多め(3個)' : '通常(1〜3個)'}」に設定しました。`,
-    }));
   }, []);
 
   const handleSetRuveruTask = useCallback((task: RuveruTask) => {
@@ -1251,7 +1224,6 @@ export default function App() {
               onDeclineOffer={handleDeclineOffer}
               onSelectShelf={handleSelectShelf}
               onSwapShelfSlots={handleSwapShelfSlots}
-              onOpenWarehouseForSlot={handleOpenWarehouseForSlot}
               onPlaceOnShelf={handlePlaceOnShelf}
               onRemoveFromShelf={handleRemoveFromShelf}
               onRemoveEmptyInventorySlot={handleRemoveEmptyInventorySlot}
@@ -1294,7 +1266,6 @@ export default function App() {
                   <TownPanel
                     state={game}
                     viewMode={activePanel as BottomViewMode}
-                    targetShelfSlot={targetShelfSlot}
                     ambientLabel={ambientLabel}
                     activeExploration={activeExploration}
                     initialSettingsTab={settingsInitialTab}
@@ -1304,11 +1275,6 @@ export default function App() {
                     onBuyFromMarket={handleBuyFromMarket}
                     onBuyAllFromMarket={handleBuyAllFromMarket}
                     onBuyFromEncyclopedia={handleBuyFromEncyclopedia}
-                    onPlaceOnShelf={handlePlaceOnShelf}
-                    onUseItem={handleUseItem}
-                    onDiscardItem={handleDiscardItem}
-                    onRemoveEmptyInventorySlot={handleRemoveEmptyInventorySlot}
-                    onInheritLovePiece={handleInheritLovePiece}
                     onRest={handleRest}
                     onDeposit={handleDeposit}
                     onWithdraw={handleWithdraw}
@@ -1323,7 +1289,6 @@ export default function App() {
                     onCleanDirt={handleCleanDirt}
                     onBuyAnimal={handleBuyAnimal}
                     onToggleAnimalActive={handleToggleAnimalActive}
-                    onChangeAnimalProdMode={handleChangeAnimalProdMode}
                     onExplore={handleExplore}
                     onEquipWeapon={handleEquipWeapon}
                     onUseAdvExpItem={handleUseAdvExpItem}
