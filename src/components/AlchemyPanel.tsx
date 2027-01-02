@@ -726,7 +726,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               playSfx('cursor', state.soundEnabled);
                               setSelectedAutoSlot(slotIdx);
                             }}
-                            className={`wood-shelf-slot is-empty auto-grade-${slotGrade.id} w-full h-full px-3 flex items-center justify-between gap-2 cursor-pointer border-2 ${
+                            className={`wood-shelf-slot is-empty auto-slot-s4-${slotGrade.id} w-full h-full px-3 flex items-center justify-between gap-2 cursor-pointer border-2 ${
                               isSelectedSlot ? 'is-selected' : ''
                             }`}
                           >
@@ -775,12 +775,12 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               setSelectedAutoSlot(slotIdx);
                             }
                           }}
-                          className={`wood-shelf-slot auto-grade-${slotGrade.id} w-full h-full px-1.5 py-[3px] flex items-center gap-1 cursor-pointer min-w-0 border-2 ${
+                          className={`wood-shelf-slot auto-slot-s4-${slotGrade.id} w-full h-full px-1.5 py-[3px] flex items-center gap-1 cursor-pointer min-w-0 border-2 ${
                             isSelectedSlot ? 'is-selected' : ''
                           }`}
                         >
                           {/* Diagonal Overlapping Icons (Material top-left -> Output bottom-right) */}
-                          <div className="w-[56px] h-full max-h-[86px] relative shrink-0">
+                          <div className="w-[56px] h-full max-h-[86px] relative shrink-0 z-[2]">
                             <div className="absolute top-0.5 left-0.5 w-[32px] h-[32px] rounded-[6px] bg-[#2a1408]/85 border border-[#9e6e3e] flex items-center justify-center shadow">
                               <img
                                 src={def.icon}
@@ -816,11 +816,19 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             </div>
                           </div>
 
-                          {/* A-1 Vertically-Centered 3-Row Wooden Plaque */}
+                          {/* A-1 Vertically-Centered 3-Row Wooden Plaque + Sample 4 Ornate Frame */}
                           <div
-                            className={`wood-price-tag auto-grade-${slotGrade.id} flex-1 min-w-0 h-full max-h-[88px] px-1.5 py-1 flex flex-col justify-center gap-[5px] overflow-hidden border-[1.5px]`}
+                            className={`wood-price-tag auto-plaque-s4-${slotGrade.id} relative flex-1 min-w-0 h-full max-h-[88px] ${
+                              slotGrade.id === 'wood' ? 'px-1.5' : 'pl-3 pr-2.5'
+                            } py-1 flex flex-col justify-center gap-[5px] overflow-hidden z-[2]`}
                           >
-                            <div className="flex items-center gap-1 min-w-0">
+                            <span className="auto-s4-sheen" aria-hidden="true" />
+                            <span className="auto-s4-corner c-tl" aria-hidden="true" />
+                            <span className="auto-s4-corner c-tr" aria-hidden="true" />
+                            <span className="auto-s4-corner c-bl" aria-hidden="true" />
+                            <span className="auto-s4-corner c-br" aria-hidden="true" />
+
+                            <div className="relative z-[2] flex items-center gap-1 min-w-0">
                               <span className="px-1 py-[2px] rounded bg-[#ead7b7] border border-[#c69a58] text-[#5a3316] text-[11px] font-black leading-none shrink-0">
                                 元
                               </span>
@@ -832,7 +840,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-1 min-w-0">
+                            <div className="relative z-[2] flex items-center gap-1 min-w-0">
                               <div className="flex-1 border-b border-dashed border-[#c9a374]" />
                               <span className="px-1.5 py-[1px] rounded-full bg-[#fef3c7] border border-[#d4a259] text-[13px] font-black text-[#7c2d12] tabular-nums leading-none whitespace-nowrap shrink-0">
                                 売値 {inPriceText} → {outPriceText}
@@ -844,7 +852,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1 min-w-0">
+                            <div className="relative z-[2] flex items-center gap-1 min-w-0">
                               <span className="px-1 py-[2px] rounded bg-[#dcfce7] border border-[#86efac] text-[#166534] text-[11px] font-black leading-none shrink-0">
                                 完成
                               </span>
@@ -858,10 +866,10 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           </div>
 
                           {/* Right Stacked Quantity + Remove Column */}
-                          <div className="w-[52px] h-full max-h-[86px] flex flex-col justify-between gap-1 shrink-0">
+                          <div className="w-[52px] h-full max-h-[86px] flex flex-col justify-between gap-1 shrink-0 z-[2]">
                             <div
                               data-testid={`auto-slot-qty-${slotIdx}`}
-                              className={`flex-1 rounded-[6px] bg-[#1e3a5f] border border-[#fde047]/80 text-[#fef08a] ${
+                              className={`flex-1 rounded-[6px] auto-qty-s4-${slotGrade.id} ${
                                 slotTarget >= 100 ? 'text-[13px]' : 'text-[15px]'
                               } font-black tabular-nums flex items-center justify-center shadow-sm whitespace-nowrap leading-none`}
                             >

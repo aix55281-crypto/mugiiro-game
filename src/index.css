@@ -756,3 +756,173 @@
   animation: prismShimmer 4s ease infinite;
 }
 
+/* Sample 4: RPG Ornate Frame, Corner Ornaments & Light Sheen for Auto-Process Slots */
+.auto-s4-sheen {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.auto-s4-corner {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* Tier 1: Wood (10個) */
+.auto-slot-s4-wood {
+  border-color: #6b3b19 !important;
+}
+.auto-plaque-s4-wood {
+  border: 2px solid #6b3b19 !important;
+}
+.auto-qty-s4-wood {
+  background: #5a3418;
+  border: 1.5px solid #a87644;
+  color: #f6e7cb;
+}
+
+/* Tier 2: Copper rivets (20個) */
+.auto-slot-s4-copper {
+  border: 2.5px solid #c26a2e !important;
+  background-color: #3b1c0a;
+}
+.auto-plaque-s4-copper {
+  border: 2.5px solid #b45309 !important;
+  background: linear-gradient(180deg, #fff8ee 0%, #f5d8b2 100%) !important;
+  box-shadow: inset 0 0 0 2px rgba(251, 146, 60, 0.45), 0 2px 5px rgba(14, 5, 1, 0.5) !important;
+}
+.auto-plaque-s4-copper .auto-s4-corner {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 30% 30%, #fed7aa, #9a3412);
+  border: 1px solid #431407;
+}
+.auto-plaque-s4-copper .c-tl { top: 3px; left: 3px; }
+.auto-plaque-s4-copper .c-tr { top: 3px; right: 3px; }
+.auto-plaque-s4-copper .c-bl { bottom: 3px; left: 3px; }
+.auto-plaque-s4-copper .c-br { bottom: 3px; right: 3px; }
+.auto-qty-s4-copper {
+  background: linear-gradient(180deg, #ea580c, #9a3412);
+  border: 1.5px solid #fed7aa;
+  color: #fff7ed;
+}
+
+/* Tier 3: Silver diamond studs + sheen (30個) */
+.auto-slot-s4-silver {
+  border: 2.5px solid #cbd5e1 !important;
+  background-color: #1f2e40;
+}
+.auto-plaque-s4-silver {
+  border: 3px solid #64748b !important;
+  background: linear-gradient(180deg, #f8fafc 0%, #dbeafe 100%) !important;
+  box-shadow: inset 0 0 0 2px #f1f5f9, 0 0 8px rgba(148, 163, 184, 0.5) !important;
+}
+.auto-plaque-s4-silver .auto-s4-sheen {
+  display: block;
+  background: linear-gradient(115deg, transparent 22%, rgba(255, 255, 255, 0.65) 38%, transparent 54%);
+}
+.auto-plaque-s4-silver .auto-s4-corner {
+  display: block;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #ffffff, #64748b);
+  border: 1px solid #1e293b;
+}
+.auto-plaque-s4-silver .c-tl { top: 3px; left: 3px; }
+.auto-plaque-s4-silver .c-tr { top: 3px; right: 3px; }
+.auto-plaque-s4-silver .c-bl { bottom: 3px; left: 3px; }
+.auto-plaque-s4-silver .c-br { bottom: 3px; right: 3px; }
+.auto-qty-s4-silver {
+  background: linear-gradient(180deg, #94a3b8, #334155);
+  border: 1.5px solid #f8fafc;
+  color: #ffffff;
+}
+
+/* Tier 4: Gold ornate corner brackets + sheen (50個) */
+.auto-slot-s4-gold {
+  border: 3px solid #facc15 !important;
+  background-color: #462b04;
+  box-shadow: inset 0 0 18px rgba(250, 204, 21, 0.42);
+}
+.auto-plaque-s4-gold {
+  border: 3px solid #b45309 !important;
+  background: linear-gradient(180deg, #fffef0 0%, #fde68a 100%) !important;
+  box-shadow: inset 0 0 0 2px #fde047, 0 0 12px rgba(245, 158, 11, 0.55) !important;
+}
+.auto-plaque-s4-gold .auto-s4-sheen {
+  display: block;
+  background: linear-gradient(112deg, transparent 15%, rgba(255, 255, 255, 0.6) 32%, transparent 45%, transparent 66%, rgba(255, 251, 235, 0.5) 76%, transparent 86%);
+}
+.auto-plaque-s4-gold .auto-s4-corner {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-color: #facc15;
+  border-style: solid;
+  border-width: 0;
+}
+.auto-plaque-s4-gold .c-tl { top: 2px; left: 2px; border-top-width: 3px; border-left-width: 3px; }
+.auto-plaque-s4-gold .c-tr { top: 2px; right: 2px; border-top-width: 3px; border-right-width: 3px; }
+.auto-plaque-s4-gold .c-bl { bottom: 2px; left: 2px; border-bottom-width: 3px; border-left-width: 3px; }
+.auto-plaque-s4-gold .c-br { bottom: 2px; right: 2px; border-bottom-width: 3px; border-right-width: 3px; }
+.auto-qty-s4-gold {
+  background: linear-gradient(180deg, #fde047, #b45309);
+  border: 1.5px solid #78350f;
+  color: #2b1303;
+}
+
+/* Tier 5: Prism crystal frame + shimmer (80個) */
+.auto-slot-s4-prism {
+  background:
+    linear-gradient(135deg, #1e1b4b, #3b0764) padding-box,
+    linear-gradient(90deg, #38bdf8, #a855f7, #f472b6, #fde047, #34d399) border-box !important;
+  border: 3.5px solid transparent !important;
+}
+.auto-plaque-s4-prism {
+  border: 3px solid transparent !important;
+  background-origin: border-box !important;
+  background-clip: padding-box, border-box !important;
+  background-image:
+    linear-gradient(135deg, #f0f9ff 0%, #fdf2f8 50%, #eef2ff 100%),
+    linear-gradient(90deg, #38bdf8, #a855f7, #f472b6, #fde047, #34d399) !important;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.5) !important;
+}
+.auto-plaque-s4-prism .auto-s4-sheen {
+  display: block;
+  background: linear-gradient(115deg, transparent 10%, rgba(56, 189, 248, 0.22) 28%, rgba(255, 255, 255, 0.65) 42%, rgba(244, 114, 182, 0.22) 56%, transparent 72%);
+}
+.auto-plaque-s4-prism .auto-s4-corner {
+  display: block;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #ffffff, #38bdf8, #f472b6);
+  border: 1px solid #4c1d95;
+}
+.auto-plaque-s4-prism .c-tl { top: 3px; left: 3px; }
+.auto-plaque-s4-prism .c-tr { top: 3px; right: 3px; }
+.auto-plaque-s4-prism .c-bl { bottom: 3px; left: 3px; }
+.auto-plaque-s4-prism .c-br { bottom: 3px; right: 3px; }
+.auto-qty-s4-prism {
+  background: linear-gradient(135deg, #38bdf8, #a855f7, #ec4899);
+  border: 2px solid #fef08a;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Keep clear selection feedback without hiding the tier frame */
+.wood-shelf-slot.is-selected[class*='auto-slot-s4-'] {
+  box-shadow:
+    inset 0 0 14px rgba(255, 232, 150, 0.36),
+    0 0 0 2px #fde047,
+    0 0 12px rgba(253, 224, 71, 0.6);
+}
+
+
