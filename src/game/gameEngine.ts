@@ -2415,7 +2415,7 @@ export function closeDayAndStartNextMorning(
     }
     const slotCap = getAutoProcessSlotCap(state, slotIdx);
     const grade = getAutoProcessSlotGrade(slotCap);
-    const targetAttempts = getEffectiveAutoProcessTarget(state, slotIdx, autoItemId, freeSpace);
+    const targetAttempts = getEffectiveAutoProcessTarget(state, slotIdx, autoItemId);
     const unitMatCost = getDirectWholesaleUnitPrice(state, autoItemId);
     const costPerAttempt = spec.requiredInput * unitMatCost;
     const maxByGold = costPerAttempt > 0 ? Math.floor(Math.max(0, gold) / costPerAttempt) : 0;
@@ -4363,9 +4363,9 @@ export function setAutoProcessSlot(
   };
 }
 
-export const AUTO_PROCESS_COUNT_MIN = 1;
+export const AUTO_PROCESS_COUNT_MIN = 10;
 export const AUTO_PROCESS_COUNT_MAX = 999;
-export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [30, 50, 100, 200, 'max'];
+export const AUTO_PROCESS_COUNT_VALUES: AutoProcessCount[] = [10, 20, 30, 50, 100, 'max'];
 
 export type AutoProcessSlotGradeId = 'wood' | 'copper' | 'silver' | 'gold' | 'prism';
 
@@ -4395,11 +4395,10 @@ export function getAutoProcessSlotGrade(cap: number): AutoProcessSlotGrade {
 
 export function normalizeAutoProcessCount(raw: unknown): AutoProcessCount | null {
   if (raw === 'max') return 'max';
-  if (raw === 'fit_free') return 'fit_free';
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     const n = Math.floor(raw);
-    if (n >= AUTO_PROCESS_COUNT_MIN) {
-      return Math.min(AUTO_PROCESS_COUNT_MAX, n);
+    if (n >= 1) {
+      return Math.min(AUTO_PROCESS_COUNT_MAX, Math.max(AUTO_PROCESS_COUNT_MIN, n));
     }
   }
   return null;
@@ -4414,27 +4413,13 @@ export function getEffectiveAutoProcessTarget(
     inventory?: Record<number, number>;
   },
   slotIndex: number,
-  itemId: number,
-  overrideFreeSpace?: number
+  itemId: number
 ): number {
   const slotCap = Math.min(getAutoProcessSlotCap(state, slotIndex), Math.max(0, state.maxInventory));
   if (slotCap <= 0) return 0;
   const raw = normalizeAutoProcessCount(state.autoProcessItemCounts?.[itemId]);
-  if (raw === 'fit_free') {
-    const free =
-      overrideFreeSpace !== undefined
-        ? Math.max(0, Math.floor(overrideFreeSpace))
-        : (() => {
-            const used = Object.values(state.inventory ?? {}).reduce(
-              (sum, qty) => sum + Math.max(0, qty || 0),
-              0
-            );
-            return Math.max(0, state.maxInventory - used);
-          })();
-    return Math.min(slotCap, free);
-  }
   if (raw === null || raw === 'max') return slotCap;
-  return Math.max(AUTO_PROCESS_COUNT_MIN, Math.min(slotCap, raw));
+  return Math.min(slotCap, Math.max(AUTO_PROCESS_COUNT_MIN, raw));
 }
 
 /**
@@ -4453,7 +4438,7 @@ export function setAutoProcessItemCount(
 ): GameState {
   const def = SPEC_ITEM_MAP[itemId];
   const safeCount = normalizeAutoProcessCount(count) ?? 'max';
-  const label = safeCount === 'max' ? '上限' : safeCount === 'fit_free' ? '空き分' : `${safeCount}個`;
+  const label = safeCount === 'max' ? '上限' : `${safeCount}個`;
   return {
     ...state,
     autoProcessItemCounts: {
