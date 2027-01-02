@@ -371,6 +371,7 @@ interface ShopPanelProps {
   onDiscardItem: (itemId: number, qty: number | 'all') => void;
   onAutoReplaceSoldOut: (mode: ShelfArrangeMode) => void;
   onClearAllShelves: () => void;
+  onTidyShelves: () => void;
   onToggleItemAutoRestock: (itemId: number, mode?: 'cycle' | 'inc' | 'dec') => void;
   onCleanDirt: () => void;
   onOpenGoalInfo: () => void;
@@ -991,6 +992,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   onDiscardItem,
   onAutoReplaceSoldOut,
   onClearAllShelves,
+  onTidyShelves,
   onToggleItemAutoRestock,
   onCleanDirt,
   onOpenGoalInfo,
@@ -998,12 +1000,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   void onOpenWarehouseForSlot;
   const [confirmDiscardShelf, setConfirmDiscardShelf] = useState(false);
   const [cabinetMode, setCabinetMode] = useState<'shelf' | 'warehouse'>('shelf');
-  const [whSort, setWhSort] = useState<'stock_desc' | 'expiry_asc' | 'price_desc' | 'demand_desc'>('stock_desc');
-  const [whFilter, setWhFilter] = useState<'all' | 'processable' | 'usable' | 'expiring'>('all');
+  const [selectedWhItemId, setSelectedWhItemId] = useState<number | null>(null);
+  const lastWhTapRef = useRef<{ id: number; time: number } | null>(null);
   const openInPlaceWarehouse = useCallback(
     (slotIndex: number) => {
       playSfx('tab', state.soundEnabled);
       onSelectShelf(slotIndex);
+      setSelectedWhItemId(null);
       setCabinetMode('warehouse');
     },
     [onSelectShelf, state.soundEnabled]
@@ -1251,7 +1254,13 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   ];
   const currentArrange = ARRANGE_MODES[arrangeModeIdx % ARRANGE_MODES.length];
 
-  const selectedSlotId = state.shelfSlots[state.selectedShelfIndex] ?? null;
+  const isInspectingWh =
+    cabinetMode === 'warehouse' &&
+    selectedWhItemId !== null &&
+    Object.prototype.hasOwnProperty.call(state.inventory, selectedWhItemId);
+  const selectedSlotId = isInspectingWh
+    ? selectedWhItemId
+    : (state.shelfSlots[state.selectedShelfIndex] ?? null);
   const selectedDef = selectedSlotId !== null ? getEffectiveItemDef(state, selectedSlotId) : null;
   const selectedSold = selectedSlotId !== null ? (state.soldCounts[selectedSlotId] ?? 0) : 0;
   const selectedStock = selectedSlotId !== null ? (state.inventory[selectedSlotId] ?? 0) : 0;
@@ -1263,10 +1272,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
   const selectedWorldTrivia = selectedDef ? getItemWorldTrivia(selectedDef) : '';
   const usedInventory = getUsedInventory(state);
 
-  // Reset discard confirm when switching shelf slot
+  // Reset discard confirm when switching shelf slot or inspected warehouse item
   useEffect(() => {
     setConfirmDiscardShelf(false);
-  }, [state.selectedShelfIndex]);
+  }, [state.selectedShelfIndex, selectedWhItemId, cabinetMode]);
 
   const dialogues = useMemo(
     () => buildShopDialogues(state, usedInventory),
@@ -1461,33 +1470,6 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
               {usedInventory}/{state.maxInventory}
             </span>
           </span>
-
-          <span className="w-[1px] h-4 bg-amber-200/18 shrink-0" aria-hidden="true" />
-
-          {/* Shelf quick actions */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                onAutoReplaceSoldOut(currentArrange.mode);
-                setArrangeModeIdx((i) => (i + 1) % ARRANGE_MODES.length);
-              }}
-              className="parchment-pill-btn px-1.5 py-1 text-[11px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap flex items-center gap-1"
-              title={currentArrange.tip}
-            >
-              <RpgIcon name={currentArrange.iconName} className="w-3.5 h-3.5" />
-              <span>{currentArrange.label}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClearAllShelves}
-              className="parchment-pill-btn px-1.5 py-1 text-[11px] font-bold leading-none shadow-sm cursor-pointer whitespace-nowrap flex items-center gap-1"
-              title="棚に並んでいる商品をすべて倉庫に下げる"
-            >
-              <RpgIcon name="unload" className="w-3.5 h-3.5" />
-              <span>全下げ</span>
-            </button>
-          </div>
         </div>
 
         {/* Right Group: Signature High-Contrast JRPG Gold Counter Plaque */}
@@ -1969,15 +1951,48 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                      {cabinetMode === 'warehouse' ? (
-                        <span className="px-2 py-[2px] rounded-full bg-[#1e3a5f] border border-[#fde047]/65 text-[#fef08a] text-[10.5px] font-black leading-none whitespace-nowrap">
+                    <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                      {cabinetMode === 'warehouse' && (
+                        <span className="px-2 py-[2px] rounded-full bg-[#1e3a5f] border border-[#fde047]/65 text-[#fef08a] text-[10px] font-black leading-none whitespace-nowrap">
                           棚{state.selectedShelfIndex + 1}へ入替
                         </span>
-                      ) : (
-                        <span className="px-2 py-[2px] rounded bg-[#1d0d04]/75 border border-[#8f5b2e]/60 text-amber-200/90 text-[10px] font-bold leading-none whitespace-nowrap">
-                          在庫 {usedInventory}/{state.maxInventory}
-                        </span>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="cabinet-tidy-btn"
+                        onClick={() => onTidyShelves()}
+                        className="parchment-pill-btn h-[22px] px-2 text-[10.5px] font-black leading-none shadow-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-0.5"
+                        title="商品棚の隙間を詰め、在庫あり優先で棚と倉庫を整理整頓（0在庫枠は削除しません）"
+                      >
+                        <RpgIcon name="sparkle" className="w-3 h-3 shrink-0" />
+                        <span>整理整頓</span>
+                      </button>
+                      {cabinetMode === 'shelf' && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="cabinet-arrange-btn"
+                            onClick={() => {
+                              onAutoReplaceSoldOut(currentArrange.mode);
+                              setArrangeModeIdx((i) => (i + 1) % ARRANGE_MODES.length);
+                            }}
+                            className="parchment-pill-btn h-[22px] px-2 text-[10.5px] font-black leading-none shadow-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-0.5"
+                            title={currentArrange.tip}
+                          >
+                            <RpgIcon name={currentArrange.iconName} className="w-3 h-3 shrink-0" />
+                            <span>{currentArrange.label}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="cabinet-clear-btn"
+                            onClick={onClearAllShelves}
+                            className="parchment-pill-btn h-[22px] px-2 text-[10.5px] font-black leading-none shadow-sm cursor-pointer whitespace-nowrap inline-flex items-center gap-0.5"
+                            title="棚に並んでいる商品をすべて倉庫に下げる"
+                          >
+                            <RpgIcon name="unload" className="w-3 h-3 shrink-0" />
+                            <span>全下げ</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -2171,7 +2186,9 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                                   ) : (
                                     <span className="text-left">在庫{stock}</span>
                                   )}
-                                  <span className="text-left">販売{sold}</span>
+                                  <span className="text-left" title={`${sold.toLocaleString()}個`}>
+                                    販売{formatCompactCount(sold)}
+                                  </span>
                                   <span className="text-right text-[#8a4510]">需要{def.demand}</span>
                                 </div>
                               </div>
@@ -2181,236 +2198,179 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       </div>
                     </div>
                   ) : (() => {
-                    const filtered = nonShelfEntries
-                      .filter(({ def, count }) => {
-                        if (whFilter === 'processable') return def.processingOutputId !== null;
-                        if (whFilter === 'usable') return Boolean(getItemUseEffect(def) || ADV_EXP_ITEM_MAP[def.id]);
-                        if (whFilter === 'expiring') {
-                          const d = getShortestDaysLeft(state.inventoryBatches, def.id, count);
-                          return d !== null && d <= 2;
-                        }
-                        return true;
-                      })
-                      .sort((a, b) => {
-                        if (whSort === 'expiry_asc') {
-                          const da = getShortestDaysLeft(state.inventoryBatches, a.def.id, a.count) ?? 9999;
-                          const db = getShortestDaysLeft(state.inventoryBatches, b.def.id, b.count) ?? 9999;
-                          return da - db || b.count - a.count;
-                        }
-                        if (whSort === 'price_desc') return b.def.price - a.def.price || b.count - a.count;
-                        if (whSort === 'demand_desc') return b.def.demand - a.def.demand || b.def.price - a.def.price;
-                        return b.count - a.count || b.def.price - a.def.price;
-                      });
+                    const sortedEntries = [...nonShelfEntries].sort((a, b) => {
+                      const inA = a.count > 0 ? 1 : 0;
+                      const inB = b.count > 0 ? 1 : 0;
+                      if (inA !== inB) return inB - inA;
+                      if (inA > 0) return b.count - a.count || b.def.price - a.def.price;
+                      const soldA = state.soldCounts[a.def.id] ?? 0;
+                      const soldB = state.soldCounts[b.def.id] ?? 0;
+                      return soldB - soldA || b.def.price - a.def.price;
+                    });
 
                     return (
-                      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                        {/* Slim In-Place Filter & Sort Bar */}
-                        <div className="shrink-0 h-[26px] px-1.5 bg-[#361909] border-b border-[#6b3b19] flex items-center justify-between gap-1 text-[10.5px] font-black">
-                          <div className="flex items-center gap-1 min-w-0">
-                            {(
-                              [
-                                { id: 'all', label: '全' },
-                                { id: 'processable', label: '加工' },
-                                { id: 'usable', label: '使用' },
-                                { id: 'expiring', label: '期限' },
-                              ] as const
-                            ).map((f) => (
-                              <button
-                                key={f.id}
-                                type="button"
-                                onClick={() => {
-                                  playSfx('tab', state.soundEnabled);
-                                  setWhFilter(f.id);
-                                }}
-                                className={`px-1.5 py-[2px] rounded border leading-none cursor-pointer whitespace-nowrap ${
-                                  whFilter === f.id
-                                    ? 'bg-[#fde68a] border-[#3d1c0a] text-[#2c1509]'
-                                    : 'bg-[#220e04] border-[#7c4d28]/60 text-amber-100/85 hover:brightness-125'
-                                }`}
-                              >
-                                {f.label}
-                              </button>
-                            ))}
+                      <div
+                        className="wood-shelf-body flex-1 min-h-0 overflow-y-auto"
+                        data-testid="inline-warehouse-body"
+                      >
+                        {sortedEntries.length === 0 ? (
+                          <div className="h-full flex items-center justify-center text-[13.5px] font-bold text-amber-100 px-3 text-center">
+                            <span>倉庫に在庫がありません</span>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {(
-                              [
-                                { id: 'stock_desc', label: '在庫' },
-                                { id: 'price_desc', label: '高値' },
-                                { id: 'demand_desc', label: '需要' },
-                                { id: 'expiry_asc', label: '期限近' },
-                              ] as const
-                            ).map((s) => (
-                              <button
-                                key={s.id}
-                                type="button"
-                                onClick={() => {
-                                  playSfx('tab', state.soundEnabled);
-                                  setWhSort(s.id);
-                                }}
-                                className={`px-1.5 py-[2px] rounded border leading-none cursor-pointer whitespace-nowrap ${
-                                  whSort === s.id
-                                    ? 'bg-[#1e3a5f] border-[#fde047] text-[#fef08a]'
-                                    : 'bg-[#220e04] border-[#7c4d28]/60 text-amber-100/80 hover:brightness-125'
-                                }`}
-                              >
-                                {s.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Same 2-Column Wooden Shelf Body */}
-                        <div
-                          className="wood-shelf-body flex-1 min-h-0 overflow-y-auto"
-                          data-testid="inline-warehouse-body"
-                        >
-                          {filtered.length === 0 ? (
-                            <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13.5px] font-bold text-amber-100 px-3 text-center">
-                              <span>該当する倉庫アイテムがありません</span>
-                              {whFilter !== 'all' && (
-                                <button
-                                  type="button"
-                                  onClick={() => setWhFilter('all')}
-                                  className="parchment-pill-btn is-active px-2.5 py-0.5 text-[12px] font-black cursor-pointer"
-                                >
-                                  全て表示
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            <div
-                              className="grid grid-cols-2 auto-rows-[64px] p-[2px] gap-x-[8px] gap-y-[2px]"
-                              role="listbox"
-                              aria-label="倉庫棚"
-                              data-testid="inline-warehouse-grid"
-                            >
-                              {filtered.map(({ def, count }) => {
-                                const useEffect = getItemUseEffect(def);
-                                const sold = state.soldCounts[def.id] ?? 0;
-                                const isOutOfStock = count <= 0;
-                                const whDaysLeft = !isOutOfStock
-                                  ? getShortestDaysLeft(state.inventoryBatches, def.id, count)
-                                  : null;
-                                const whExpFmt = !isOutOfStock
-                                  ? formatExpiryStatus(def.id, whDaysLeft)
-                                  : null;
-                                return (
-                                  <div
-                                    key={def.id}
-                                    role="option"
-                                    tabIndex={0}
-                                    data-testid={`inline-wh-slot-${def.id}`}
-                                    onClick={() => {
+                        ) : (
+                          <div
+                            className={`grid grid-cols-2 p-[2px] gap-x-[8px] gap-y-[2px] ${
+                              sortedEntries.length <= 10 ? 'grid-rows-5 h-full' : 'auto-rows-[64px]'
+                            }`}
+                            role="listbox"
+                            aria-label="倉庫棚"
+                            data-testid="inline-warehouse-grid"
+                          >
+                            {sortedEntries.map(({ def, count }) => {
+                              const useEffect = getItemUseEffect(def);
+                              const sold = state.soldCounts[def.id] ?? 0;
+                              const isOutOfStock = count <= 0;
+                              const whDaysLeft = !isOutOfStock
+                                ? getShortestDaysLeft(state.inventoryBatches, def.id, count)
+                                : null;
+                              const whExpFmt = !isOutOfStock
+                                ? formatExpiryStatus(def.id, whDaysLeft)
+                                : null;
+                              const isWhSelected = isInspectingWh && selectedWhItemId === def.id;
+                              return (
+                                <div
+                                  key={def.id}
+                                  role="option"
+                                  aria-selected={isWhSelected}
+                                  tabIndex={0}
+                                  data-testid={`inline-wh-slot-${def.id}`}
+                                  onClick={() => {
+                                    const now = Date.now();
+                                    const prev = lastWhTapRef.current;
+                                    if (prev && prev.id === def.id && now - prev.time <= 420) {
+                                      lastWhTapRef.current = null;
+                                      setSelectedWhItemId(null);
                                       onPlaceOnShelf(state.selectedShelfIndex, def.id);
                                       setCabinetMode('shelf');
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
+                                    } else {
+                                      playSfx('cursor', state.soundEnabled);
+                                      lastWhTapRef.current = { id: def.id, time: now };
+                                      setSelectedWhItemId(def.id);
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      if (isWhSelected) {
+                                        setSelectedWhItemId(null);
                                         onPlaceOnShelf(state.selectedShelfIndex, def.id);
                                         setCabinetMode('shelf');
+                                      } else {
+                                        playSfx('cursor', state.soundEnabled);
+                                        setSelectedWhItemId(def.id);
                                       }
-                                    }}
-                                    className="wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer select-none min-w-0 overflow-visible hover:brightness-105 focus-visible:outline-2 focus-visible:outline-amber-400"
-                                  >
-                                    <div className="relative w-[46px] h-[46px] flex items-center justify-center shrink-0">
+                                    }
+                                  }}
+                                  className={`wood-shelf-slot w-full h-full px-1.5 pt-0 pb-[3px] flex items-end justify-center gap-1.5 text-left cursor-pointer select-none min-w-0 overflow-visible hover:brightness-105 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                                    isWhSelected ? 'is-selected' : ''
+                                  }`}
+                                >
+                                  <div className="relative w-[46px] h-[46px] flex items-center justify-center shrink-0">
+                                    <span
+                                      className="absolute bottom-[1px] w-8 h-[4px] rounded-full bg-black/65 blur-[1px]"
+                                      aria-hidden="true"
+                                    />
+                                    <img
+                                      src={def.icon}
+                                      alt={def.name}
+                                      className={`item-pixel w-[40px] h-[40px] object-contain select-none shelf-item-shadow relative z-10 ${
+                                        isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
+                                      }`}
+                                      draggable={false}
+                                    />
+                                    {whExpFmt && whExpFmt.tone !== 'none' && (
                                       <span
-                                        className="absolute bottom-[1px] w-8 h-[4px] rounded-full bg-black/65 blur-[1px]"
-                                        aria-hidden="true"
-                                      />
-                                      <img
-                                        src={def.icon}
-                                        alt={def.name}
-                                        className={`item-pixel w-[40px] h-[40px] object-contain select-none shelf-item-shadow relative z-10 ${
-                                          isOutOfStock ? 'opacity-35 grayscale-[60%]' : 'opacity-100'
+                                        className={`absolute -top-0.5 -right-1 px-1 py-[1px] rounded-[3px] text-[9px] font-black leading-none text-white border border-white/60 z-20 whitespace-nowrap ${
+                                          whExpFmt.tone === 'today' || whExpFmt.tone === 'urgent'
+                                            ? 'bg-[#dc2626]'
+                                            : whExpFmt.tone === 'soon'
+                                              ? 'bg-[#ea580c]'
+                                              : 'bg-[#2563eb]'
                                         }`}
-                                        draggable={false}
-                                      />
-                                      {whExpFmt && whExpFmt.tone !== 'none' && (
-                                        <span
-                                          className={`absolute -top-0.5 -right-1 px-1 py-[1px] rounded-[3px] text-[9px] font-black leading-none text-white border border-white/60 z-20 whitespace-nowrap ${
-                                            whExpFmt.tone === 'today' || whExpFmt.tone === 'urgent'
-                                              ? 'bg-[#dc2626]'
-                                              : whExpFmt.tone === 'soon'
-                                                ? 'bg-[#ea580c]'
-                                                : 'bg-[#2563eb]'
-                                          }`}
-                                        >
-                                          {whExpFmt.shortText}
-                                        </span>
-                                      )}
-                                    </div>
+                                      >
+                                        {whExpFmt.shortText}
+                                      </span>
+                                    )}
+                                  </div>
 
-                                    <div className="wood-price-tag flex-1 min-w-0 h-[90%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
-                                      <div className="flex items-center justify-between gap-1 min-w-0">
-                                        <span className="text-[14.5px] font-black tracking-tight leading-none truncate text-[#241005]">
-                                          {def.name}
-                                        </span>
-                                        <span className="text-[14px] font-black tabular-nums leading-none shrink-0 text-[#8f3f06]">
-                                          {def.price.toLocaleString()}G
+                                  <div className="wood-price-tag flex-1 min-w-0 h-[90%] px-2 py-[2px] flex flex-col justify-center gap-[2px] overflow-hidden self-center">
+                                    <div className="flex items-center justify-between gap-1 min-w-0">
+                                      <span className="text-[14.5px] font-black tracking-tight leading-none truncate text-[#241005]">
+                                        {def.name}
+                                      </span>
+                                      <span className="text-[14px] font-black tabular-nums leading-none shrink-0 text-[#8f3f06]">
+                                        {def.price.toLocaleString()}G
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
+                                      <div className="flex items-center gap-1 min-w-0">
+                                        {isOutOfStock ? (
+                                          <span className="bg-[#6b7280] text-white px-1 py-[1px] rounded-[3px] text-[10px] font-extrabold leading-none">
+                                            枠0
+                                          </span>
+                                        ) : (
+                                          <span className="font-extrabold text-[#2c1509]">
+                                            在庫{formatCompactCount(count)}
+                                          </span>
+                                        )}
+                                        <span className="text-[#6e4526] text-[10.5px]">
+                                          販{formatCompactCount(sold)}
                                         </span>
                                       </div>
-                                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums leading-none text-[#5a3316] whitespace-nowrap">
-                                        <div className="flex items-center gap-1 min-w-0">
-                                          {isOutOfStock ? (
-                                            <span className="bg-[#6b7280] text-white px-1 py-[1px] rounded-[3px] text-[10px] font-extrabold leading-none">
-                                              枠0
-                                            </span>
-                                          ) : (
-                                            <span className="font-extrabold text-[#2c1509]">
-                                              在庫{formatCompactCount(count)}
-                                            </span>
-                                          )}
-                                          <span className="text-[#6e4526] text-[10.5px]">
-                                            販{formatCompactCount(sold)}
-                                          </span>
-                                        </div>
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          {useEffect && count > 0 && (
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                onUseItem(def.id);
-                                              }}
-                                              title={useEffect.description}
-                                              className="px-1.5 py-[1px] rounded border border-[#166534] bg-[#dcfce7] text-[#14532d] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
-                                            >
-                                              使う
-                                            </button>
-                                          )}
-                                          {isOutOfStock && onRemoveEmptyInventorySlot && (
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                playSfx('action', state.soundEnabled);
-                                                onRemoveEmptyInventorySlot(def.id);
-                                              }}
-                                              title="空き枠を消す"
-                                              className="px-1.5 py-[1px] rounded border border-[#6b7280] bg-[#f3f4f6] text-[#374151] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
-                                            >
-                                              消
-                                            </button>
-                                          )}
-                                        </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {useEffect && count > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onUseItem(def.id);
+                                            }}
+                                            title={useEffect.description}
+                                            className="px-1.5 py-[1px] rounded border border-[#166534] bg-[#dcfce7] text-[#14532d] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
+                                          >
+                                            使う
+                                          </button>
+                                        )}
+                                        {isOutOfStock && onRemoveEmptyInventorySlot && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              playSfx('action', state.soundEnabled);
+                                              onRemoveEmptyInventorySlot(def.id);
+                                            }}
+                                            title="空き枠を消す"
+                                            className="px-1.5 py-[1px] rounded border border-[#6b7280] bg-[#f3f4f6] text-[#374151] text-[9.5px] font-black leading-none cursor-pointer hover:brightness-95"
+                                          >
+                                            消
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
                                   </div>
-                                );
-                              })}
-                              {filtered.length < 10 &&
-                                Array.from({ length: 10 - filtered.length }).map((_, i) => (
-                                  <div
-                                    key={`in-wh-empty-${i}`}
-                                    className="wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center opacity-50"
-                                    aria-hidden="true"
-                                  />
-                                ))}
-                            </div>
-                          )}
-                        </div>
+                                </div>
+                              );
+                            })}
+                            {sortedEntries.length < 10 &&
+                              Array.from({ length: 10 - sortedEntries.length }).map((_, i) => (
+                                <div
+                                  key={`in-wh-empty-${i}`}
+                                  className="wood-shelf-slot is-empty w-full h-full px-2 flex items-center justify-center opacity-50"
+                                  aria-hidden="true"
+                                />
+                              ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -2508,9 +2468,19 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
 
                     <div className="flex-1 min-w-0 flex flex-col gap-[4px]">
                       <div className="h-[24px] flex items-center justify-between gap-2 min-w-0">
-                        <span className="text-[20px] font-black leading-none truncate text-[#241005]">
-                          {selectedDef.name}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isInspectingWh && (
+                            <span
+                              data-testid="inspector-wh-badge"
+                              className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap"
+                            >
+                              倉庫
+                            </span>
+                          )}
+                          <span className="text-[20px] font-black leading-none truncate text-[#241005]">
+                            {selectedDef.name}
+                          </span>
+                        </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="flex items-baseline gap-0.5 tabular-nums leading-none">
                             <span className="text-[20px] font-black leading-none text-[#8f3f06]">
@@ -2760,6 +2730,21 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                    {isInspectingWh && (
+                      <button
+                        type="button"
+                        data-testid="inspector-place-wh-btn"
+                        onClick={() => {
+                          onPlaceOnShelf(state.selectedShelfIndex, selectedDef.id);
+                          setSelectedWhItemId(null);
+                          setCabinetMode('shelf');
+                        }}
+                        className="parchment-pill-btn is-active px-2.5 py-1 text-[12.5px] font-black leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                      >
+                        <RpgIcon name="shelf" className="w-3.5 h-3.5" />
+                        <span>棚{state.selectedShelfIndex + 1}に並べる</span>
+                      </button>
+                    )}
                     {selectedUseEffect && selectedStock > 0 && (
                       <button
                         type="button"
@@ -2787,6 +2772,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       onClick={() => {
                         if (cabinetMode === 'warehouse') {
                           playSfx('tab', state.soundEnabled);
+                          setSelectedWhItemId(null);
                           setCabinetMode('shelf');
                         } else {
                           openInPlaceWarehouse(state.selectedShelfIndex);
@@ -2799,19 +2785,37 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                       <RpgIcon name={cabinetMode === 'warehouse' ? 'shelf' : 'crate'} className="w-3.5 h-3.5" />
                       <span>{cabinetMode === 'warehouse' ? '棚に戻る' : '入替'}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveFromShelf(state.selectedShelfIndex)}
-                      className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      外す
-                    </button>
+                    {!isInspectingWh && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFromShelf(state.selectedShelfIndex)}
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        外す
+                      </button>
+                    )}
+                    {selectedStock <= 0 && onRemoveEmptyInventorySlot && (
+                      <button
+                        type="button"
+                        data-testid="inspector-remove-slot-btn"
+                        onClick={() => {
+                          onRemoveEmptyInventorySlot(selectedDef.id);
+                          if (isInspectingWh) setSelectedWhItemId(null);
+                        }}
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                        title="この商品の枠を棚・倉庫から完全に削除する"
+                      >
+                        <RpgIcon name="trash" className="w-3.5 h-3.5" />
+                        <span>枠を消す</span>
+                      </button>
+                    )}
                     {selectedStock > 0 && !confirmDiscardShelf && (
                       <button
                         type="button"
+                        data-testid="inspector-discard-btn"
                         onClick={() => setConfirmDiscardShelf(true)}
                         className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-bold leading-none text-[#8c1d18] cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
-                        title="在庫を捨てる"
+                        title="在庫を捨てる・枠ごと削除"
                       >
                         <RpgIcon name="trash" className="w-3.5 h-3.5" />
                         <span>捨てる</span>
@@ -2852,6 +2856,22 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         >
                           全部
                         </button>
+                        {onRemoveEmptyInventorySlot && (
+                          <button
+                            type="button"
+                            data-testid="inspector-discard-remove-slot-btn"
+                            onClick={() => {
+                              onDiscardItem(selectedDef.id, 'all');
+                              onRemoveEmptyInventorySlot(selectedDef.id);
+                              setConfirmDiscardShelf(false);
+                              if (isInspectingWh) setSelectedWhItemId(null);
+                            }}
+                            className="parchment-pill-btn px-1.5 py-0.5 text-[10.5px] font-extrabold bg-[#fee2e2] text-[#7f1d1d] cursor-pointer leading-none whitespace-nowrap"
+                            title="在庫をすべて捨てて、棚・倉庫から枠ごと消す"
+                          >
+                            枠ごと消す
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setConfirmDiscardShelf(false)}
@@ -2863,8 +2883,8 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                     )}
                   </div>
                   {(() => {
+                    if (confirmDiscardShelf) return null;
                     if (selectedDef.id === NEWSPAPER_ITEM_ID) {
-                      if (confirmDiscardShelf) return null;
                       const label = state.newspaperSubscribed
                         ? `契約:${state.newspaperDailyQty ?? 10}部/日(残${state.newspaperContractDaysLeft ?? 0}日)`
                         : '契約限定品';

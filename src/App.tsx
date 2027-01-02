@@ -31,6 +31,7 @@ import {
   canItemAutoRestock,
   cleanShopDirt,
   clearAllShelves,
+  tidyShelves,
   completeMonthlyMeeting,
   createMidGameTestState,
   deleteSaveSlot,
@@ -675,6 +676,11 @@ export default function App() {
     setGame((prev) => clearAllShelves(prev));
   }, []);
 
+  const handleTidyShelves = useCallback(() => {
+    playSfx('action', soundRef.current);
+    setGame((prev) => tidyShelves(prev));
+  }, []);
+
   const handleBuyFromMarket = useCallback((itemId: number, qty: number) => {
     playSfx('coin', soundRef.current);
     setGame((prev) => buyFromMarket(prev, itemId, qty));
@@ -1260,6 +1266,7 @@ export default function App() {
               onDiscardItem={handleDiscardItem}
               onAutoReplaceSoldOut={handleAutoReplaceSoldOut}
               onClearAllShelves={handleClearAllShelves}
+              onTidyShelves={handleTidyShelves}
               onToggleItemAutoRestock={handleToggleItemAutoRestock}
               onCleanDirt={handleCleanDirt}
               onOpenGoalInfo={handleOpenGoalInfo}

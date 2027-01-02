@@ -765,6 +765,47 @@ export function clearAllShelves(state: GameState): GameState {
   };
 }
 
+export function tidyShelves(state: GameState): GameState {
+  const nextSlots: Array<number | null> = Array(MAX_SHELF_SLOTS).fill(null);
+  const seen = new Set<number>();
+  const placedIds: number[] = [];
+
+  for (let i = 0; i < state.shelfCount; i++) {
+    const id = state.shelfSlots[i];
+    if (id !== null && SPEC_ITEM_MAP[id] && !seen.has(id)) {
+      seen.add(id);
+      placedIds.push(id);
+    }
+  }
+
+  placedIds.sort((a, b) => {
+    const qa = state.inventory[a] ?? 0;
+    const qb = state.inventory[b] ?? 0;
+    const inStockA = qa > 0 ? 1 : 0;
+    const inStockB = qb > 0 ? 1 : 0;
+    if (inStockA !== inStockB) return inStockB - inStockA;
+    const pa = getEffectiveItemDef(state, a)?.price ?? SPEC_ITEM_MAP[a]?.price ?? 0;
+    const pb = getEffectiveItemDef(state, b)?.price ?? SPEC_ITEM_MAP[b]?.price ?? 0;
+    if (pa !== pb) return pb - pa;
+    if (qa !== qb) return qb - qa;
+    return a - b;
+  });
+
+  for (let i = 0; i < Math.min(state.shelfCount, placedIds.length); i++) {
+    nextSlots[i] = placedIds[i];
+  }
+
+  return {
+    ...state,
+    shelfSlots: nextSlots,
+    selectedShelfIndex:
+      state.selectedShelfIndex < state.shelfCount && nextSlots[state.selectedShelfIndex] !== null
+        ? state.selectedShelfIndex
+        : 0,
+    townMessage: '商品棚と倉庫を整理整頓しました！（在庫あり優先・隙間詰め・0在庫枠は保持）',
+  };
+}
+
 export const AUTO_RESTOCK_UNLOCK_SOLD = 100;
 export const INSTANT_RESTOCK_UNLOCK_SOLD = 500;
 export const ENCYCLOPEDIA_BUY_UNLOCK_SOLD = 999;
@@ -1535,10 +1576,13 @@ export function discardInventoryItem(
 
 export function removeEmptyInventorySlot(state: GameState, itemId: number): GameState {
   if ((state.inventory[itemId] ?? 0) > 0) return state;
-  if (!Object.prototype.hasOwnProperty.call(state.inventory, itemId)) return state;
+  const hasInvKey = Object.prototype.hasOwnProperty.call(state.inventory, itemId);
+  const onShelf = state.shelfSlots.includes(itemId);
+  if (!hasInvKey && !onShelf) return state;
   const def = SPEC_ITEM_MAP[itemId];
   const nextInventory = { ...state.inventory };
   delete nextInventory[itemId];
+  const nextShelfSlots = state.shelfSlots.map((id) => (id === itemId ? null : id));
   const nextAutoRestockItems = { ...(state.autoRestockItems ?? {}) };
   delete nextAutoRestockItems[itemId];
   const nextAutoRestockItemLimits = { ...(state.autoRestockItemLimits ?? {}) };
@@ -1546,9 +1590,12 @@ export function removeEmptyInventorySlot(state: GameState, itemId: number): Game
   return {
     ...state,
     inventory: nextInventory,
+    shelfSlots: nextShelfSlots,
     autoRestockItems: nextAutoRestockItems,
     autoRestockItemLimits: nextAutoRestockItemLimits,
-    townMessage: `倉庫から「${def?.name ?? '商品'}」の空き枠を片付けました。`,
+    townMessage: onShelf
+      ? `棚と倉庫から「${def?.name ?? '商品'}」の枠を削除しました。`
+      : `倉庫から「${def?.name ?? '商品'}」の空き枠を片付けました。`,
   };
 }
 
