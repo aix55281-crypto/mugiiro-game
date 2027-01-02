@@ -2766,25 +2766,17 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({
                         <span>加工</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      data-testid="inspector-swap-btn"
-                      onClick={() => {
-                        if (cabinetMode === 'warehouse') {
-                          playSfx('tab', state.soundEnabled);
-                          setSelectedWhItemId(null);
-                          setCabinetMode('shelf');
-                        } else {
-                          openInPlaceWarehouse(state.selectedShelfIndex);
-                        }
-                      }}
-                      className={`parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
-                        cabinetMode === 'warehouse' ? 'is-active' : ''
-                      }`}
-                    >
-                      <RpgIcon name={cabinetMode === 'warehouse' ? 'shelf' : 'crate'} className="w-3.5 h-3.5" />
-                      <span>{cabinetMode === 'warehouse' ? '棚に戻る' : '入替'}</span>
-                    </button>
+                    {cabinetMode !== 'warehouse' && (
+                      <button
+                        type="button"
+                        data-testid="inspector-swap-btn"
+                        onClick={() => openInPlaceWarehouse(state.selectedShelfIndex)}
+                        className="parchment-pill-btn px-2.5 py-1 text-[12.5px] font-extrabold leading-none cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                      >
+                        <RpgIcon name="crate" className="w-3.5 h-3.5" />
+                        <span>入替</span>
+                      </button>
+                    )}
                     {!isInspectingWh && (
                       <button
                         type="button"
