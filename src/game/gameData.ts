@@ -23,7 +23,6 @@ export type ExplorerId = 'firu' | 'sio';
 export type ProcessBatchSize = 1 | 5 | 10 | 'max';
 export type AutoProcessCount = number | 'max';
 export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
-export type AnimalProductionMode = 'low' | 'normal' | 'max';
 export type MonthlyPolicyId = 'none' | 'aggressive' | 'alchemy' | 'saving';
 
 export function formatCompactCount(n: number): string {
@@ -151,19 +150,6 @@ export interface MonthlyReportData {
   expiredTotalQty?: number;
   expiredTotalValueGold?: number;
   cleanAwardWon?: boolean;
-}
-
-export interface LovePieceStats {
-  inheritedFromName: string;
-  category: string;
-  price: number;
-  demand: number;
-  attrs: {
-    medicine: number;
-    food: number;
-    life: number;
-    specialty: number;
-  };
 }
 
 export interface ExpeditionMission {
@@ -294,7 +280,6 @@ export interface GameState {
   autoRestockLimit: number;
   autoRestockItems: Record<number, boolean>;
   autoRestockItemLimits?: Record<number, number>;
-  strictProcessUnlock: boolean; // true = require 200 sold to process (spec), false = free
   manualNegotiation: boolean; // true = pause on customer offer for manual price negotiation
   guildPoints: number;
   tournamentEntered: boolean;
@@ -311,8 +296,6 @@ export interface GameState {
   pendingExpeditionReports?: ExpeditionReturnReport[];
   pendingLevelUp?: LevelUpReport | null;
   ruveruTask: RuveruTask;
-  animalProductionMode: AnimalProductionMode;
-  lovePieceStats: LovePieceStats | null;
   processBatchSize: ProcessBatchSize;
   isRunning: boolean;
   speed: 1 | 2 | 3 | 4;
@@ -542,7 +525,6 @@ export function createInitialGameState(): GameState {
     maxItemTypes: 6,
     autoRestockLimit: 20,
     autoRestockItems: {},
-    strictProcessUnlock: true,
     manualNegotiation: false,
     guildPoints: 0,
     tournamentEntered: false,
@@ -559,8 +541,6 @@ export function createInitialGameState(): GameState {
     pendingExpeditionReports: [],
     pendingLevelUp: null,
     ruveruTask: 'none',
-    animalProductionMode: 'normal',
-    lovePieceStats: null,
     processBatchSize: 1,
     isRunning: false,
     speed: 1,

@@ -19,7 +19,6 @@ import type { TrainingCourseId } from './game/adventureCatalog';
 import {
   advanceClockTick,
   attemptOfferNegotiation,
-  AUTO_RESTOCK_LIMIT_STEPS,
   autoReplaceSoldOutShelves,
   buyAnimal,
   buyAllFromMarket,
@@ -58,9 +57,7 @@ import {
   removeItemFromShelf,
   repayDebt,
   resetAllGameData,
-  restAtShop,
   rollNightOrDayRandomEvent,
-  runExploration,
   saveGameState,
   SaveSlotId,
   saveToSlot,
@@ -89,11 +86,6 @@ import {
 import { ensureBgmStarted, syncBgm } from './game/bgm';
 import { ReportBGM } from './game/reportBgm';
 import { detectSpecialEvent, InteractiveEvent } from './game/eventChoices';
-
-const AMBIENT_SCENES: Array<{ view: 'animals_scene' | 'cave_scene'; label: string }> = [
-  { view: 'animals_scene', label: '牧場の動物たち…' },
-  { view: 'cave_scene', label: '冒険者が探索中…' },
-];
 
 const CUSTOMER_TINTS: Record<CustomerVisit['customerType'], string> = {
   旅人: 'none',
@@ -688,13 +680,6 @@ export default function App() {
     });
   }, []);
 
-  const handleRest = useCallback(() => {
-    playSfx('action', soundRef.current);
-    setGame((prev) => restAtShop(prev));
-    clearReturnTimer();
-    setActivePanel('daily_report');
-  }, [clearReturnTimer]);
-
   const handleDeposit = useCallback((amount: number) => {
     playSfx('coin', soundRef.current);
     setGame((prev) => depositToBank(prev, amount));
@@ -921,40 +906,6 @@ export default function App() {
     setGame((prev) => ({ ...prev, manualNegotiation: !prev.manualNegotiation }));
   }, []);
 
-  const handleCycleAutoRestock = useCallback(() => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => {
-      const idx = AUTO_RESTOCK_LIMIT_STEPS.findIndex((v) => v > prev.autoRestockLimit);
-      const next = idx === -1 ? 0 : AUTO_RESTOCK_LIMIT_STEPS[idx];
-      return {
-        ...prev,
-        autoRestockLimit: next,
-        autoRestockItemLimits: {},
-        autoRestockItems: {},
-        townMessage:
-          next <= 0
-            ? '全商品の自動仕入れを一括で OFF にしました。'
-            : `全商品の自動仕入れ上限を一括で ${next}個 に設定しました。`,
-      };
-    });
-  }, []);
-
-  const handleSetAutoRestockLimit = useCallback((limit: number) => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => ({
-      ...prev,
-      autoRestockLimit: limit,
-      autoRestockItemLimits: {},
-      autoRestockItems: {},
-      townMessage:
-        limit <= 0
-          ? '毎朝の自動仕入れを一括 OFF にしました。'
-          : limit >= 999
-            ? '毎朝の自動仕入れ数を「最大（買えるだけ）」に設定しました。'
-            : `毎朝の自動仕入れ数を一律 ${limit}個 に設定しました。`,
-    }));
-  }, []);
-
   const handleToggleItemAutoRestock = useCallback(
     (itemId: number, mode: 'cycle' | 'inc' | 'dec' = 'cycle') => {
       setGame((prev) => {
@@ -965,11 +916,6 @@ export default function App() {
     },
     []
   );
-
-  const handleToggleStrictProcess = useCallback(() => {
-    playSfx('cursor', soundRef.current);
-    setGame((prev) => ({ ...prev, strictProcessUnlock: !prev.strictProcessUnlock }));
-  }, []);
 
   const handleCancelExploration = useCallback((explorer: ExplorerId) => {
     playSfx('cursor', soundRef.current);
@@ -1275,7 +1221,6 @@ export default function App() {
                     onBuyFromMarket={handleBuyFromMarket}
                     onBuyAllFromMarket={handleBuyAllFromMarket}
                     onBuyFromEncyclopedia={handleBuyFromEncyclopedia}
-                    onRest={handleRest}
                     onDeposit={handleDeposit}
                     onWithdraw={handleWithdraw}
                     onRepayDebt={handleRepayDebt}
@@ -1301,8 +1246,6 @@ export default function App() {
                     onChangeBgmVolume={handleChangeBgmVolume}
                     onChangeBatchSize={handleChangeBatchSize}
                     onToggleManualNegotiation={handleToggleManualNegotiation}
-                    onCycleAutoRestock={handleCycleAutoRestock}
-                    onSetAutoRestockLimit={handleSetAutoRestockLimit}
                     onSetRuveruTask={handleSetRuveruTask}
                     onStartTestPlay={handleStartTestPlay}
                     onSaveSlot={handleSaveSlot}

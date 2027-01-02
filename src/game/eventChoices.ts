@@ -299,7 +299,7 @@ export function createHerbMarketEvent(state: GameState): InteractiveEvent {
 export function detectSpecialEvent(
   state: GameState,
   seenKeys: Set<string>,
-  options?: { newlyFever?: boolean }
+  _options?: { newlyFever?: boolean }
 ): InteractiveEvent | null {
   // 1. 毎月29日: 宝くじ発売（最優先）
   if (state.day === 29 && !state.hasLotteryTicket) {
