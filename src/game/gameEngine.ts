@@ -248,6 +248,18 @@ export function getNewspaperDailyQty(state: GameState): number {
   return NEWSPAPER_DEFAULT_DAILY_QTY;
 }
 
+export function getPreferredNewspaperQty(state: GameState): number {
+  const rawDaily = state.newspaperDailyQty;
+  if (typeof rawDaily === 'number' && Number.isFinite(rawDaily) && rawDaily > 0) {
+    return Math.max(NEWSPAPER_MIN_DAILY_QTY, Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(rawDaily)));
+  }
+  const rawLimit = state.autoRestockItemLimits?.[NEWSPAPER_ITEM_ID];
+  if (typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0) {
+    return Math.max(NEWSPAPER_MIN_DAILY_QTY, Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(rawLimit)));
+  }
+  return NEWSPAPER_DEFAULT_DAILY_QTY;
+}
+
 export function getNewspaperDailyCost(state: GameState): number {
   return getNewspaperDailyQty(state) * getEffectiveMarketBuyPrice(NEWSPAPER_ITEM_ID, NEWSPAPER_MARKET_ENTRY.buyPrice);
 }
@@ -1648,7 +1660,6 @@ export function cancelNewspaper(state: GameState): GameState {
   return {
     ...state,
     newspaperSubscribed: false,
-    newspaperDailyQty: 0,
     newspaperContractDaysLeft: 0,
     townMessage: '資金不足のため、イシュワルド新聞の1ヵ月契約を解約しました。',
   };
@@ -2601,12 +2612,10 @@ export function closeDayAndStartNextMorning(
     newspaperContractDaysLeft = Math.max(0, newspaperContractDaysLeft - 1);
     if (newspaperContractDaysLeft <= 0) {
       newspaperSubscribed = false;
-      newspaperDailyQty = 0;
       notes.push('イシュワルド新聞の1ヵ月契約が満了しました。');
     }
   } else if (newspaperSubscribed && newspaperContractDaysLeft <= 0) {
     newspaperSubscribed = false;
-    newspaperDailyQty = 0;
     newspaperContractDaysLeft = 0;
     notes.push('イシュワルド新聞の1ヵ月契約が満了しました。');
   }
@@ -5273,11 +5282,12 @@ function hydrateGameState(parsed: Partial<GameState>): GameState {
         return merged;
       })(),
       newspaperSubscribed: Boolean(parsed.newspaperSubscribed),
-      newspaperDailyQty: parsed.newspaperSubscribed
-        ? typeof parsed.newspaperDailyQty === 'number' && parsed.newspaperDailyQty > 0
+      newspaperDailyQty:
+        typeof parsed.newspaperDailyQty === 'number' && parsed.newspaperDailyQty > 0
           ? Math.max(NEWSPAPER_MIN_DAILY_QTY, Math.min(NEWSPAPER_MAX_DAILY_QTY, Math.round(parsed.newspaperDailyQty)))
-          : NEWSPAPER_DEFAULT_DAILY_QTY
-        : 0,
+          : parsed.newspaperSubscribed
+            ? NEWSPAPER_DEFAULT_DAILY_QTY
+            : 0,
       newspaperContractDaysLeft: parsed.newspaperSubscribed
         ? typeof parsed.newspaperContractDaysLeft === 'number' && parsed.newspaperContractDaysLeft >= 0
           ? Math.min(NEWSPAPER_CONTRACT_DAYS, Math.round(parsed.newspaperContractDaysLeft))

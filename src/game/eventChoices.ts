@@ -3,9 +3,9 @@ import {
   buyLotteryTicket,
   isHerbMarketDay,
   isMarketOrBankOpen,
+  getPreferredNewspaperQty,
   isNewspaperOfferUnlocked,
   NEWSPAPER_CONTRACT_DAYS,
-  NEWSPAPER_DEFAULT_DAILY_QTY,
   NEWSPAPER_MARKET_ENTRY,
   NEWSPAPER_MAX_DAILY_QTY,
   NEWSPAPER_MIN_DAILY_QTY,
@@ -191,6 +191,11 @@ export function createFeverEvent(state: GameState): InteractiveEvent {
 
 export function createNewspaperEvent(state: GameState): InteractiveEvent {
   const unitCost = NEWSPAPER_MARKET_ENTRY.buyPrice;
+  const defaultQty = getPreferredNewspaperQty(state);
+  const basePresets = [5, 10, 15, 20, 30, 50];
+  const presets = basePresets.includes(defaultQty)
+    ? basePresets
+    : [...basePresets, defaultQty].sort((a, b) => a - b);
   return {
     id: `newspaper_contract_${state.year}_${state.month}`,
     badge: 'イシュワルド新聞・1ヵ月契約のご案内',
@@ -218,8 +223,8 @@ export function createNewspaperEvent(state: GameState): InteractiveEvent {
       unit: '部',
       min: NEWSPAPER_MIN_DAILY_QTY,
       max: NEWSPAPER_MAX_DAILY_QTY,
-      defaultQty: NEWSPAPER_DEFAULT_DAILY_QTY,
-      presets: [5, 10, 15, 20, 30, 50],
+      defaultQty,
+      presets,
       unitCost,
       summaryText: (qty) =>
         `1日の仕入額 ${(qty * unitCost).toLocaleString()}G（${NEWSPAPER_CONTRACT_DAYS}日間目安 ${(qty * unitCost * NEWSPAPER_CONTRACT_DAYS).toLocaleString()}G）`,
@@ -237,7 +242,7 @@ export function createNewspaperEvent(state: GameState): InteractiveEvent {
     onYes: (prev, selectedQty) => ({
       nextState: prev.newspaperSubscribed
         ? prev
-        : subscribeNewspaper(prev, selectedQty ?? NEWSPAPER_DEFAULT_DAILY_QTY),
+        : subscribeNewspaper(prev, selectedQty ?? defaultQty),
       sfx: 'alchemy_ok',
     }),
     onNo: (prev) => ({
