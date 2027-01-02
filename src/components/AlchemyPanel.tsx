@@ -731,9 +731,6 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="px-2 py-0.5 rounded bg-[#1e3a5f] border border-[#fde047]/60 text-[#fef08a] text-[12px] font-black shrink-0 leading-none">
-                                枠{slotIdx + 1}
-                              </span>
                               <span className="text-[13.5px] font-extrabold text-amber-100 whitespace-nowrap tabular-nums">
                                 空枠（上限{effectiveSlotCap}個）
                               </span>
@@ -754,6 +751,12 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotLock = getProcessingLockStatus(state, def.id);
                       const slotTarget = getEffectiveAutoProcessTarget(state, slotIdx, def.id);
                       const isRevealed = synthesizedSet.has(targetDef.id);
+                      const inName = def.name;
+                      const outName = isRevealed ? targetDef.name : '？？？';
+                      const inPx = inName.length <= 8 ? 16 : 15;
+                      const outPx = outName.length <= 7 ? 20 : outName.length <= 10 ? 19 : 16.5;
+                      const inPriceText = `${def.price.toLocaleString()}G`;
+                      const outPriceText = isRevealed ? `${targetDef.price.toLocaleString()}G` : '？？？';
 
                       return (
                         <div
@@ -772,81 +775,109 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               setSelectedAutoSlot(slotIdx);
                             }
                           }}
-                          className={`wood-shelf-slot auto-grade-${slotGrade.id} w-full h-full px-2 py-1 flex items-center gap-1.5 cursor-pointer min-w-0 border-2 ${
+                          className={`wood-shelf-slot auto-grade-${slotGrade.id} w-full h-full px-1.5 py-[3px] flex items-center gap-1 cursor-pointer min-w-0 border-2 ${
                             isSelectedSlot ? 'is-selected' : ''
                           }`}
                         >
-                          {/* Material -> Output Sprite Pair */}
-                          <div className="flex items-center gap-1 shrink-0">
-                            <div className="w-[30px] h-[30px] rounded-[6px] bg-[#2a1408]/65 border border-[#8f5b2e]/70 flex items-center justify-center shrink-0">
+                          {/* Diagonal Overlapping Icons (Material top-left -> Output bottom-right) */}
+                          <div className="w-[56px] h-full max-h-[86px] relative shrink-0">
+                            <div className="absolute top-0.5 left-0.5 w-[32px] h-[32px] rounded-[6px] bg-[#2a1408]/85 border border-[#9e6e3e] flex items-center justify-center shadow">
                               <img
                                 src={def.icon}
-                                alt={def.name}
+                                alt={inName}
                                 className="item-pixel w-[24px] h-[24px] object-contain shelf-item-shadow select-none"
                                 draggable={false}
                               />
                             </div>
-                            <span className="text-[#fde047] font-black text-[12px] leading-none drop-shadow">
-                              →
-                            </span>
-                            <div className="w-[34px] h-[34px] rounded-[6px] bg-[#fffaf0]/90 border border-[#c69a58] flex items-center justify-center shrink-0 shadow-inner">
+                            <div className="absolute top-[30px] left-[20px] z-20 w-[16px] h-[16px] rounded-full bg-[#fde68a] border border-[#7c2d12] flex items-center justify-center shadow-sm pointer-events-none">
+                              <svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                                <path
+                                  d="M3 3L10.5 10.5M10.5 10.5V4.5M10.5 10.5H4.5"
+                                  stroke="#7c2d12"
+                                  strokeWidth="2.4"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            </div>
+                            <div className="absolute bottom-0.5 right-0.5 w-[38px] h-[38px] z-10 rounded-[7px] bg-[#fffaf0] border-2 border-[#d4a259] flex items-center justify-center shadow-md">
                               {isRevealed ? (
                                 <img
                                   src={targetDef.icon}
-                                  alt={targetDef.name}
+                                  alt={outName}
                                   className="item-pixel w-[28px] h-[28px] object-contain shelf-item-shadow select-none"
                                   draggable={false}
                                 />
                               ) : (
-                                <span className="text-[#6e4526] text-[16px] font-black select-none">
+                                <span className="text-[#6e4526] text-[18px] font-black select-none">
                                   ？
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          {/* Simple 2-Row Wooden Plaque: Output + Qty / ← Material */}
-                          <div className={`wood-price-tag auto-grade-${slotGrade.id} flex-1 min-w-0 h-[88%] px-2.5 py-1 flex flex-col justify-center gap-1 overflow-hidden border-[1.5px]`}>
-                            <div className="flex items-center justify-between gap-1.5 min-w-0 leading-none">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0">
-                                  枠{slotIdx + 1}
-                                </span>
-                                <span className="text-[14px] font-black text-[#14532d] leading-tight truncate min-w-0">
-                                  {isRevealed ? targetDef.name : '？？？'}
-                                </span>
-                              </div>
+                          {/* A-1 Vertically-Centered 3-Row Wooden Plaque */}
+                          <div
+                            className={`wood-price-tag auto-grade-${slotGrade.id} flex-1 min-w-0 h-full max-h-[88px] px-1.5 py-1 flex flex-col justify-center gap-[5px] overflow-hidden border-[1.5px]`}
+                          >
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="px-1 py-[2px] rounded bg-[#ead7b7] border border-[#c69a58] text-[#5a3316] text-[11px] font-black leading-none shrink-0">
+                                元
+                              </span>
                               <span
-                                data-testid={`auto-slot-qty-${slotIdx}`}
-                                className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0 tabular-nums whitespace-nowrap"
+                                style={{ fontSize: `${inPx}px` }}
+                                className="font-bold text-[#6e4526] leading-none tracking-[-0.02em] whitespace-nowrap"
                               >
-                                {slotTarget}個
+                                {inName}
                               </span>
                             </div>
 
-                            <div className="flex items-center justify-between gap-1.5 min-w-0 leading-none">
-                              <span className="text-[11.5px] font-bold text-[#6e4526] leading-none truncate min-w-0">
-                                ← {def.name}
+                            <div className="flex items-center gap-1 min-w-0">
+                              <div className="flex-1 border-b border-dashed border-[#c9a374]" />
+                              <span className="px-1.5 py-[1px] rounded-full bg-[#fef3c7] border border-[#d4a259] text-[13px] font-black text-[#7c2d12] tabular-nums leading-none whitespace-nowrap shrink-0">
+                                売値 {inPriceText} → {outPriceText}
                               </span>
                               {slotLock.locked && (
-                                <span className="px-1.5 py-[1px] rounded bg-[#b91c1c] text-white text-[9.5px] font-black leading-none shrink-0">
+                                <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none shrink-0">
                                   ロック
                                 </span>
                               )}
                             </div>
+
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="px-1 py-[2px] rounded bg-[#dcfce7] border border-[#86efac] text-[#166534] text-[11px] font-black leading-none shrink-0">
+                                完成
+                              </span>
+                              <span
+                                style={{ fontSize: `${outPx}px` }}
+                                className="font-black text-[#14532d] leading-none tracking-[-0.03em] whitespace-nowrap"
+                              >
+                                {outName}
+                              </span>
+                            </div>
                           </div>
 
-                          {/* Remove Button */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSetAutoProcessSlot(slotIdx, null);
-                            }}
-                            className="h-[34px] px-2 rounded-[7px] border-2 border-[#4a2410] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#991b1b] text-[12px] font-black cursor-pointer shrink-0 shadow-sm whitespace-nowrap"
-                          >
-                            外す
-                          </button>
+                          {/* Right Stacked Quantity + Remove Column */}
+                          <div className="w-[52px] h-full max-h-[86px] flex flex-col justify-between gap-1 shrink-0">
+                            <div
+                              data-testid={`auto-slot-qty-${slotIdx}`}
+                              className={`flex-1 rounded-[6px] bg-[#1e3a5f] border border-[#fde047]/80 text-[#fef08a] ${
+                                slotTarget >= 100 ? 'text-[13px]' : 'text-[15px]'
+                              } font-black tabular-nums flex items-center justify-center shadow-sm whitespace-nowrap leading-none`}
+                            >
+                              {slotTarget}個
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSetAutoProcessSlot(slotIdx, null);
+                              }}
+                              className="flex-1 rounded-[6px] border-2 border-[#4a2410] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#991b1b] text-[14.5px] font-black flex items-center justify-center shadow-sm whitespace-nowrap leading-none cursor-pointer"
+                            >
+                              外す
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -865,9 +896,6 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0 leading-none">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0 whitespace-nowrap">
-                        枠{safeSelectedAutoSlot + 1}
-                      </span>
                       <span className="text-[13.5px] font-black text-[#14532d] truncate min-w-0">
                         {isSelectedSlotRevealed ? selectedSlotTargetDef.name : '？？？'}
                       </span>
@@ -976,14 +1004,19 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           </div>
                         </div>
 
-                        {/* Center: Clean Output Name / ← Material Name */}
+                        {/* Center: Clean Output Name / ← Material Name + Selling Price */}
                         <div className="flex-1 min-w-0 flex flex-col gap-0.5 leading-tight">
                           <span className="text-[14.5px] font-black text-[#14532d] truncate min-w-0">
                             {isRevealed ? targetDef.name : '？？？'}
                           </span>
-                          <span className="text-[12px] font-bold text-[#6e4526] truncate min-w-0">
-                            ← {def.name}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0 text-[11.5px] leading-tight">
+                            <span className="font-bold text-[#6e4526] truncate min-w-0">
+                              ← {def.name}
+                            </span>
+                            <span className="font-black text-[#7c2d12] tabular-nums whitespace-nowrap shrink-0">
+                              売値 {def.price.toLocaleString()}G → {isRevealed ? `${targetDef.price.toLocaleString()}G` : '？？？'}
+                            </span>
+                          </div>
                         </div>
 
                         {/* Crisp Gold Register Button */}
