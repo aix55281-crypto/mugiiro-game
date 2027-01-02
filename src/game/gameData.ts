@@ -21,7 +21,7 @@ export interface AnimalDef {
 
 export type ExplorerId = 'firu' | 'sio';
 export type ProcessBatchSize = 1 | 5 | 10 | 'max';
-export type AutoProcessCount = number | 'max';
+export type AutoProcessCount = number | 'max' | 'fit_free';
 export type RuveruTask = 'none' | 'clean' | 'attract' | 'rest' | 'develop';
 export type AnimalProductionMode = 'low' | 'normal' | 'max';
 export type MonthlyPolicyId = 'none' | 'aggressive' | 'alchemy' | 'saving';
@@ -252,6 +252,7 @@ export interface DailyReport {
     itemId: number;
     name: string;
     qty: number;
+    bonusQty?: number;
   }>;
 }
 

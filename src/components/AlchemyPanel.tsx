@@ -17,6 +17,7 @@ import {
 import {
   canFitProcessedOutput,
   getAutoProcessSlotCap,
+  getAutoProcessSlotGrade,
   getDirectWholesaleUnitPrice,
   getEffectiveAutoProcessTarget,
   getExpandAutoProcessSlotsCost,
@@ -54,10 +55,11 @@ const BATCH_OPTIONS: Array<{ value: ProcessBatchSize; label: string }> = [
 ];
 
 function buildAutoCountPresets(cap: number): Array<{ value: AutoProcessCount; label: string }> {
-  const base = cap <= 10 ? [1, 3, 5] : cap <= 20 ? [1, 5, 10, 15] : cap <= 50 ? [5, 10, 20, 30] : [10, 20, 30, 50, 80];
+  const base = cap <= 10 ? [1, 3, 5] : cap <= 20 ? [1, 5, 10] : cap <= 50 ? [5, 10, 20, 30] : [10, 20, 40, 60];
   return [
     ...base.filter((n) => n < cap).map((n) => ({ value: n as AutoProcessCount, label: `${n}個` })),
-    { value: 'max' as const, label: `上限${cap}個` },
+    { value: 'fit_free' as const, label: '空き分' },
+    { value: 'max' as const, label: `上限${cap}` },
   ];
 }
 
@@ -805,10 +807,12 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
           const selectedSlotTarget = selectedSlotDef
             ? getEffectiveAutoProcessTarget(state, safeSelectedAutoSlot, selectedSlotDef.id)
             : effectiveSelectedCap;
+          const selectedSlotIsFitFree = selectedSlotRawCount === 'fit_free';
           const selectedSlotIsMax =
-            selectedSlotRawCount === null ||
-            selectedSlotRawCount === 'max' ||
-            selectedSlotTarget >= effectiveSelectedCap;
+            !selectedSlotIsFitFree &&
+            (selectedSlotRawCount === null ||
+              selectedSlotRawCount === 'max' ||
+              selectedSlotTarget >= effectiveSelectedCap);
 
           return (
           /* PAGE 2: CLEAN 50/50 AUTOMATIC PROCESSING SHELF PAGE */
@@ -831,6 +835,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                         def && def.processingOutputId !== null ? SPEC_ITEM_MAP[def.processingOutputId] : null;
                       const slotCap = getAutoProcessSlotCap(state, slotIdx);
                       const effectiveSlotCap = Math.min(slotCap, Math.max(0, state.maxInventory));
+                      const slotGrade = getAutoProcessSlotGrade(slotCap);
 
                       if (!isUnlockedSlot) {
                         const isNextExpand = slotIdx === autoSlots;
@@ -861,13 +866,19 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               playSfx('cursor', state.soundEnabled);
                               setSelectedAutoSlot(slotIdx);
                             }}
-                            className={`wood-shelf-slot is-empty w-full h-full px-3 flex items-center justify-between gap-2 cursor-pointer ${
+                            className={`wood-shelf-slot is-empty auto-grade-${slotGrade.id} w-full h-full px-3 flex items-center justify-between gap-2 cursor-pointer border-2 ${
                               isSelectedSlot ? 'is-selected' : ''
                             }`}
                           >
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
                               <span className="px-2 py-0.5 rounded bg-[#1e3a5f] border border-[#fde047]/60 text-[#fef08a] text-[12px] font-black shrink-0 leading-none">
                                 枠{slotIdx + 1}
+                              </span>
+                              <span
+                                data-testid={`auto-slot-grade-${slotIdx}`}
+                                className={`auto-grade-badge-${slotGrade.id} px-1.5 py-[2px] rounded text-[10.5px] font-black shrink-0 leading-none`}
+                              >
+                                {slotGrade.label}
                               </span>
                               <span className="text-[13.5px] font-extrabold text-amber-100 whitespace-nowrap tabular-nums">
                                 空枠（上限{effectiveSlotCap}個）
@@ -889,6 +900,8 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       const slotLock = getProcessingLockStatus(state, def.id);
                       const slotSpec = getProcessSpec(def, state.tech, state);
                       const slotOutStock = state.inventory[targetDef.id] ?? 0;
+                      const slotRawCount = normalizeAutoProcessCount(state.autoProcessItemCounts?.[def.id]);
+                      const slotIsFitFree = slotRawCount === 'fit_free';
                       const slotTarget = getEffectiveAutoProcessTarget(state, slotIdx, def.id);
                       const slotUnitMatCost = getDirectWholesaleUnitPrice(state, def.id);
                       const slotNightCost =
@@ -914,7 +927,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                               setSelectedAutoSlot(slotIdx);
                             }
                           }}
-                          className={`wood-shelf-slot w-full h-full px-2 py-1 flex items-center gap-1.5 cursor-pointer min-w-0 ${
+                          className={`wood-shelf-slot auto-grade-${slotGrade.id} w-full h-full px-2 py-1 flex items-center gap-1.5 cursor-pointer min-w-0 border-2 ${
                             isSelectedSlot ? 'is-selected' : ''
                           }`}
                         >
@@ -948,31 +961,50 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           </div>
 
                           {/* Clean 2-Row Wooden Plaque */}
-                          <div className="wood-price-tag flex-1 min-w-0 h-[88%] px-2 py-1 flex flex-col justify-center gap-1 overflow-hidden">
-                            {/* Row 1: Slot badge + Output Name + Qty pill */}
+                          <div className={`wood-price-tag auto-grade-${slotGrade.id} flex-1 min-w-0 h-[88%] px-2 py-1 flex flex-col justify-center gap-1 overflow-hidden border-[1.5px]`}>
+                            {/* Row 1: Slot badge + Grade + Output Name + Qty pill */}
                             <div className="flex items-center justify-between gap-1 min-w-0 leading-none">
                               <div className="flex items-center gap-1 min-w-0">
-                                <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0">
+                                <span className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10px] font-black leading-none shrink-0">
                                   枠{slotIdx + 1}
                                 </span>
-                                <span className="text-[14px] font-black text-[#14532d] leading-tight truncate min-w-0">
+                                <span
+                                  data-testid={`auto-slot-grade-${slotIdx}`}
+                                  className={`auto-grade-badge-${slotGrade.id} px-1 py-[2px] rounded text-[9.5px] font-black leading-none shrink-0`}
+                                >
+                                  {slotGrade.label}
+                                </span>
+                                <span className="text-[13.5px] font-black text-[#14532d] leading-tight truncate min-w-0">
                                   {isRevealed ? targetDef.name : '？？？'}
                                 </span>
                               </div>
                               <span
                                 data-testid={`auto-slot-qty-${slotIdx}`}
-                                className="px-1.5 py-[2px] rounded bg-[#1e3a5f] text-[#fef08a] text-[10.5px] font-black leading-none shrink-0 tabular-nums whitespace-nowrap"
+                                className={`px-1.5 py-[2px] rounded text-[10px] font-black leading-none shrink-0 tabular-nums whitespace-nowrap ${
+                                  slotIsFitFree
+                                    ? 'bg-[#065f46] text-[#d1fae5]'
+                                    : 'bg-[#1e3a5f] text-[#fef08a]'
+                                }`}
                               >
-                                {slotTarget < effectiveSlotCap ? `${slotTarget}/${effectiveSlotCap}個` : `${slotTarget}個`}
+                                {slotIsFitFree
+                                  ? `空${slotTarget}`
+                                  : slotTarget < effectiveSlotCap
+                                    ? `${slotTarget}/${effectiveSlotCap}個`
+                                    : `${slotTarget}個`}
                               </span>
                             </div>
 
                             {/* Row 2: Material Name + Cost / Stock / Rate */}
-                            <div className="flex items-center justify-between gap-1.5 min-w-0 leading-none">
-                              <span className="text-[11px] font-bold text-[#6e4526] leading-none truncate min-w-0">
+                            <div className="flex items-center justify-between gap-1 min-w-0 leading-none">
+                              <span className="text-[10.5px] font-bold text-[#6e4526] leading-none truncate min-w-0">
                                 ← {def.name}
                               </span>
-                              <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums shrink-0 whitespace-nowrap">
+                              <div className="flex items-center gap-1 text-[10.5px] font-bold tabular-nums shrink-0 whitespace-nowrap">
+                                {slotGrade.bonusChancePct > 0 && (
+                                  <span className="px-1 py-[1px] rounded bg-[#f3e8ff] text-[#6b21a8] text-[9.5px] font-black leading-none">
+                                    共鳴{slotGrade.bonusChancePct}%
+                                  </span>
+                                )}
                                 {slotNightCost > 0 && (
                                   <span data-testid={`auto-slot-cost-${slotIdx}`} className="text-[#92400e] font-extrabold">
                                     -{slotNightCost.toLocaleString()}G
@@ -982,7 +1014,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                                   在庫{isRevealed ? formatCompactCount(slotOutStock) : '?'}
                                 </span>
                                 {slotLock.locked ? (
-                                  <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[10px] font-black leading-none">
+                                  <span className="px-1 py-[1px] rounded bg-[#b91c1c] text-white text-[9.5px] font-black leading-none">
                                     ロック
                                   </span>
                                 ) : (
@@ -1034,7 +1066,9 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                       </span>
                     </div>
                     <span className="text-[11.5px] font-black text-[#581c87] tabular-nums shrink-0 whitespace-nowrap">
-                      {selectedSlotTarget} / 上限{effectiveSelectedCap}個
+                      {selectedSlotIsFitFree
+                        ? `空き分 (${selectedSlotTarget}個)`
+                        : `${selectedSlotTarget} / 上限${effectiveSelectedCap}個`}
                     </span>
                   </div>
 
@@ -1042,18 +1076,22 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                     <div className="flex items-center gap-1 flex-wrap min-w-0">
                       {buildAutoCountPresets(effectiveSelectedCap).map((opt) => {
                         const isActive =
-                          opt.value === 'max'
-                            ? selectedSlotIsMax
-                            : !selectedSlotIsMax && selectedSlotTarget === opt.value;
+                          opt.value === 'fit_free'
+                            ? selectedSlotIsFitFree
+                            : opt.value === 'max'
+                              ? selectedSlotIsMax
+                              : !selectedSlotIsFitFree && !selectedSlotIsMax && selectedSlotTarget === opt.value;
                         return (
                           <button
                             key={String(opt.value)}
                             type="button"
                             data-testid={`auto-qty-preset-${String(opt.value)}`}
                             onClick={() => onSetAutoProcessCount(selectedSlotDef.id, opt.value)}
-                            className={`px-2 py-1 rounded-[6px] border text-[11.5px] font-black leading-none cursor-pointer tabular-nums whitespace-nowrap transition-all ${
+                            className={`px-1.5 py-1 rounded-[6px] border text-[11px] font-black leading-none cursor-pointer tabular-nums whitespace-nowrap transition-all ${
                               isActive
-                                ? 'bg-[#1e3a5f] border-[#fde047] text-[#fef08a] shadow-sm'
+                                ? opt.value === 'fit_free'
+                                  ? 'bg-[#065f46] border-[#6ee7b7] text-[#ecfdf5] shadow-sm'
+                                  : 'bg-[#1e3a5f] border-[#fde047] text-[#fef08a] shadow-sm'
                                 : 'bg-[#fffaf0] border-[#c69a58] text-[#3b1c0a] hover:bg-[#f4e4c7]'
                             }`}
                           >
@@ -1066,13 +1104,20 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                     <select
                       aria-label="加工個数を選択"
                       data-testid="auto-process-qty-select"
-                      value={selectedSlotIsMax ? 'max' : String(selectedSlotTarget)}
-                      onChange={(e) =>
+                      value={
+                        selectedSlotIsFitFree
+                          ? 'fit_free'
+                          : selectedSlotIsMax
+                            ? 'max'
+                            : String(selectedSlotTarget)
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
                         onSetAutoProcessCount(
                           selectedSlotDef.id,
-                          e.target.value === 'max' ? 'max' : Number(e.target.value)
-                        )
-                      }
+                          v === 'max' ? 'max' : v === 'fit_free' ? 'fit_free' : Number(v)
+                        );
+                      }}
                       className="h-[26px] px-1.5 rounded-[6px] border border-[#7c4d28] bg-[#fffaf0] text-[#2c1509] text-[11.5px] font-black tabular-nums cursor-pointer shrink-0"
                     >
                       {buildAutoCountSelectOptions(effectiveSelectedCap).map((n) => (
@@ -1080,6 +1125,7 @@ export const AlchemyPanel: React.FC<AlchemyPanelProps> = ({
                           {n}個
                         </option>
                       ))}
+                      <option value="fit_free">空き分</option>
                       <option value="max">上限 ({effectiveSelectedCap}個)</option>
                     </select>
                   </div>
